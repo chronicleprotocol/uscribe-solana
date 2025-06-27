@@ -8,7 +8,8 @@ use uscribe_tests::*;
 use uscribe_single_val_consumer::{Created, Offboarded, Poked, ValueAge};
 use verifier::PokeFinalized;
 
-// ── create ───────────────────────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// create
 
 #[test]
 fn create() {
@@ -112,7 +113,8 @@ fn create_rejects_oversized_name() {
     assert_err(env.create_consumer_as(&anyone, &name, 0), "BadName");
 }
 
-// ── poke ─────────────────────────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// poke
 
 #[test]
 fn poke() {
@@ -256,7 +258,8 @@ fn poke_rejects_direct_caller_that_is_not_the_verifier() {
     assert_err(env.send(ix, &[&outsider]), "NotVerifier");
 }
 
-// ── offboard / onboard ───────────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// offboard / onboard
 
 #[test]
 fn offboard() {
@@ -340,7 +343,8 @@ fn create_is_permissionless_but_the_feed_is_inert() {
     assert!(!store.offboarded);
 }
 
-// ── roles ────────────────────────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// roles
 
 #[test]
 fn set_owner() {
@@ -387,7 +391,8 @@ fn set_owner_is_owner_gated() {
 
 
 
-// ── readers ──────────────────────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// readers
 
 #[test]
 fn read_with_age() {

@@ -8,7 +8,8 @@ fn digest(msg: &str) -> [u8; 32] {
     keccak::hash(msg.as_bytes()).to_bytes()
 }
 
-// ── lift ─────────────────────────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// lift
 
 #[test]
 fn lift() {
@@ -40,14 +41,15 @@ fn lift_rejects_taken_slot() {
 }
 
 #[test]
-fn lift_is_owner_gates() {
+fn lift_is_owner_gated() {
     let mut env = Env::bootstrapped();
     let addr = gen_validators(1)[0].addr;
     let outsider = env.outsider.insecure_clone();
     assert_err(env.lift_as(&outsider, &[addr]), "NotOwner");
 }
 
-// ── drop ─────────────────────────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// drop
 
 #[test]
 fn drop() {
@@ -75,7 +77,8 @@ fn drop_is_owner_gated() {
     assert_err(env.drop_as(&outsider, vec![id]), "NotOwner");
 }
 
-// ── set_bar ──────────────────────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// set_bar
 
 #[test]
 fn set_bar() {
@@ -97,7 +100,8 @@ fn set_bar_is_owner_gated() {
     assert_err(env.set_bar_as(&outsider, 2), "NotOwner");
 }
 
-// ── set_owner ────────────────────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// set_owner
 
 #[test]
 fn set_owner() {
@@ -122,7 +126,8 @@ fn set_owner_is_owner_gated() {
     assert_err(env.set_verifier_owner_as(&outsider, Keypair::new().pubkey()), "NotOwner");
 }
 
-// ── signature verification ───────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// signature verification
 //
 // The signature rules are in one place. `poke_accumulate` uses them. These
 // tests drive the scratch path, which works at any `bar`.

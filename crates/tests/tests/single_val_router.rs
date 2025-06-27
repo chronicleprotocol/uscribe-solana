@@ -10,7 +10,8 @@ use solana_sdk::pubkey::Pubkey;
 
 use uscribe_single_val_router::{Pulled, ValueAge};
 
-// ── create ───────────────────────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// create
 
 #[test]
 fn create() {
@@ -113,7 +114,8 @@ fn create_is_owner_gated() {
         .unwrap();
 }
 
-// ── set_consumer ───────────────────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// set_consumer
 
 #[test]
 fn set_consumer() {
@@ -145,7 +147,8 @@ fn set_consumer_is_owner_gated() {
     assert_err(env.set_consumer_as(&outsider, router, consumer2.address), "NotOwner");
 }
 
-// ── roles ────────────────────────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// roles
 
 #[test]
 fn set_owner() {
@@ -169,8 +172,8 @@ fn set_owner() {
     assert_eq!(f.owner, old.pubkey());
 }
 
-// ── refresh (the mirror) ─────────────────────────────────────────────────────
-
+//------------------------------------------------------------------------------
+// refresh (the mirror)
 /// Poking a consumer with a router writes the router in the same transaction, so the
 /// mirror can never lag the consumer it mirrors.
 #[test]
@@ -516,7 +519,8 @@ fn set_consumer_keeps_serving_until_the_new_consumer_pokes() {
     assert_eq!(env.router_of(&router).val, 21 * E18);
 }
 
-// ── read_with_age ────────────────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// read_with_age
 
 #[test]
 fn read() {
