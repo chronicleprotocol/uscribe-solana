@@ -1,21 +1,21 @@
-# uScribe — Solana (ECDSA)
+# uscribe-solana
 
-A Solana (Anchor) port of [uScribe](../uscribe/src/UScribe.sol). Because Solana has no
+A Solana (Anchor) port of uscribe. Because Solana has no
 contract inheritance (EVM's `Consumer is UScribe, Toll`), the stack is split into
-composable programs joined by CPI:
+composable programs joined by CPI (cross program invocation):
 
 | Program | Role | EVM analogue |
 |---|---|---|
 | `verifier` | Owns the **single global config** (`auth`, `toll`, validators, `bar`) **and is the poke entrypoint**: verifies, emits the `proofURI`, and pokes the named consumer | `UScribe` verification + base |
 | `val-consumer` | Receives the verified poke from the verifier via `consume`; checks caller==verifier + wat==expected; stores `(val, age)`; serves reads gated by the global whitelist | `Consumer is UScribe, Toll` |
-| `kisser` | Lets a self-managing dev set grant (`kiss`) global read access | `KissGovernanceOperator` / `SelfKisser` |
+| `kisser` | Lets a self-managing dev set grant (`kiss`) global read access | `KissGovernanceOperator` / `Kisser` |
 | `consumer-interface` (crate) | Chronicle-message helpers + the `consume` CPI ABI the verifier drives consumers with | shared consumer glue |
-| `chronicle-std` (crate) | The `Membership` PDA primitive — one mechanism for both `Auth` and `Toll` | `chronicle-std` |
+| `chronicle-std` (crate) | The `Membership` PDA primitive, one mechanism for both `Auth` and `Toll` | `chronicle-std` |
 
 ## Flow
 
 The verifier is the poke entrypoint. It validates the signatures, emits the
-proof URI, then "pokes" the named consumer with the verified data — signed as its
+proof URI, then "pokes" the named consumer with the verified data, signed as its
 own config PDA, which is the consumer's proof the data is genuine.
 
 ```text
@@ -54,8 +54,8 @@ solana/
 
 ## Design notes
 
-- **One global config.** All shared state — governance (`auth`), the reader
-  whitelist (`toll`), the validator set, and `bar` — lives in a single account,
+- **One global config.** All shared state; governance (`auth`), the reader
+  whitelist (`toll`), the validator set, and `bar`, lives in a single account,
   the verifier's `VerifierConfig` (PDA `["verifier"]`). Only the verifier mutates
   it; consumers and operators load it read-only.
 - **Verifier is the poke entrypoint.** `verifier::poke(consumer, wat, age,
@@ -66,9 +66,9 @@ solana/
   is still exposed as a standalone yes/no check for external callers.
 - **Consumer trusts the verifier, not the caller.** The verifier signs the
   `consume` CPI **as its global config PDA**; the child's `consume` requires that
-  signer to equal the **`verifier` address the factory stamped on the child** —
+  signer to equal the **`verifier` address the factory stamped on the child**,
   its proof the data was verified ("the caller is the verifier"). It also checks
-  the **wat is as expected** — the child's stored `wat` must match the poked wat.
+  the **wat is as expected**; the child's stored `wat` must match the poked wat.
 - **No hardcoded program ids.** Beyond each program's own mandatory `declare_id!`,
   nothing is baked in at compile time. The `val-consumer` and `kisser` are **bound
   to a verifier at construction**: `init_factory` / `initialize` take the verifier
