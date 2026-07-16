@@ -56,8 +56,8 @@ pub mod kisser {
     }
 
     /// `kiss(who)` — grants `who` read access on the verifier, by CPIing
-    /// `verifier::kiss` signed as the kisser config PDA (a verifier ward).
-    /// Only callable by auth'ed callers.
+    /// `verifier::kiss` signed as the kisser config PDA (itself authed on the
+    /// verifier). Only callable by auth'ed callers.
     pub fn kiss(ctx: Context<Kiss>, who: Pubkey) -> Result<()> {
         let verifier_config = ctx.accounts.config.verifier_config;
         let bump = ctx.accounts.config.bump;

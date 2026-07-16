@@ -65,8 +65,8 @@ async function main() {
 
   // ── Actors ──────────────────────────────────────────────────────────────
   const members = Array.from({ length: N_MEMBERS }, () => Keypair.generate());
-  const valWard = Keypair.generate(); // authed on the val factory (mints feeds)
-  const kisserWard = Keypair.generate(); // authed on the kisser (whitelists readers)
+  const valAuthed = Keypair.generate(); // authed on the val factory (mints feeds)
+  const kisserAuthed = Keypair.generate(); // authed on the kisser (whitelists readers)
   const reader = Keypair.generate(); // a consumer that will be tolled
 
   // ══ 1. Governance: Squads multisig + timelock ═════════════════════════════
@@ -78,8 +78,8 @@ async function main() {
   // Fund everyone who signs/pays rent.
   for (const m of members) await fund(env, m.publicKey, 5);
   await fund(env, gov.vaultPda, 10); // pays rent inside vault txs
-  await fund(env, valWard.publicKey, 5);
-  await fund(env, kisserWard.publicKey, 5);
+  await fund(env, valAuthed.publicKey, 5);
+  await fund(env, kisserAuthed.publicKey, 5);
 
   // ══ 2. Bootstrap the programs (deployer is still upgrade authority) ════════
   console.log("\n[2] Initializing programs (vault is seeded as verifier auth)...");
@@ -99,10 +99,10 @@ async function main() {
   // The verifier is bound at construction, as accounts — neither the factory
   // nor the kisser has a verifier id compiled into it.
   await env.val.methods
-    .initFactory(valWard.publicKey)
+    .initFactory(valAuthed.publicKey)
     .accountsPartial({
       factory: pda.factory(valId),
-      firstAuthed: pda.authedMarker(valId, valWard.publicKey),
+      firstAuthed: pda.authedMarker(valId, valAuthed.publicKey),
       verifierProgram: verifierId,
       verifierConfig,
       payer: deployer.publicKey,
@@ -112,13 +112,13 @@ async function main() {
       systemProgram: anchor.web3.SystemProgram.programId,
     })
     .rpc();
-  ok("val.init_factory (authed = valWard, bound to verifier at runtime)");
+  ok("val.init_factory (authed = valAuthed, bound to verifier at runtime)");
 
   await env.kisser.methods
-    .initialize(kisserWard.publicKey)
+    .initialize(kisserAuthed.publicKey)
     .accountsPartial({
       config: kisserConfig,
-      firstAuthed: pda.authedMarker(kisserId, kisserWard.publicKey),
+      firstAuthed: pda.authedMarker(kisserId, kisserAuthed.publicKey),
       verifierProgram: verifierId,
       verifierConfig,
       payer: deployer.publicKey,
@@ -127,7 +127,7 @@ async function main() {
       systemProgram: anchor.web3.SystemProgram.programId,
     })
     .rpc();
-  ok("kisser.initialize (authed = kisserWard, bound to verifier at runtime)");
+  ok("kisser.initialize (authed = kisserAuthed, bound to verifier at runtime)");
 
   // ══ 3. Hand every program's upgrade authority to the vault ════════════════
   console.log("\n[3] Transferring upgrade authority of all 3 programs to the vault...");
@@ -176,11 +176,11 @@ async function main() {
     .accountsPartial({
       factory: pda.factory(valId),
       child,
-      authority: valWard.publicKey,
-      callerAuthed: pda.authedMarker(valId, valWard.publicKey),
+      authority: valAuthed.publicKey,
+      callerAuthed: pda.authedMarker(valId, valAuthed.publicKey),
       systemProgram: anchor.web3.SystemProgram.programId,
     })
-    .signers([valWard])
+    .signers([valAuthed])
     .rpc();
   const wat = watOf(FEED_NAME);
   ok(`feed "${FEED_NAME}" created at ${child.toBase58()}`);
@@ -219,14 +219,14 @@ async function main() {
     .kiss(reader.publicKey)
     .accountsPartial({
       config: kisserConfig,
-      authority: kisserWard.publicKey,
-      callerAuthed: pda.authedMarker(kisserId, kisserWard.publicKey),
+      authority: kisserAuthed.publicKey,
+      callerAuthed: pda.authedMarker(kisserId, kisserAuthed.publicKey),
       verifierProgram: verifierId,
       verifierCallerAuthed: pda.authedMarker(verifierId, kisserConfig),
       verifierTollEntry: pda.tolledMarker(verifierId, reader.publicKey),
       systemProgram: anchor.web3.SystemProgram.programId,
     })
-    .signers([kisserWard])
+    .signers([kisserAuthed])
     .rpc();
   const tollMarker = await connection.getAccountInfo(
     pda.tolledMarker(verifierId, reader.publicKey)

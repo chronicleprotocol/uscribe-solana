@@ -33,8 +33,8 @@ anyone ── poke(consumer, wat, age, payload, proofURI, sigs) ──▶ verifi
 
 consumer-of-oracle ── readWithAge ──▶ val-consumer   (checks global toll; errs if never poked)
 
-kisser ward ── kiss(reader) ──▶ kisser ──CPI kiss──▶ verifier   (global Toll; kisser PDA is a global ward; add-only)
-governance ── lift/drop/set_bar, kiss/diss ──▶ verifier ;  kisser wards self-manage via rely/deny ──▶ kisser
+kisser authed ── kiss(reader) ──▶ kisser ──CPI kiss──▶ verifier   (global Toll; kisser PDA is authed on the verifier; add-only)
+governance ── lift/drop/set_bar, kiss/diss ──▶ verifier ;  the kisser's authed list self-manages via rely/deny ──▶ kisser
 ```
 
 ## Layout
@@ -140,13 +140,13 @@ uscribe-solana/
   `kiss(reader)` CPIs `verifier::kiss` (init the reader's toll marker) signed as
   that PDA — the only thing its code can do. Whitelisting is **add-only**;
   revoking a reader (`diss`) stays with verifier governance, so a rogue kisser
-  ward can't un-whitelist.
+  member can't un-whitelist.
 
 ## Governance
 
 Authority is delegated to a dedicated governance program (the Solana analogue of
 "Timelock + Gnosis Safe"): a **Squads v4 multisig** with its built-in
-`time_lock`, whose **vault PDA** is the sole ward on the global config's single
+`time_lock`, whose **vault PDA** is the sole authed member of the global config's
 `auth`. The program **upgrade authority** of every program must point at that
 same vault — on Solana whoever can upgrade a program bypasses `Auth`.
 

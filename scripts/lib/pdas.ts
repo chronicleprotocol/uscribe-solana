@@ -8,7 +8,7 @@ const FACTORY_SEED = Buffer.from("factory");
 const VAL_SEED = Buffer.from("val");
 const KISSER_SEED = Buffer.from("kisser");
 
-/** The single global verifier config PDA — also the CPI signer for `consume`. */
+/** The single global verifier config PDA — also the CPI signer for `poke`. */
 export function verifierConfig(verifierId: PublicKey): PublicKey {
   return PublicKey.findProgramAddressSync([VERIFIER_SEED], verifierId)[0];
 }
