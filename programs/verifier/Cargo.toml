@@ -1,0 +1,29 @@
+[package]
+name = "verifier"
+version = "0.1.0"
+description = "Generic ECDSA multisig verifier (Chronicle validator set)"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "verifier"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build", "chronicle-std/idl-build", "consumer-interface/idl-build"]
+anchor-debug = []
+custom-heap = []
+custom-panic = []
+
+[dependencies]
+anchor-lang = "0.31.0"
+bytemuck = { version = "1", features = ["derive"] }
+chronicle-std = { path = "../../crates/chronicle-std" }
+consumer-interface = { path = "../../crates/consumer-interface" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }
