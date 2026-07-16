@@ -16,8 +16,8 @@ export function schemeEcdsa(): Buffer {
 
 /**
  * `keccak256("\x19Chronicle Signed Message:\n32" ++ keccak256(scheme ++ wat ++
- * payload ++ proofURI))`. `payload` here is the *signed* payload — i.e.
- * `age_be(8) ++ value_payload`, exactly as the verifier reassembles it in `poke`.
+ * payload ++ proofURI))`. `payload` is the *signed* payload — `age_be(8) ++
+ * value`, exactly as the verifier reassembles it in `poke`.
  */
 export function chronicleSignedMessage(
   wat: Uint8Array,
@@ -30,11 +30,9 @@ export function chronicleSignedMessage(
     Buffer.from(payload),
     Buffer.from(proofUri, "utf8"),
   ]);
-  const innerHash = keccak_256(inner);
-
   const outer = Buffer.concat([
     Buffer.from("\x19Chronicle Signed Message:\n32", "binary"),
-    Buffer.from(innerHash),
+    Buffer.from(keccak_256(inner)),
   ]);
   return keccak_256(outer);
 }
@@ -56,8 +54,8 @@ function addressOf(priv: Uint8Array): Uint8Array {
 }
 
 /**
- * Generates `count` validators with **distinct top bytes** (`addr[0]`), since the
- * verifier indexes its registry by `id = addr[0]` (one validator per slot).
+ * Generates `count` validators with distinct top bytes (`addr[0]`), since the
+ * verifier registry is indexed by `id = addr[0]` (one validator per slot).
  */
 export function generateValidators(count: number): Validator[] {
   const out: Validator[] = [];
@@ -80,23 +78,21 @@ export interface EcdsaSig {
 
 /** Signs a 32-byte digest raw (secp256k1, no extra hashing), EVM `v = 27|28`. */
 export function signDigest(digest: Uint8Array, priv: Uint8Array): EcdsaSig {
-  const sig = secp256k1.sign(digest, priv); // lowS by default, canonical
+  const sig = secp256k1.sign(digest, priv); // low-s, canonical
+  const raw = sig.toCompactRawBytes(); // r ‖ s
   return {
     v: 27 + sig.recovery,
-    r: Array.from(numberTo32(sig.r)),
-    s: Array.from(numberTo32(sig.s)),
+    r: Array.from(raw.slice(0, 32)),
+    s: Array.from(raw.slice(32)),
   };
 }
 
 /** Big-endian u128 as 16 bytes — the val consumer's value payload encoding. */
 export function u128BE(value: bigint): Buffer {
+  if (value < 0n || value >= 1n << 128n) throw new Error("value exceeds u128");
   const buf = Buffer.alloc(16);
-  let v = value;
-  for (let i = 15; i >= 0; i--) {
-    buf[i] = Number(v & 0xffn);
-    v >>= 8n;
-  }
-  if (v !== 0n) throw new Error("value exceeds u128");
+  buf.writeBigUInt64BE(value >> 64n, 0);
+  buf.writeBigUInt64BE(value & 0xffffffffffffffffn, 8);
   return buf;
 }
 
@@ -104,14 +100,5 @@ export function u128BE(value: bigint): Buffer {
 export function u64BE(value: bigint): Buffer {
   const buf = Buffer.alloc(8);
   buf.writeBigUInt64BE(value);
-  return buf;
-}
-
-function numberTo32(x: bigint): Uint8Array {
-  const buf = new Uint8Array(32);
-  for (let i = 31; i >= 0; i--) {
-    buf[i] = Number(x & 0xffn);
-    x >>= 8n;
-  }
   return buf;
 }

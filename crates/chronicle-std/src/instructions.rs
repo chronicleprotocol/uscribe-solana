@@ -1,34 +1,24 @@
-//! Generators for the Chronicle `Auth` / `Toll` account contexts, over the
-//! [`crate::membership`] PDA model — as close as Anchor gets to inheriting
-//! `Auth`/`Toll` on the EVM.
+//! Generators for the Chronicle `Auth` / `Toll` account contexts over the
+//! [`crate::membership`] PDA model.
 //!
-//! Anchor's `#[program]` does not expand inner declarative macros, so an
-//! instruction *handler* can't be macro-injected (Anchor would never see it as
-//! an instruction). What it *can* generate is the verbose part — the
-//! `#[derive(Accounts)]` contexts — leaving each program a trivial one-line
-//! handler. Wiring:
+//! Anchor's `#[program]` does not expand inner macros, so instruction *handlers*
+//! can't be macro-injected — but the verbose `#[derive(Accounts)]` contexts can.
+//! Each program invokes the macros at crate root and writes one-line handlers:
 //!
 //! ```ignore
 //! chronicle_std::membership!();     // the program-owned Membership type
-//! chronicle_std::auth_accounts!();  // Rely / Deny contexts   (crate root)
-//! chronicle_std::toll_accounts!();  // Kiss / Diss contexts   (crate root)
+//! chronicle_std::auth_accounts!();  // Rely / Deny contexts
+//! chronicle_std::toll_accounts!();  // Kiss / Diss contexts
 //!
-//! #[program]
-//! pub mod my_program {
-//!     use super::*;
-//!     // rely(address) — the whole handler, given the generated `Rely` context:
-//!     pub fn rely(ctx: Context<Rely>, who: Pubkey) -> Result<()> {
-//!         ctx.accounts.new_member.grant(who, chronicle_std::AUTHED, ctx.bumps.new_member);
-//!         emit!(chronicle_std::AuthGranted { caller: *ctx.accounts.authority.key, who });
-//!         Ok(())
-//!     }
-//!     // deny / kiss / diss are the same shape (deny/diss just `emit!` + `Ok`).
+//! pub fn rely(ctx: Context<Rely>, who: Pubkey) -> Result<()> {
+//!     ctx.accounts.new_member.grant(who, chronicle_std::AUTHED, ctx.bumps.new_member);
+//!     emit!(chronicle_std::AuthGranted { caller: *ctx.accounts.authority.key, who });
+//!     Ok(())
 //! }
 //! ```
 //!
-//! All are guarded by the caller being **authed** (matching uScribe, where
-//! `toll_auth() == auth`): the `caller_authed` account is the caller's
-//! `[AUTHED_SEED, caller]` marker.
+//! All four are guarded by the caller being **authed** (matching uScribe, where
+//! `toll_auth() == auth`), via the caller's `[AUTHED_SEED, caller]` marker.
 
 /// Generates the `Rely` and `Deny` account contexts. Invoke at crate root.
 #[macro_export]

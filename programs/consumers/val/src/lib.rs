@@ -1,7 +1,5 @@
-// Anchor 0.31's `#[program]` expands to crate-root code that calls the
-// deprecated `AccountInfo::realloc`, and its `bpf_loader_upgradeable` re-export
-// is deprecated too. Neither is reachable from our own source, so the allow has
-// to sit at crate root. Remove once Anchor stops emitting them.
+// Anchor 0.31's `#[program]` expansion emits calls to deprecated APIs, so the
+// allow must sit at crate root. Remove once Anchor stops emitting them.
 #![allow(deprecated)]
 
 use anchor_lang::prelude::*;
@@ -13,65 +11,59 @@ use chronicle_std::{AuthGranted, AuthRenounced, AUTHED, AUTHED_SEED, TOLLED_SEED
 
 declare_id!("3cQEAsBUdoDwH8JWxQ2u9fJQ69Uig5CAy5NwVswrSha1");
 
-// The factory's admin-membership type + the shared `Auth` interface: the
-// `Rely`/`Deny` contexts. `rely`/`deny` manage who may `create` feeds.
+// Membership PDA type + the `Auth` contexts: `rely`/`deny` manage who may
+// `create` feeds.
 chronicle_std::membership!();
 chronicle_std::auth_accounts!();
 
 /// # Val consumer (example uScribe consumer) + factory
 ///
-/// One deployed program, many feeds. The **factory** pins the global `verifier`
-/// and mints child feeds; `create(wat)` mints a PDA-seeded child (many per wat).
-/// The factory's admins are an unbounded `chronicle_std` membership set owned by
-/// this program (`[AUTHED_SEED, admin]`).
+/// One deployed program, many feeds. The **factory** pins the verifier at
+/// `init_factory` and mints child feeds (`create`); `create` is gated on the
+/// factory's own auth set (a `chronicle_std` membership owned by this program).
 ///
-/// After the verifier validates a poke it CPIs `consume` on a child, signed as
-/// the verifier config PDA; the child checks caller==verifier and wat==expected.
-/// `read` is gated by the verifier's **toll**: it inherits it by requiring the
-/// reader's `[TOLLED_SEED, reader]` marker *owned by the verifier program*.
+/// After validating a poke the verifier CPIs `poke` on a child, signed as its
+/// config PDA; the child checks caller == verifier and wat == expected.
+/// Reads inherit the verifier's **toll**: they require the reader's
+/// `[TOLLED_SEED, reader]` marker owned by the verifier program.
 #[program]
 pub mod val_consumer {
     use super::*;
 
-    /// Bootstraps the factory and its first admin, binding it to a verifier.
+    /// Bootstraps the factory and its first authed member, binding it to a
+    /// verifier.
     ///
-    /// The verifier is supplied as **accounts, not a hardcoded id**: the program
-    /// (`executable`) and its global config (which must be `owner`ed by that
-    /// program). Both keys are recorded on the factory and stamped onto every
-    /// feed it mints. Gated so it runs only when this program and that verifier
-    /// share one upgrade authority, by that authority — see [`InitFactory`].
-    pub fn init_factory(ctx: Context<InitFactory>, initial_admin: Pubkey) -> Result<()> {
-        {
-            let f = &mut ctx.accounts.factory;
-            f.count = 0;
-            f.verifier_program = ctx.accounts.verifier_program.key();
-            f.verifier_config = ctx.accounts.verifier_config.key();
-            f.bump = ctx.bumps.factory;
-        }
+    /// The verifier is supplied as **accounts, not a hardcoded id**; both keys
+    /// are recorded and stamped onto every feed. Only callable by the shared
+    /// upgrade authority of this program and the verifier — see [`InitFactory`].
+    pub fn init_factory(ctx: Context<InitFactory>, initial_authed: Pubkey) -> Result<()> {
+        let f = &mut ctx.accounts.factory;
+        f.count = 0;
+        f.verifier_program = ctx.accounts.verifier_program.key();
+        f.verifier_config = ctx.accounts.verifier_config.key();
+        f.bump = ctx.bumps.factory;
         ctx.accounts
-            .first_admin
-            .grant(initial_admin, AUTHED, ctx.bumps.first_admin);
-        emit!(AuthGranted { caller: Pubkey::default(), who: initial_admin });
+            .first_authed
+            .grant(initial_authed, AUTHED, ctx.bumps.first_authed);
+        emit!(AuthGranted { caller: Pubkey::default(), who: initial_authed });
         Ok(())
     }
 
-    // `rely(address)` / `deny(address)` — manage the factory admin set (who may
-    // `create`). Self-managing: guarded on the caller being an admin.
-    /// `rely(address)` — add a factory admin.
+    /// `rely(who)` — add an authed member. Only callable by auth'ed callers.
     pub fn rely(ctx: Context<Rely>, who: Pubkey) -> Result<()> {
         ctx.accounts.new_member.grant(who, AUTHED, ctx.bumps.new_member);
         emit!(AuthGranted { caller: *ctx.accounts.authority.key, who });
         Ok(())
     }
-    /// `deny(address)` — remove a factory admin.
+
+    /// `deny(who)` — remove an authed member. Only callable by auth'ed callers.
     pub fn deny(ctx: Context<Deny>, who: Pubkey) -> Result<()> {
         emit!(AuthRenounced { caller: *ctx.accounts.authority.key, who });
         Ok(())
     }
 
-    /// Factory: mints a new child feed named `name`, stamping it with the
-    /// factory's verifier (program + config). Like uScribe, `wat = keccak256(name)`.
-    /// Guarded: caller must be an admin.
+    /// Mints a new child feed named `name`, stamped with the factory's verifier.
+    /// Like uScribe, `wat = keccak256(name)`. Only callable by auth'ed callers.
     pub fn create(ctx: Context<Create>, name: String) -> Result<()> {
         require!(
             !name.is_empty() && name.len() <= ValStore::MAX_NAME,
@@ -81,15 +73,14 @@ pub mod val_consumer {
         let verifier_program = ctx.accounts.factory.verifier_program;
         let verifier_config = ctx.accounts.factory.verifier_config;
         let index = ctx.accounts.factory.count;
-        {
-            let child = &mut ctx.accounts.child;
-            child.wat = wat;
-            child.name = name.clone();
-            child.verifier_program = verifier_program;
-            child.verifier_config = verifier_config;
-            child.index = index;
-            child.bump = ctx.bumps.child;
-        }
+
+        let child = &mut ctx.accounts.child;
+        child.wat = wat;
+        child.name = name.clone();
+        child.verifier_program = verifier_program;
+        child.verifier_config = verifier_config;
+        child.index = index;
+        child.bump = ctx.bumps.child;
         let child = ctx.accounts.child.key();
 
         let f = &mut ctx.accounts.factory;
@@ -98,14 +89,9 @@ pub mod val_consumer {
         Ok(())
     }
 
-    /// Handles a verified poke forwarded by the verifier. Decodes `payload` as a
-    /// 16-byte big-endian `u128` and stores it with `age` (strictly increasing).
-    pub fn consume(
-        ctx: Context<Consume>,
-        wat: [u8; 32],
-        age: u64,
-        payload: Vec<u8>,
-    ) -> Result<()> {
+    /// Handles a verified poke forwarded by the verifier. Decodes `payload` as
+    /// a 16-byte big-endian `u128` and stores it with `age` (strictly increasing).
+    pub fn poke(ctx: Context<Poke>, wat: [u8; 32], age: u64, payload: Vec<u8>) -> Result<()> {
         require!(payload.len() == 16, ValError::BadPayload);
 
         let store = &mut ctx.accounts.store;
@@ -124,55 +110,25 @@ pub mod val_consumer {
     }
 
     // ── IChronicle reader interface (values returned via CPI return data) ──
-    //
-    // `wat`/`name` are public metadata. The value readers (`read`, `read_with_age`,
-    // `try_read`, `try_read_with_age`) are gated by the verifier's global toll —
-    // the reader's `[TOLLED_SEED, reader]` marker (see [`Read`]) must exist.
-    // `read`/`read_with_age` error if the feed has no value yet; the `try_*` pair
-    // never errors and reports validity via `ok`.
 
-    /// `wat()` — the feed identifier (`keccak256(name)`).
+    /// `wat()` — the feed identifier (`keccak256(name)`). Public metadata.
     pub fn wat(ctx: Context<Meta>) -> Result<()> {
         set_return_data(&ctx.accounts.store.wat);
         Ok(())
     }
 
-    /// `name()` — the human-readable feed name.
+    /// `name()` — the human-readable feed name. Public metadata.
     pub fn name(ctx: Context<Meta>) -> Result<()> {
         set_return_data(&ctx.accounts.store.name.try_to_vec()?);
         Ok(())
     }
 
-    /// `read()` — the latest value; errors if the feed has no value yet.
-    pub fn read(ctx: Context<Read>) -> Result<()> {
-        let s = &ctx.accounts.store;
-        require!(s.age != 0, ValError::NoValue);
-        set_return_data(&u128::from_be_bytes(s.val).try_to_vec()?);
-        Ok(())
-    }
-
-    /// `readWithAge()` — latest `(value, age)`; errors if no value yet.
+    /// `readWithAge()` — the latest `(value, age)`; errors if the feed has no
+    /// value yet. Toll-gated (see [`Read`]).
     pub fn read_with_age(ctx: Context<Read>) -> Result<()> {
         let s = &ctx.accounts.store;
         require!(s.age != 0, ValError::NoValue);
         set_return_data(&ValueAge { val: u128::from_be_bytes(s.val), age: s.age }.try_to_vec()?);
-        Ok(())
-    }
-
-    /// `tryRead()` — `(ok, value)`; never errors.
-    pub fn try_read(ctx: Context<Read>) -> Result<()> {
-        let s = &ctx.accounts.store;
-        set_return_data(&TryValue { ok: s.age != 0, val: u128::from_be_bytes(s.val) }.try_to_vec()?);
-        Ok(())
-    }
-
-    /// `tryReadWithAge()` — `(ok, value, age)`; never errors.
-    pub fn try_read_with_age(ctx: Context<Read>) -> Result<()> {
-        let s = &ctx.accounts.store;
-        set_return_data(
-            &TryValueAge { ok: s.age != 0, val: u128::from_be_bytes(s.val), age: s.age }
-                .try_to_vec()?,
-        );
         Ok(())
     }
 }
@@ -180,18 +136,14 @@ pub mod val_consumer {
 //------------------------------------------------------------------------------
 // State
 
-/// Factory: pins the verifier it was bound to at `init_factory` and counts minted
-/// children. Its count plus the `Created` events make the set of live children
-/// fetchable. Admins are a `Membership` set owned by this program
-/// (`[AUTHED_SEED, admin]`).
+/// Pins the verifier bound at `init_factory` and counts minted children. The
+/// count plus `Created` events make the set of live children fetchable.
 #[account]
 pub struct Factory {
     pub count: u64,
-    /// The verifier **program** — the owner of the toll markers a reader must
-    /// hold. Runtime state, not a compile-time id, so this program is reusable
-    /// against any verifier deployment.
+    /// The verifier **program** — owner of the toll markers a reader must hold.
     pub verifier_program: Pubkey,
-    /// The verifier's global **config PDA** — the signer of `consume` CPIs.
+    /// The verifier's global **config PDA** — the signer of `poke` CPIs.
     pub verifier_config: Pubkey,
     pub bump: u8,
 }
@@ -201,8 +153,8 @@ impl Factory {
     pub const SPACE: usize = 8 + 8 + 32 + 32 + 1;
 }
 
-/// A child feed instance — a PDA seeded by its factory `index`, so many can
-/// exist per wat. Like uScribe, it has a `name` with `wat == keccak256(name)`.
+/// A child feed — a PDA seeded by its factory `index`, so many can exist per
+/// wat. Like uScribe, it has a `name` with `wat == keccak256(name)`.
 #[account]
 pub struct ValStore {
     pub wat: [u8; 32],
@@ -210,7 +162,7 @@ pub struct ValStore {
     /// Stamped from the factory: the verifier **program** that owns the toll
     /// markers gating this feed's readers.
     pub verifier_program: Pubkey,
-    /// Stamped from the factory: the verifier **config PDA** allowed to `consume`.
+    /// Stamped from the factory: the verifier **config PDA** allowed to `poke`.
     pub verifier_config: Pubkey,
     pub val: [u8; 16],
     pub age: u64,
@@ -222,16 +174,6 @@ impl ValStore {
     pub const SEED: &'static [u8] = b"val";
     pub const MAX_NAME: usize = 32;
     pub const SPACE: usize = 8 + 32 + (4 + Self::MAX_NAME) + 32 + 32 + 16 + 8 + 8 + 1;
-
-    /// Re-derives a child feed's canonical PDA from its factory `index`. A genuine
-    /// factory-minted feed lives at this address and is owned by this program, so
-    /// this *is* the "was it created by the factory?" check: compare the result to
-    /// the account key. On-chain, prefer a declarative `seeds` + `seeds::program`
-    /// constraint (see [`Consume`]) so Anchor enforces it during account
-    /// validation with no handler code.
-    pub fn pda(index: u64) -> (Pubkey, u8) {
-        Pubkey::find_program_address(&[Self::SEED, &index.to_le_bytes()], &crate::ID)
-    }
 }
 
 /// `readWithAge()` return value.
@@ -241,46 +183,29 @@ pub struct ValueAge {
     pub age: u64,
 }
 
-/// `tryRead()` return value.
-#[derive(AnchorSerialize, AnchorDeserialize, Clone)]
-pub struct TryValue {
-    pub ok: bool,
-    pub val: u128,
-}
-
-/// `tryReadWithAge()` return value.
-#[derive(AnchorSerialize, AnchorDeserialize, Clone)]
-pub struct TryValueAge {
-    pub ok: bool,
-    pub val: u128,
-    pub age: u64,
-}
-
 //------------------------------------------------------------------------------
 // Accounts
 
 #[derive(Accounts)]
-#[instruction(initial_admin: Pubkey)]
+#[instruction(initial_authed: Pubkey)]
 pub struct InitFactory<'info> {
     #[account(init, payer = payer, space = Factory::SPACE, seeds = [Factory::SEED], bump)]
     pub factory: Account<'info, Factory>,
-    /// The factory's first admin marker.
     #[account(
         init,
         payer = payer,
         space = Membership::SPACE,
-        seeds = [AUTHED_SEED, initial_admin.as_ref()],
+        seeds = [AUTHED_SEED, initial_authed.as_ref()],
         bump,
     )]
-    pub first_admin: Account<'info, Membership>,
+    pub first_authed: Account<'info, Membership>,
 
-    /// The verifier program to bind this factory to. Supplied as an account, so
-    /// no verifier id is baked into this program at compile time.
+    /// The verifier program to bind this factory to.
     /// CHECK: constrained `executable`; further pinned by owning `verifier_config`
     /// and by having a `ProgramData` at the expected address below.
     #[account(executable)]
     pub verifier_program: UncheckedAccount<'info>,
-    /// The verifier's global config PDA (the `consume` CPI signer). Requiring it
+    /// The verifier's global config PDA (the `poke` CPI signer). Requiring it
     /// to be **owned by `verifier_program`** proves the two belong together.
     /// CHECK: validated by the `owner` constraint.
     #[account(owner = verifier_program.key())]
@@ -293,8 +218,8 @@ pub struct InitFactory<'info> {
     pub program: Program<'info, crate::program::ValConsumer>,
     #[account(constraint = program_data.upgrade_authority_address == Some(payer.key()) @ ValError::NotUpgradeAuthority)]
     pub program_data: Account<'info, ProgramData>,
-    /// The verifier program's ProgramData — constrains this consumer to share the
-    /// verifier's upgrade authority. Derived from the *supplied* verifier program.
+    /// The verifier program's ProgramData — constrains this consumer to share
+    /// the verifier's upgrade authority.
     #[account(
         seeds = [verifier_program.key().as_ref()],
         bump,
@@ -307,8 +232,6 @@ pub struct InitFactory<'info> {
     pub system_program: Program<'info, System>,
 }
 
-// `Rely` / `Deny` contexts come from the `auth_accounts!` macro above.
-
 #[derive(Accounts)]
 pub struct Create<'info> {
     #[account(mut, seeds = [Factory::SEED], bump = factory.bump)]
@@ -316,29 +239,30 @@ pub struct Create<'info> {
     /// The child PDA, seeded by the current factory counter.
     #[account(
         init,
-        payer = admin,
+        payer = authority,
         space = ValStore::SPACE,
         seeds = [ValStore::SEED, &factory.count.to_le_bytes()],
         bump,
     )]
     pub child: Account<'info, ValStore>,
-    /// A factory admin (also pays the child's rent).
+    /// An auth'ed caller (also pays the child's rent).
     #[account(mut)]
-    pub admin: Signer<'info>,
-    /// Guard: the caller's admin marker.
-    #[account(seeds = [AUTHED_SEED, admin.key().as_ref()], bump = caller_admin.bump)]
-    pub caller_admin: Account<'info, Membership>,
+    pub authority: Signer<'info>,
+    /// The auth gate: the caller's marker PDA at `[AUTHED_SEED, authority]`
+    /// under this program — its existence is the proof of auth.
+    #[account(seeds = [AUTHED_SEED, authority.key().as_ref()], bump = caller_authed.bump)]
+    pub caller_authed: Account<'info, Membership>,
     pub system_program: Program<'info, System>,
 }
 
-/// Interface context for the verifier's `consume` CPI. Account order (fixed by
+/// Interface context for the verifier's `poke` CPI. Account order (fixed by
 /// the CPI): 0 = verifier authority (signer), 1 = the child store.
 #[derive(Accounts)]
-pub struct Consume<'info> {
-    /// The caller; must equal the child's stored `verifier` and have signed.
+pub struct Poke<'info> {
+    /// The caller; must equal the child's stored `verifier_config` and have signed.
     pub verifier: Signer<'info>,
-    /// The child store — self-validates as a canonical factory PDA for its own
-    /// `index`, so only genuine factory-minted feeds can be poked.
+    /// Self-validates as the canonical factory PDA for its own `index`, so only
+    /// genuine factory-minted feeds can be poked.
     #[account(mut, seeds = [ValStore::SEED, &store.index.to_le_bytes()], bump = store.bump)]
     pub store: Account<'info, ValStore>,
 }
@@ -346,29 +270,20 @@ pub struct Consume<'info> {
 /// `wat()` / `name()` — public metadata, no toll gate.
 #[derive(Accounts)]
 pub struct Meta<'info> {
-    /// Self-validates as a canonical factory PDA for its own `index`.
     #[account(seeds = [ValStore::SEED, &store.index.to_le_bytes()], bump = store.bump)]
     pub store: Account<'info, ValStore>,
 }
 
-/// The toll-gated value readers.
+/// The toll-gated reader.
 #[derive(Accounts)]
 pub struct Read<'info> {
-    /// Self-validates as a canonical factory PDA for its own `index`. Declared
-    /// first so `toll_entry` below can read the verifier off it.
     #[account(seeds = [ValStore::SEED, &store.index.to_le_bytes()], bump = store.bump)]
     pub store: Account<'info, ValStore>,
-    /// Inherited toll: the reader's toll marker **owned by the verifier this feed
-    /// was stamped with**. If the reader isn't tolled this PDA doesn't exist and
-    /// the read can't be called.
-    ///
-    /// Existence at `[TOLLED_SEED, reader]` under that verifier *is* the
-    /// membership, so `seeds` + `owner` validate it completely — a non-existent
-    /// account is system-owned and fails `owner`. The verifier comes from the
-    /// store, not a compile-time id, and we deliberately don't import
-    /// `verifier::Membership`: two account types named `Membership` (the
-    /// verifier's and this program's) collide in the generated IDL.
-    ///
+    /// Inherited toll: the reader's `[TOLLED_SEED, reader]` marker owned by the
+    /// verifier this feed was stamped with. Existence *is* the membership, so
+    /// `seeds` + `owner` validate it completely (a non-existent account is
+    /// system-owned and fails `owner`). Deliberately not typed as the verifier's
+    /// `Membership`: two account types of that name collide in the IDL.
     /// CHECK: fully validated by the `seeds` + `owner` constraints.
     #[account(
         seeds = [TOLLED_SEED, reader.key().as_ref()],

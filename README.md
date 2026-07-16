@@ -7,9 +7,9 @@ composable programs joined by CPI (cross program invocation):
 | Program | Role | EVM analogue |
 |---|---|---|
 | `verifier` | Owns the **single global config** (`auth`, `toll`, validators, `bar`) **and is the poke entrypoint**: verifies, emits the `proofURI`, and pokes the named consumer | `UScribe` verification + base |
-| `val-consumer` | Receives the verified poke from the verifier via `consume`; checks caller==verifier + wat==expected; stores `(val, age)`; serves reads gated by the global whitelist | `Consumer is UScribe, Toll` |
-| `kisser` | Lets a self-managing dev set grant (`kiss`) global read access | `KissGovernanceOperator` / `Kisser` |
-| `consumer-interface` (crate) | Chronicle-message helpers + the `consume` CPI ABI the verifier drives consumers with | shared consumer glue |
+| `val-consumer` | Receives the verified poke from the verifier via `poke`; checks caller==verifier + wat==expected; stores `(val, age)`; serves reads gated by the global whitelist | `Consumer is UScribe, Toll` |
+| `kisser` | Lets its own self-managing auth set grant (`kiss`) global read access | `KissGovernanceOperator` / `Kisser` |
+| `consumer-interface` (crate) | Chronicle-message helpers + the `poke` CPI ABI the verifier drives consumers with | shared consumer glue |
 | `chronicle-std` (crate) | The `Membership` PDA primitive, one mechanism for both `Auth` and `Toll` | `chronicle-std` |
 
 ## Flow
@@ -27,29 +27,29 @@ validators ──sign (age ‖ payload, proofURI) for wat off-chain──┐
 anyone ── poke(consumer, wat, age, payload, proofURI, sigs) ──▶ verifier
                                           ├─ verify sigs vs global validator set
                                           ├─ emit UPoked { wat, proofURI }          (the uri link)
-                                          └─CPI consume(wat, age, payload)──▶ val-consumer   (signed as config PDA)
+                                          └─CPI poke(wat, age, payload)──▶ val-consumer   (signed as config PDA)
                                                  checks caller==verifier PDA + wat==expected;
                                                  stores (val, age) into the created instance
 
-consumer-of-oracle ── read/tryRead/... ──▶ val-consumer   (checks global toll; read errs if never poked, tryRead → ok=false)
+consumer-of-oracle ── readWithAge ──▶ val-consumer   (checks global toll; errs if never poked)
 
-dev ── kiss(reader) ──▶ kisser ──CPI kiss──▶ verifier   (global Toll; kisser PDA is a global ward; add-only)
-governance ── lift/drop/set_bar, kiss/diss ──▶ verifier ;  devs self-manage via rely/deny ──▶ kisser
+kisser ward ── kiss(reader) ──▶ kisser ──CPI kiss──▶ verifier   (global Toll; kisser PDA is a global ward; add-only)
+governance ── lift/drop/set_bar, kiss/diss ──▶ verifier ;  kisser wards self-manage via rely/deny ──▶ kisser
 ```
 
 ## Layout
 
 ```
-solana/
+uscribe-solana/
 ├── crates/
 │   ├── chronicle-std/           # Membership PDA primitive (auth + toll), off-chain enumeration
-│   └── consumer-interface/      # Chronicle-message helpers + consume CPI ABI
+│   └── consumer-interface/      # Chronicle-message helpers + poke CPI ABI
 └── programs/
     ├── verifier/                # global config + poke entrypoint (verify, emit uri, poke consumer)
     ├── consumers/
-    │   └── val/                 # consumer: consume (from verifier) → store (val, age); read
+    │   └── val/                 # consumer: poke (from verifier) → store (val, age); readWithAge
     └── operators/
-        └── kisser/              # self-managing devs; kiss (add-only whitelisting)
+        └── kisser/              # self-managing auth set; kiss (add-only whitelisting)
 ```
 
 ## Design notes
@@ -62,10 +62,10 @@ solana/
   payload, proofURI, sigs)` reconstructs the Chronicle Signed Message, checks it
   against the global validator set (ids = `address[0]`, 256 slots, 256-bit bloom
   for uniqueness; `secp256k1_recover` is the `ecrecover` analogue), **emits the
-  `proofURI`**, then CPIs `consume` on the named consumer. `verify(digest, sigs)`
+  `proofURI`**, then CPIs `poke` on the named consumer. `verify(digest, sigs)`
   is still exposed as a standalone yes/no check for external callers.
 - **Consumer trusts the verifier, not the caller.** The verifier signs the
-  `consume` CPI **as its global config PDA**; the child's `consume` requires that
+  `poke` CPI **as its global config PDA**; the child's `poke` requires that
   signer to equal the **`verifier` address the factory stamped on the child**,
   its proof the data was verified ("the caller is the verifier"). It also checks
   the **wat is as expected**; the child's stored `wat` must match the poked wat.
@@ -92,13 +92,12 @@ solana/
   account of that type owned by the program is factory-minted (Anchor's
   `Account<ValStore>` enforces owner + discriminator). To also pin *which* feed,
   re-derive `["val", index]` — `ValStore::pda(index)` off-chain, or a `seeds` +
-  `seeds::program` constraint on-chain. Every context taking a store (`consume`,
+  `seeds::program` constraint on-chain. Every context taking a store (`poke`,
   the readers) self-validates it against its own stored `index`, so a non-canonical
   look-alike is rejected during account validation.
-  `create` is gated on the factory's **own admin membership set** (`init_factory`
-  seeds the first; `add_admin`/`remove_admin` init/close markers) — distinct from
-  the global `auth`, so the
-  party that runs feeds can differ from Chronicle governance.
+  `create` is gated on the factory's **own auth set** (`init_factory` seeds the
+  first member; `rely`/`deny` init/close markers) — distinct from the global
+  `auth`, so the party that runs feeds can differ from Chronicle governance.
 - **Gated bootstraps.** `verifier::initialize` and `val::init_factory` require the
   signer to be the **program upgrade authority** (checked via `ProgramData`), so
   the one-time global config / factory can't be front-run at deploy.
@@ -118,14 +117,13 @@ solana/
   is `init`/`close` of the marker (`rely`/`deny`, `kiss`/`diss`). Both `auth` and
   `toll` use the identical mechanism, in every program.
 - **Inherited global toll.** There's one reader whitelist — the verifier's toll
-  set. A consumer's `read` inherits it by requiring the reader's `[TOLLED_SEED,
-  reader]` marker **owned by the verifier program** (`seeds::program =
-  store.verifier_program`); if the reader isn't tolled that PDA doesn't exist and
-  `read` can't be called. Kissed once, readable on every consumer. The consumer exposes
-  the full `IChronicle` reader interface — `wat`/`name` metadata plus `read`,
-  `readWithAge`, `tryRead`, `tryReadWithAge`. Like uScribe, `wat = keccak256(name)`.
-  `read`/`readWithAge` error (`NoValue`) if the feed was never poked; the `try_*`
-  pair never revert, reporting validity via an `ok` flag.
+  set. A consumer's `readWithAge` inherits it by requiring the reader's
+  `[TOLLED_SEED, reader]` marker **owned by the verifier program**
+  (`seeds::program = store.verifier_program`); if the reader isn't tolled that
+  PDA doesn't exist and the read can't be called. Kissed once, readable on every
+  consumer. The consumer exposes `wat`/`name` metadata (public) plus the
+  toll-gated `readWithAge`, which errors (`NoValue`) if the feed was never
+  poked. Like uScribe, `wat = keccak256(name)`.
 - **Enumeration is off-chain.** Listing every member (Solidity's `authed()` /
   `tolled()` `address[]` views) is a naive `getProgramAccounts` scan filtered by
   the `Membership` discriminator and its `set` byte — never done on-chain.
@@ -136,12 +134,13 @@ solana/
   Message byte-for-byte (`"\x19Chronicle Signed Message:\n32"` prefix over
   `scheme ‖ wat ‖ (age ‖ payload) ‖ proofURI`), matching uScribe's generic
   payload verification.
-- **Whitelisting via the kisser.** The `kisser` delegates *adding* readers to a
-  flat, **self-managing set of devs** (`rely`/`deny` each other). The kisser
-  config PDA is `rely`'d as authed on the verifier, and its `kiss(reader)` CPIs
-  `verifier::kiss` (init the reader's toll marker) signed as that PDA — the only
-  thing its code can do. Whitelisting is **add-only**; revoking a reader (`diss`)
-  stays with verifier governance, so a rogue dev can't un-whitelist.
+- **Whitelisting via the kisser.** The `kisser` delegates *adding* readers to
+  its own flat, **self-managing auth set** (members `rely`/`deny` each other).
+  The kisser config PDA is `rely`'d as authed on the verifier, and its
+  `kiss(reader)` CPIs `verifier::kiss` (init the reader's toll marker) signed as
+  that PDA — the only thing its code can do. Whitelisting is **add-only**;
+  revoking a reader (`diss`) stays with verifier governance, so a rogue kisser
+  ward can't un-whitelist.
 
 ## Governance
 
@@ -222,11 +221,11 @@ and the EVM-style validator addressing lives in
 - The `poke` transaction carries the payload plus `bar` × 65-byte signatures,
   against the 1232-byte cap; if `bar` is large, accumulate signatures across
   multiple transactions into a scratch PDA before a final `poke`.
-- The `consume` interface fixes account slot 0 (verifier config PDA signer) and
+- The `poke` CPI interface fixes account slot 0 (verifier config PDA signer) and
   slot 1 (the per-wat store); a consumer may require further accounts, which
   `poke` forwards as `remaining_accounts`. The `val-consumer` needs none (its
   store is provisioned ahead of time by the factory), so a poke passes just the
   store.
 - A consumer's readers return via CPI return data (1024-byte cap); the example's
-  payloads (`u128`, `ValueAge`, `TryValue`, `TryValueAge`) are tiny. Off-chain
+  `ValueAge` payload is tiny. Off-chain
   readers can just read the store account directly.

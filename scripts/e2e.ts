@@ -2,12 +2,7 @@ import { execSync } from "child_process";
 import * as anchor from "@coral-xyz/anchor";
 import { Keypair, PublicKey, LAMPORTS_PER_SOL } from "@solana/web3.js";
 
-import {
-  makeEnv,
-  programId,
-  programDataAddress,
-  Env,
-} from "./lib/env";
+import { makeEnv, programId, programDataAddress, Env } from "./lib/env";
 import * as pda from "./lib/pdas";
 import {
   chronicleSignedMessage,
@@ -28,12 +23,8 @@ const BAR = 1; // validator signatures required per poke
 const FEED_NAME = "ETH/USD";
 const PRICE = 3000n * 10n ** 18n; // u128, 18-decimal like uScribe
 
-function sol(n: number): number {
-  return n * LAMPORTS_PER_SOL;
-}
-
 async function fund(env: Env, who: PublicKey, amount: number) {
-  const sig = await env.connection.requestAirdrop(who, sol(amount));
+  const sig = await env.connection.requestAirdrop(who, amount * LAMPORTS_PER_SOL);
   await env.connection.confirmTransaction(sig, "confirmed");
 }
 
@@ -47,9 +38,13 @@ function beToBigInt(bytes: number[]): bigint {
   return x;
 }
 
+function ok(msg: string) {
+  console.log(`  ✓ ${msg}`);
+}
+
 function assert(cond: boolean, msg: string) {
   if (!cond) throw new Error(`ASSERT FAILED: ${msg}`);
-  console.log(`  ✓ ${msg}`);
+  ok(msg);
 }
 
 async function main() {
@@ -70,27 +65,21 @@ async function main() {
 
   // ── Actors ──────────────────────────────────────────────────────────────
   const members = Array.from({ length: N_MEMBERS }, () => Keypair.generate());
-  const feedAdmin = Keypair.generate(); // factory admin (mints feeds)
-  const dev = Keypair.generate(); // kisser dev (whitelists readers)
+  const valWard = Keypair.generate(); // authed on the val factory (mints feeds)
+  const kisserWard = Keypair.generate(); // authed on the kisser (whitelists readers)
   const reader = Keypair.generate(); // a consumer that will be tolled
 
   // ══ 1. Governance: Squads multisig + timelock ═════════════════════════════
-  console.log("\n[1] Creating Squads multisig (2-of-3, timelock 5s)...");
-  const gov = await createGovernance(
-    connection,
-    deployer,
-    members,
-    THRESHOLD,
-    TIME_LOCK
-  );
+  console.log(`\n[1] Creating Squads multisig (${THRESHOLD}-of-${N_MEMBERS}, timelock ${TIME_LOCK}s)...`);
+  const gov = await createGovernance(connection, deployer, members, THRESHOLD, TIME_LOCK);
   console.log(`    multisig ${gov.multisigPda.toBase58()}`);
   console.log(`    vault    ${gov.vaultPda.toBase58()}  <- upgrade authority + verifier auth`);
 
   // Fund everyone who signs/pays rent.
   for (const m of members) await fund(env, m.publicKey, 5);
   await fund(env, gov.vaultPda, 10); // pays rent inside vault txs
-  await fund(env, feedAdmin.publicKey, 5);
-  await fund(env, dev.publicKey, 5);
+  await fund(env, valWard.publicKey, 5);
+  await fund(env, kisserWard.publicKey, 5);
 
   // ══ 2. Bootstrap the programs (deployer is still upgrade authority) ════════
   console.log("\n[2] Initializing programs (vault is seeded as verifier auth)...");
@@ -105,15 +94,15 @@ async function main() {
       systemProgram: anchor.web3.SystemProgram.programId,
     })
     .rpc();
-  assert(true, "verifier.initialize (auth = vault, bar = 1)");
+  ok(`verifier.initialize (auth = vault, bar = ${BAR})`);
 
-  // The verifier is bound at construction, as accounts — neither the factory nor
-  // the kisser has a verifier id compiled into it.
+  // The verifier is bound at construction, as accounts — neither the factory
+  // nor the kisser has a verifier id compiled into it.
   await env.val.methods
-    .initFactory(feedAdmin.publicKey)
+    .initFactory(valWard.publicKey)
     .accountsPartial({
       factory: pda.factory(valId),
-      firstAdmin: pda.authedMarker(valId, feedAdmin.publicKey),
+      firstAuthed: pda.authedMarker(valId, valWard.publicKey),
       verifierProgram: verifierId,
       verifierConfig,
       payer: deployer.publicKey,
@@ -123,22 +112,22 @@ async function main() {
       systemProgram: anchor.web3.SystemProgram.programId,
     })
     .rpc();
-  assert(true, "val.init_factory (admin = feedAdmin, bound to verifier at runtime)");
+  ok("val.init_factory (authed = valWard, bound to verifier at runtime)");
 
   await env.kisser.methods
-    .initialize(dev.publicKey)
+    .initialize(kisserWard.publicKey)
     .accountsPartial({
       config: kisserConfig,
-      firstDevMarker: pda.authedMarker(kisserId, dev.publicKey),
+      firstAuthed: pda.authedMarker(kisserId, kisserWard.publicKey),
       verifierProgram: verifierId,
-      globalConfig: verifierConfig,
+      verifierConfig,
       payer: deployer.publicKey,
       program: kisserId,
       programData: programDataAddress(kisserId),
       systemProgram: anchor.web3.SystemProgram.programId,
     })
     .rpc();
-  assert(true, "kisser.initialize (first dev = dev, bound to verifier at runtime)");
+  ok("kisser.initialize (authed = kisserWard, bound to verifier at runtime)");
 
   // ══ 3. Hand every program's upgrade authority to the vault ════════════════
   console.log("\n[3] Transferring upgrade authority of all 3 programs to the vault...");
@@ -149,7 +138,7 @@ async function main() {
         `--skip-new-upgrade-authority-signer-check`
     );
   }
-  assert(true, "upgrade authority of verifier/val/kisser = vault");
+  ok("upgrade authority of verifier/val/kisser = vault");
 
   // ══ 4. Governance actions (multisig + timelock) ═══════════════════════════
   console.log("\n[4] Governance: lift a validator + authorize the kisser...");
@@ -177,7 +166,7 @@ async function main() {
     })
     .instruction();
   await governanceExecute(connection, deployer, gov, [relyKisserIx], "rely(kisser)");
-  assert(true, "validator lifted + kisser authorized via multisig+timelock");
+  ok("validator lifted + kisser authorized via multisig+timelock");
 
   // ══ 5. Create a feed instance ═════════════════════════════════════════════
   console.log("\n[5] Creating feed instance...");
@@ -187,14 +176,14 @@ async function main() {
     .accountsPartial({
       factory: pda.factory(valId),
       child,
-      admin: feedAdmin.publicKey,
-      callerAdmin: pda.authedMarker(valId, feedAdmin.publicKey),
+      authority: valWard.publicKey,
+      callerAuthed: pda.authedMarker(valId, valWard.publicKey),
       systemProgram: anchor.web3.SystemProgram.programId,
     })
-    .signers([feedAdmin])
+    .signers([valWard])
     .rpc();
   const wat = watOf(FEED_NAME);
-  assert(true, `feed "${FEED_NAME}" created at ${child.toBase58()}`);
+  ok(`feed "${FEED_NAME}" created at ${child.toBase58()}`);
 
   // ══ 6. Poke: sign the Chronicle message and drive the verifier ════════════
   console.log("\n[6] Poking the feed...");
@@ -214,7 +203,8 @@ async function main() {
     })
     .rpc();
 
-  const store = await env.val.account.valStore.fetch(child);
+  // Untyped IDL (generic `anchor.Program`), so account access is dynamic.
+  const store: any = await (env.val.account as any).valStore.fetch(child);
   const storedVal = beToBigInt(store.val as number[]);
   assert(storedVal === PRICE, `stored value == ${PRICE} (got ${storedVal})`);
   assert(BigInt(store.age.toString()) === age, `stored age == ${age}`);
@@ -229,14 +219,14 @@ async function main() {
     .kiss(reader.publicKey)
     .accountsPartial({
       config: kisserConfig,
-      dev: dev.publicKey,
-      callerAuthed: pda.authedMarker(kisserId, dev.publicKey),
+      authority: kisserWard.publicKey,
+      callerAuthed: pda.authedMarker(kisserId, kisserWard.publicKey),
       verifierProgram: verifierId,
       verifierCallerAuthed: pda.authedMarker(verifierId, kisserConfig),
       verifierTollEntry: pda.tolledMarker(verifierId, reader.publicKey),
       systemProgram: anchor.web3.SystemProgram.programId,
     })
-    .signers([dev])
+    .signers([kisserWard])
     .rpc();
   const tollMarker = await connection.getAccountInfo(
     pda.tolledMarker(verifierId, reader.publicKey)
@@ -245,14 +235,14 @@ async function main() {
 
   try {
     const sim = await env.val.methods
-      .read()
+      .readWithAge()
       .accountsPartial({
         tollEntry: pda.tolledMarker(verifierId, reader.publicKey),
         store: child,
         reader: reader.publicKey,
       })
       .simulate();
-    console.log(`    read() simulated ok (logs: ${sim.raw.length} lines)`);
+    console.log(`    readWithAge() simulated ok (logs: ${sim.raw.length} lines)`);
   } catch (e) {
     console.log(`    (read simulate skipped: ${(e as Error).message})`);
   }
@@ -268,12 +258,7 @@ async function main() {
     `solana program set-buffer-authority ${buffer.toBase58()} ` +
       `--new-buffer-authority ${gov.vaultPda.toBase58()}`
   );
-  const upIx = upgradeInstruction(
-    valId,
-    buffer,
-    deployer.publicKey,
-    gov.vaultPda
-  );
+  const upIx = upgradeInstruction(valId, buffer, deployer.publicKey, gov.vaultPda);
   await governanceExecute(connection, deployer, gov, [upIx], "upgrade val_consumer");
 
   const slotAfter = await lastDeployedSlot(connection, valId);

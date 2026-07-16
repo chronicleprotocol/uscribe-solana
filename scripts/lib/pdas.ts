@@ -44,10 +44,10 @@ export function valChild(valId: PublicKey, index: bigint | number): PublicKey {
 /** The kisser config PDA for a given verifier config. */
 export function kisserConfig(
   kisserId: PublicKey,
-  globalConfig: PublicKey
+  verifierConfig: PublicKey
 ): PublicKey {
   return PublicKey.findProgramAddressSync(
-    [KISSER_SEED, globalConfig.toBuffer()],
+    [KISSER_SEED, verifierConfig.toBuffer()],
     kisserId
   )[0];
 }
