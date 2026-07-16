@@ -91,7 +91,7 @@ uscribe-solana/
   **Provenance is free to verify:** only `create` ever mints a `ValStore`, so any
   account of that type owned by the program is factory-minted (Anchor's
   `Account<ValStore>` enforces owner + discriminator). To also pin *which* feed,
-  re-derive `["val", index]` — `ValStore::pda(index)` off-chain, or a `seeds` +
+  re-derive `["val", index]` — `findProgramAddress` off-chain, or a `seeds` +
   `seeds::program` constraint on-chain. Every context taking a store (`poke`,
   the readers) self-validates it against its own stored `index`, so a non-canonical
   look-alike is rejected during account validation.
