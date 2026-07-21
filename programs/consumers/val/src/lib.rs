@@ -9,7 +9,7 @@ use anchor_lang::solana_program::program::{invoke_signed, set_return_data};
 use anchor_lang::solana_program::system_instruction;
 use anchor_lang::Discriminator;
 
-use chronicle_std::{AuthGranted, AuthRenounced, AUTHED, AUTHED_SEED, TOLLED_SEED};
+use chronicle_std::{AuthGranted, AuthRenounced, AUTHED_SEED};
 
 declare_id!("3cQEAsBUdoDwH8JWxQ2u9fJQ69Uig5CAy5NwVswrSha1");
 
@@ -26,8 +26,7 @@ chronicle_std::auth_accounts!();
 ///
 /// After validating a poke the verifier CPIs `poke` on a child, signed as its
 /// config PDA; the child checks caller == verifier and wat == expected.
-/// Reads inherit the verifier's **toll**: they require the reader's
-/// `[TOLLED_SEED, reader]` marker owned by the verifier program.
+/// Reads are public getters.
 #[program]
 pub mod uscribe_val_consumer {
     use super::*;
@@ -77,12 +76,11 @@ pub mod uscribe_val_consumer {
                 &[&[AUTHED_SEED, who.as_ref(), &[bump]]],
             )?;
             // Write the Membership layout the `membership!` macro defines:
-            // discriminator ++ who ++ set ++ bump.
+            // discriminator ++ who ++ bump.
             let mut data = marker.try_borrow_mut_data()?;
             data[..8].copy_from_slice(Membership::DISCRIMINATOR);
             data[8..40].copy_from_slice(who.as_ref());
-            data[40] = AUTHED;
-            data[41] = bump;
+            data[40] = bump;
             emit!(AuthGranted { caller: Pubkey::default(), who: *who });
         }
         Ok(())
@@ -90,7 +88,7 @@ pub mod uscribe_val_consumer {
 
     /// `rely(who)`: add an authed member. Only callable by auth'ed callers.
     pub fn rely(ctx: Context<Rely>, who: Pubkey) -> Result<()> {
-        ctx.accounts.new_member.grant(who, AUTHED, ctx.bumps.new_member);
+        ctx.accounts.new_member.grant(who, ctx.bumps.new_member);
         emit!(AuthGranted { caller: *ctx.accounts.authority.key, who });
         Ok(())
     }
@@ -200,22 +198,23 @@ pub mod uscribe_val_consumer {
         Ok(())
     }
 
-    // ── IChronicle reader interface (values returned via CPI return data) ──
+    // ── IChronicle reader interface (public getters, values returned via
+    // CPI return data; off-chain callers can also just read the store) ──
 
-    /// `wat()` — the feed identifier (`keccak256(name)`). Public metadata.
-    pub fn wat(ctx: Context<Meta>) -> Result<()> {
+    /// `wat()` — the feed identifier (`keccak256(name)`).
+    pub fn wat(ctx: Context<Read>) -> Result<()> {
         set_return_data(&ctx.accounts.store.wat);
         Ok(())
     }
 
-    /// `name()` — the human-readable feed name. Public metadata.
-    pub fn name(ctx: Context<Meta>) -> Result<()> {
+    /// `name()` — the human-readable feed name.
+    pub fn name(ctx: Context<Read>) -> Result<()> {
         set_return_data(&ctx.accounts.store.name.try_to_vec()?);
         Ok(())
     }
 
     /// `readWithAge()` — the latest `(value, age)`; errors if the feed has no
-    /// value yet. Toll-gated (see [`Read`]).
+    /// value yet.
     pub fn read_with_age(ctx: Context<Read>) -> Result<()> {
         let s = &ctx.accounts.store;
         require!(s.age != 0, ValError::NoValue);
@@ -233,7 +232,7 @@ pub mod uscribe_val_consumer {
 #[derive(InitSpace)]
 pub struct Factory {
     pub count: u64,
-    /// The verifier **program** — owner of the toll markers a reader must hold.
+    /// The verifier **program** this factory is bound to.
     pub verifier_program: Pubkey,
     /// The verifier's global **config PDA** — the signer of `poke` CPIs.
     pub verifier_config: Pubkey,
@@ -251,24 +250,29 @@ pub const MAX_PROOF_URI: usize = 128;
 
 /// A child feed — a PDA seeded by its factory `index`, so many can exist per
 /// wat. Like uScribe, it has a `name` with `wat == keccak256(name)`.
+///
+/// The first three fields are the **val/age mini-ABI**: any val/age-style
+/// store starts with `wat ++ val ++ age` right after its discriminator, so
+/// direct (zero-CPI) readers parse fixed offsets across data-model
+/// migrations — see `crates/val-reader`.
 #[account]
 #[derive(InitSpace)]
 pub struct ValStore {
     pub wat: [u8; 32],
-    #[max_len(MAX_NAME)]
-    pub name: String,
-    /// Stamped from the factory: the verifier **program** that owns the toll
-    /// markers gating this feed's readers.
-    pub verifier_program: Pubkey,
-    /// Stamped from the factory: the verifier **config PDA** allowed to `poke`.
-    pub verifier_config: Pubkey,
     /// The latest value, [`Self::DECIMALS`]-decimal fixed point.
     pub val: u128,
     pub age: u64,
+
+    /// Stamped from the factory: the verifier **program** this feed trusts.
+    pub verifier_program: Pubkey,
+    /// Stamped from the factory: the verifier **config PDA** allowed to `poke`.
+    pub verifier_config: Pubkey,
     pub index: u64,
     pub bump: u8,
     /// The value's decimal places; always [`Self::DECIMALS`].
     pub decimals: u8,
+    #[max_len(MAX_NAME)]
+    pub name: String,
     /// The proof URI of the latest poke (eg ipfs://…) — part of the message
     /// the validators signed, so the stored value is traceable to its proof.
     #[max_len(MAX_PROOF_URI)]
@@ -382,32 +386,12 @@ pub struct Poke<'info> {
     pub store: Account<'info, ValStore>,
 }
 
-/// `wat()` / `name()` — public metadata, no toll gate.
-#[derive(Accounts)]
-pub struct Meta<'info> {
-    #[account(seeds = [ValStore::SEED, &store.index.to_le_bytes()], bump = store.bump)]
-    pub store: Account<'info, ValStore>,
-}
-
-/// The toll-gated reader.
+/// The public readers: any store account that self-validates as the canonical
+/// factory PDA for its own `index`.
 #[derive(Accounts)]
 pub struct Read<'info> {
     #[account(seeds = [ValStore::SEED, &store.index.to_le_bytes()], bump = store.bump)]
     pub store: Account<'info, ValStore>,
-    /// Inherited toll: the reader's `[TOLLED_SEED, reader]` marker owned by the
-    /// verifier this feed was stamped with. Existence *is* the membership, so
-    /// `seeds` + `owner` validate it completely (a non-existent account is
-    /// system-owned and fails `owner`). Deliberately not typed as the verifier's
-    /// `Membership`: two account types of that name collide in the IDL.
-    /// CHECK: fully validated by the `seeds` + `owner` constraints.
-    #[account(
-        seeds = [TOLLED_SEED, reader.key().as_ref()],
-        bump,
-        seeds::program = store.verifier_program,
-        owner = store.verifier_program,
-    )]
-    pub toll_entry: UncheckedAccount<'info>,
-    pub reader: Signer<'info>,
 }
 
 //------------------------------------------------------------------------------

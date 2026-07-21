@@ -9,7 +9,7 @@
  *   RPC_URL           default https://api.devnet.solana.com
  *   DEPLOYER_KEYPAIR  a multisig member's keypair file (1-of-1: the deployer)
  *   MULTISIG_ADDRESS  required: the Squads multisig account
- *   PROGRAM           required: verifier | uscribe_val_consumer | kisser | uscribe_val_router
+ *   PROGRAM           required: verifier | uscribe_val_consumer | uscribe_val_router
  *
  * Run: MULTISIG_ADDRESS=… PROGRAM=uscribe_val_consumer npm run gov-upgrade
  */
@@ -23,7 +23,7 @@ import { makeEnv, programId, RPC_URL } from "./lib/env";
 import { lastDeployedSlot, upgradeInstruction } from "./lib/loader";
 import { governanceExecute, loadGovernance } from "./lib/squads";
 
-const PROGRAMS = ["verifier", "uscribe_val_consumer", "kisser", "uscribe_val_router"] as const;
+const PROGRAMS = ["verifier", "uscribe_val_consumer", "uscribe_val_router"] as const;
 
 async function main() {
   const env = makeEnv();

@@ -8,7 +8,7 @@ use anchor_lang::solana_program::keccak;
 use anchor_lang::solana_program::program::{get_return_data, invoke, set_return_data};
 use anchor_lang::Discriminator;
 
-use chronicle_std::{AuthGranted, AuthRenounced, AUTHED, AUTHED_SEED};
+use chronicle_std::{AuthGranted, AuthRenounced, AUTHED_SEED};
 
 declare_id!("CcmH2T5Nm37yz1wFY6Dy3iTbz1vSP1rMMApvwqkj9s2i");
 
@@ -26,9 +26,8 @@ chronicle_std::auth_accounts!();
 /// consumer is not guaranteed to have the same wat as the router, as on 
 /// a consumer switch the new consumers data model will have a unique wat.
 ///
-/// The router adds **no read gating of its own**: `read_with_age` forwards
-/// the caller's reader (signer privilege extends through the CPI), and the
-/// consumer keeps enforcing its toll exactly as for direct calls.
+/// Reads are public: `read_with_age` just forwards to the routed consumer's
+/// getter and re-emits its return data.
 #[program]
 pub mod uscribe_val_router {
     use super::*;
@@ -39,14 +38,14 @@ pub mod uscribe_val_router {
         ctx.accounts.config.bump = ctx.bumps.config;
         ctx.accounts
             .first_authed
-            .grant(initial_authed, AUTHED, ctx.bumps.first_authed);
+            .grant(initial_authed, ctx.bumps.first_authed);
         emit!(AuthGranted { caller: Pubkey::default(), who: initial_authed });
         Ok(())
     }
 
     /// `rely(who)`: add an authed member. Only callable by auth'ed callers.
     pub fn rely(ctx: Context<Rely>, who: Pubkey) -> Result<()> {
-        ctx.accounts.new_member.grant(who, AUTHED, ctx.bumps.new_member);
+        ctx.accounts.new_member.grant(who, ctx.bumps.new_member);
         emit!(AuthGranted { caller: *ctx.accounts.authority.key, who });
         Ok(())
     }
@@ -103,29 +102,22 @@ pub mod uscribe_val_router {
     }
 
     /// Forwards `read_with_age` to the routed consumer and re-emits its
-    /// return data (`ValueAge`). Permissionless here, the consumer enforces
-    /// its toll on the forwarded `reader` signer.
+    /// return data (`ValueAge`). Public, like the consumer's own getter.
     ///
     /// The forwarded ABI: every routable consumer must expose `read_with_age`
-    /// with accounts `[store, toll_entry, reader]` returning `ValueAge` via
-    /// return data. Anchor discriminators derive from the instruction name
-    /// alone, so this instruction's own discriminator *is* the consumer's.
+    /// with a single `store` account, returning `ValueAge` via return data.
+    /// Anchor discriminators derive from the instruction name alone, so this
+    /// instruction's own discriminator *is* the consumer's.
     pub fn read_with_age(ctx: Context<ReadWithAge>) -> Result<()> {
         let ix = Instruction {
             program_id: ctx.accounts.route.program,
-            accounts: vec![
-                AccountMeta::new_readonly(ctx.accounts.store.key(), false),
-                AccountMeta::new_readonly(ctx.accounts.toll_entry.key(), false),
-                AccountMeta::new_readonly(ctx.accounts.reader.key(), true),
-            ],
+            accounts: vec![AccountMeta::new_readonly(ctx.accounts.store.key(), false)],
             data: crate::instruction::ReadWithAge::DISCRIMINATOR.to_vec(),
         };
         invoke(
             &ix,
             &[
                 ctx.accounts.store.to_account_info(),
-                ctx.accounts.toll_entry.to_account_info(),
-                ctx.accounts.reader.to_account_info(),
                 ctx.accounts.consumer_program.to_account_info(),
             ],
         )?;
@@ -156,20 +148,21 @@ impl RouterConfig {
 pub const MAX_NAME: usize = 32;
 
 /// The stable per-feed pointer: clients derive `["route", wat]` and follow it
-/// to the active consumer.
+/// to the active consumer. Fixed-size fields lead so direct readers parse
+/// fixed offsets (see `crates/val-reader`).
 #[account]
 #[derive(InitSpace)]
 pub struct Route {
     /// The feed identifier (keccak256(name)); also this PDA's seed.
     pub wat: [u8; 32],
-    /// The human-readable feed name; always hashes to `wat`.
-    #[max_len(MAX_NAME)]
-    pub name: String,
     /// The active consumer program.
     pub program: Pubkey,
     /// The active store account, owned by `program`.
     pub store: Pubkey,
     pub bump: u8,
+    /// The human-readable feed name; always hashes to `wat`.
+    #[max_len(MAX_NAME)]
+    pub name: String,
 }
 
 impl Route {
@@ -289,11 +282,6 @@ pub struct ReadWithAge<'info> {
     /// consumer's concern.
     #[account(address = route.store)]
     pub store: UncheckedAccount<'info>,
-    /// CHECK: the reader's toll marker; validated by the consumer.
-    pub toll_entry: UncheckedAccount<'info>,
-    /// The reader whose toll standing the consumer checks; its signer flag
-    /// extends through the forwarded CPI.
-    pub reader: Signer<'info>,
 }
 
 //------------------------------------------------------------------------------

@@ -41,7 +41,7 @@ export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
 anchor keys sync                 # declare_id!/Anchor.toml <- target/deploy/*-keypair.json
 
 mkdir -p target/idl
-for NAME in verifier uscribe_val_consumer uscribe_val_router kisser; do
+for NAME in verifier uscribe_val_consumer uscribe_val_router; do
   echo "   idl: $NAME"
   nice -n 10 anchor idl build -p "$NAME" --skip-lint -o "target/idl/$NAME.json" >/dev/null
 done
@@ -73,7 +73,7 @@ solana cluster-version >/dev/null 2>&1 || { echo " FAILED — see .test-ledger.l
 
 echo ">> [4/6] funding deployer + deploying programs"
 solana airdrop 5000 >/dev/null
-for NAME in verifier uscribe_val_consumer uscribe_val_router kisser; do
+for NAME in verifier uscribe_val_consumer uscribe_val_router; do
   echo "   deploying $NAME"
   solana program deploy \
     "target/deploy/$NAME.so" \

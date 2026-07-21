@@ -2,11 +2,9 @@ import { PublicKey } from "@solana/web3.js";
 
 // Seed prefixes — must match crates/chronicle-std + the programs.
 const AUTHED_SEED = Buffer.from("authed");
-const TOLLED_SEED = Buffer.from("tolled");
 const VERIFIER_SEED = Buffer.from("verifier");
 const FACTORY_SEED = Buffer.from("factory");
 const VAL_SEED = Buffer.from("val");
-const KISSER_SEED = Buffer.from("kisser");
 const ROUTE_SEED = Buffer.from("route");
 
 /** The single global verifier config PDA — also the CPI signer for `poke`. */
@@ -19,14 +17,6 @@ export function authedMarker(programId: PublicKey, who: PublicKey): PublicKey {
   return PublicKey.findProgramAddressSync(
     [AUTHED_SEED, who.toBuffer()],
     programId
-  )[0];
-}
-
-/** `[TOLLED_SEED, who]` marker under the verifier (the global toll set). */
-export function tolledMarker(verifierId: PublicKey, who: PublicKey): PublicKey {
-  return PublicKey.findProgramAddressSync(
-    [TOLLED_SEED, who.toBuffer()],
-    verifierId
   )[0];
 }
 
@@ -50,13 +40,3 @@ export function route(routerId: PublicKey, wat: Uint8Array): PublicKey {
   )[0];
 }
 
-/** The kisser config PDA for a given verifier config. */
-export function kisserConfig(
-  kisserId: PublicKey,
-  verifierConfig: PublicKey
-): PublicKey {
-  return PublicKey.findProgramAddressSync(
-    [KISSER_SEED, verifierConfig.toBuffer()],
-    kisserId
-  )[0];
-}

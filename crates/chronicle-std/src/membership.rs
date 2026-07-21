@@ -2,15 +2,8 @@ use anchor_lang::prelude::*;
 
 /// Seed prefix for authed-membership PDAs (the `Auth` set).
 pub const AUTHED_SEED: &[u8] = b"authed";
-/// Seed prefix for tolled-membership PDAs (the `Toll` set).
-pub const TOLLED_SEED: &[u8] = b"tolled";
 
-/// `set` id for the auth set (stored for off-chain filtering).
-pub const AUTHED: u8 = 0;
-/// `set` id for the toll set.
-pub const TOLLED: u8 = 1;
-
-// Events mirror Chronicle's `IAuth` / `IToll` exactly.
+// Events mirror Chronicle's `IAuth` exactly.
 
 /// `IAuth.AuthGranted` — a member was `rely`'d.
 #[event]
@@ -26,22 +19,8 @@ pub struct AuthRenounced {
     pub who: Pubkey,
 }
 
-/// `IToll.TollGranted` — a member was `kiss`'d.
-#[event]
-pub struct TollGranted {
-    pub caller: Pubkey,
-    pub who: Pubkey,
-}
-
-/// `IToll.TollRenounced` — a member was `diss`'d.
-#[event]
-pub struct TollRenounced {
-    pub caller: Pubkey,
-    pub who: Pubkey,
-}
-
 /// Declares a program-owned `Membership` account: a marker PDA at
-/// `[set_prefix, member]` whose **existence** is the membership.
+/// `[AUTHED_SEED, member]` whose **existence** is the membership.
 ///
 /// Anchor's `#[account]` fixes the owner to the *using* program (`crate::ID`),
 /// so the type is generated per program. Call `chronicle_std::membership!();`
@@ -60,18 +39,15 @@ macro_rules! membership {
         #[account]
         #[derive(InitSpace)]
         pub struct Membership {
-            /// The authed/tolled address this marker represents.
+            /// The authed address this marker represents.
             pub who: Pubkey,
-            /// Which set (off-chain filter); the seed prefix encodes it on-chain.
-            pub set: u8,
             pub bump: u8,
         }
 
         impl Membership {
             /// Populates a freshly `init`'d marker.
-            pub fn grant(&mut self, who: Pubkey, set: u8, bump: u8) {
+            pub fn grant(&mut self, who: Pubkey, bump: u8) {
                 self.who = who;
-                self.set = set;
                 self.bump = bump;
             }
         }

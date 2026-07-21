@@ -11,6 +11,7 @@ import {
   signDigest,
   watOf,
 } from "./lib/chronicle";
+import { readValAge } from "./lib/read";
 import { createGovernance, governanceExecute } from "./lib/squads";
 import { upgradeInstruction, lastDeployedSlot } from "./lib/loader";
 
@@ -46,22 +47,18 @@ async function main() {
 
   const verifierId = programId("verifier");
   const valId = programId("uscribe_val_consumer");
-  const kisserId = programId("kisser");
   const routerId = programId("uscribe_val_router");
 
   const verifierConfig = pda.verifierConfig(verifierId);
-  const kisserConfig = pda.kisserConfig(kisserId, verifierConfig);
 
   console.log("Programs:");
-  console.log(`  verifier      ${verifierId.toBase58()}`);
+  console.log(`  verifier              ${verifierId.toBase58()}`);
   console.log(`  uscribe_val_consumer  ${valId.toBase58()}`);
-  console.log(`  kisser        ${kisserId.toBase58()}`);
+  console.log(`  uscribe_val_router    ${routerId.toBase58()}`);
 
   // ── Actors ──────────────────────────────────────────────────────────────
   const members = Array.from({ length: N_MEMBERS }, () => Keypair.generate());
   const valAuthed = Keypair.generate(); // authed on the val factory (mints feeds)
-  const kisserAuthed = Keypair.generate(); // authed on the kisser (whitelists readers)
-  const reader = Keypair.generate(); // a consumer that will be tolled
 
   // ══ 1. Governance: Squads multisig + timelock ═════════════════════════════
   console.log(`\n[1] Creating Squads multisig (${THRESHOLD}-of-${N_MEMBERS}, timelock ${TIME_LOCK}s)...`);
@@ -73,7 +70,6 @@ async function main() {
   for (const m of members) await fund(env, m.publicKey, 5);
   await fund(env, gov.vaultPda, 10); // pays rent inside vault txs
   await fund(env, valAuthed.publicKey, 5);
-  await fund(env, kisserAuthed.publicKey, 5);
 
   // ══ 2. Bootstrap the programs (deployer is still upgrade authority) ════════
   console.log("\n[2] Initializing programs (vault is seeded as verifier auth)...");
@@ -90,8 +86,8 @@ async function main() {
     .rpc();
   ok(`verifier.initialize (auth = vault, bar = ${BAR})`);
 
-  // The verifier is bound at construction, as accounts — neither the factory
-  // nor the kisser has a verifier id compiled into it.
+  // The verifier is bound at construction, as accounts — the factory has no
+  // verifier id compiled into it.
   await env.val.methods
     .initFactory([valAuthed.publicKey])
     .accountsPartial({
@@ -110,34 +106,19 @@ async function main() {
     .rpc();
   ok("val.init_factory (default auth list = [valAuthed], bound to verifier at runtime)");
 
-  await env.kisser.methods
-    .initialize(kisserAuthed.publicKey)
-    .accountsPartial({
-      config: kisserConfig,
-      firstAuthed: pda.authedMarker(kisserId, kisserAuthed.publicKey),
-      verifierProgram: verifierId,
-      verifierConfig,
-      payer: deployer.publicKey,
-      program: kisserId,
-      programData: programDataAddress(kisserId),
-      systemProgram: anchor.web3.SystemProgram.programId,
-    })
-    .rpc();
-  ok("kisser.initialize (authed = kisserAuthed, bound to verifier at runtime)");
-
   // ══ 3. Hand every program's upgrade authority to the vault ════════════════
-  console.log("\n[3] Transferring upgrade authority of all 3 programs to the vault...");
-  for (const id of [verifierId, valId, kisserId]) {
+  console.log("\n[3] Transferring upgrade authority to the vault...");
+  for (const id of [verifierId, valId]) {
     cli(
       `solana program set-upgrade-authority ${id.toBase58()} ` +
         `--new-upgrade-authority ${gov.vaultPda.toBase58()} ` +
         `--skip-new-upgrade-authority-signer-check`
     );
   }
-  ok("upgrade authority of verifier/val/kisser = vault");
+  ok("upgrade authority of verifier/val = vault");
 
   // ══ 4. Governance actions (multisig + timelock) ═══════════════════════════
-  console.log("\n[4] Governance: lift a validator + authorize the kisser...");
+  console.log("\n[4] Governance: lift a validator...");
   const validators = generateValidators(BAR);
 
   const liftIx = await env.verifier.methods
@@ -149,20 +130,7 @@ async function main() {
     })
     .instruction();
   await governanceExecute(connection, deployer, gov, [liftIx], "lift validator");
-
-  // `rely` the kisser config PDA as authed on the verifier so it may CPI `kiss`.
-  const relyKisserIx = await env.verifier.methods
-    .rely(kisserConfig)
-    .accountsPartial({
-      authority: gov.vaultPda,
-      callerAuthed: pda.authedMarker(verifierId, gov.vaultPda),
-      newMember: pda.authedMarker(verifierId, kisserConfig),
-      payer: gov.vaultPda,
-      systemProgram: anchor.web3.SystemProgram.programId,
-    })
-    .instruction();
-  await governanceExecute(connection, deployer, gov, [relyKisserIx], "rely(kisser)");
-  ok("validator lifted + kisser authorized via multisig+timelock");
+  ok("validator lifted via multisig+timelock");
 
   // ══ 5. Create a feed instance (child + route, one call) ═══════════════════
   console.log("\n[5] Creating feed instance...");
@@ -240,34 +208,21 @@ async function main() {
     "feed is stamped with the runtime-bound verifier (program + config)"
   );
 
-  // ══ 7. Kisser whitelists a reader; toll-gated read works ══════════════════
-  console.log("\n[7] Whitelisting a reader via the kisser...");
-  await env.kisser.methods
-    .kiss(reader.publicKey)
-    .accountsPartial({
-      config: kisserConfig,
-      authority: kisserAuthed.publicKey,
-      callerAuthed: pda.authedMarker(kisserId, kisserAuthed.publicKey),
-      verifierProgram: verifierId,
-      verifierCallerAuthed: pda.authedMarker(verifierId, kisserConfig),
-      verifierTollEntry: pda.tolledMarker(verifierId, reader.publicKey),
-      systemProgram: anchor.web3.SystemProgram.programId,
-    })
-    .signers([kisserAuthed])
-    .rpc();
-  const tollMarker = await connection.getAccountInfo(
-    pda.tolledMarker(verifierId, reader.publicKey)
+  // ══ 7. Public reads: zero-CPI, direct getter, and through the router ══════
+  console.log("\n[7] Reading the feed...");
+  const direct = await readValAge(connection, routerId, wat);
+  assert(
+    direct.val === expected && direct.age === age,
+    "zero-CPI routed read (route → store prefix) matches the poke"
   );
-  assert(tollMarker !== null, "reader is tolled on the verifier (via kisser CPI)");
-
+  assert(
+    direct.store.equals(child) && direct.program.equals(valId),
+    "route resolves to the minted child"
+  );
   try {
     const sim = await env.val.methods
       .readWithAge()
-      .accountsPartial({
-        tollEntry: pda.tolledMarker(verifierId, reader.publicKey),
-        store: child,
-        reader: reader.publicKey,
-      })
+      .accountsPartial({ store: child })
       .simulate();
     console.log(`    readWithAge() simulated ok (logs: ${sim.raw.length} lines)`);
 
@@ -277,8 +232,6 @@ async function main() {
         route,
         consumerProgram: valId,
         store: child,
-        tollEntry: pda.tolledMarker(verifierId, reader.publicKey),
-        reader: reader.publicKey,
       })
       .simulate();
     console.log(`    router.readWithAge() simulated ok (logs: ${routed.raw.length} lines)`);

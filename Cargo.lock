@@ -786,16 +786,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kisser"
-version = "0.1.0"
-dependencies = [
- "anchor-lang",
- "bytemuck",
- "chronicle-std",
- "verifier",
-]
-
-[[package]]
 name = "lazy_static"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2239,6 +2229,14 @@ version = "0.1.0"
 dependencies = [
  "anchor-lang",
  "chronicle-std",
+ "uscribe_val_router",
+]
+
+[[package]]
+name = "uscribe-val-reader"
+version = "0.1.0"
+dependencies = [
+ "anchor-lang",
  "uscribe_val_router",
 ]
 

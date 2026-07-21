@@ -4,9 +4,7 @@
 
 use anchor_lang::prelude::*;
 
-use chronicle_std::{
-    AuthGranted, AuthRenounced, TollGranted, TollRenounced, AUTHED, AUTHED_SEED, TOLLED,
-};
+use chronicle_std::{AuthGranted, AuthRenounced, AUTHED_SEED};
 use consumer_interface::{chronicle_signed_message, cpi_poke, scheme_ecdsa, PokeArgs};
 
 pub mod verify;
@@ -15,18 +13,16 @@ use verify::{verify_ecdsa, EcdsaData};
 
 declare_id!("3PkUrw1jwoiG1iWKiu7Qvtp7Km6g7UnxzxtNBTze9ZbH");
 
-// Membership PDA type + the `Auth`/`Toll` contexts: `rely`/`deny` (auth) and
-// `kiss`/`diss` (toll).
+// Membership PDA type + the `Auth` contexts: `rely`/`deny` manage governance.
 chronicle_std::membership!();
 chronicle_std::auth_accounts!();
-chronicle_std::toll_accounts!();
 
 /// # Verifier — global config + poke entrypoint
 ///
-/// Owns the validator set and `bar`. Governance (`auth`) and the reader
-/// whitelist (`toll`) are `chronicle_std::Membership` PDA sets owned by this
-/// program; privileged instructions require the caller's `[AUTHED_SEED, caller]`
-/// marker as an account.
+/// Owns the validator set and `bar`. Governance (`auth`) is a
+/// `chronicle_std::Membership` PDA set owned by this program; privileged
+/// instructions require the caller's `[AUTHED_SEED, caller]` marker as an
+/// account.
 #[program]
 pub mod verifier {
     use super::*;
@@ -40,14 +36,14 @@ pub mod verifier {
         cfg.bump = ctx.bumps.config;
         ctx.accounts
             .first_authed
-            .grant(initial_authed, AUTHED, ctx.bumps.first_authed);
+            .grant(initial_authed, ctx.bumps.first_authed);
         emit!(AuthGranted { caller: Pubkey::default(), who: initial_authed });
         Ok(())
     }
 
     /// `rely(who)` — add an authed member. Only callable by auth'ed callers.
     pub fn rely(ctx: Context<Rely>, who: Pubkey) -> Result<()> {
-        ctx.accounts.new_member.grant(who, AUTHED, ctx.bumps.new_member);
+        ctx.accounts.new_member.grant(who, ctx.bumps.new_member);
         emit!(AuthGranted { caller: *ctx.accounts.authority.key, who });
         Ok(())
     }
@@ -55,19 +51,6 @@ pub mod verifier {
     /// `deny(who)` — remove an authed member. Only callable by auth'ed callers.
     pub fn deny(ctx: Context<Deny>, who: Pubkey) -> Result<()> {
         emit!(AuthRenounced { caller: *ctx.accounts.authority.key, who });
-        Ok(())
-    }
-
-    /// `kiss(who)` — grant read access. Only callable by auth'ed callers.
-    pub fn kiss(ctx: Context<Kiss>, who: Pubkey) -> Result<()> {
-        ctx.accounts.new_member.grant(who, TOLLED, ctx.bumps.new_member);
-        emit!(TollGranted { caller: *ctx.accounts.authority.key, who });
-        Ok(())
-    }
-
-    /// `diss(who)` — revoke read access. Only callable by auth'ed callers.
-    pub fn diss(ctx: Context<Diss>, who: Pubkey) -> Result<()> {
-        emit!(TollRenounced { caller: *ctx.accounts.authority.key, who });
         Ok(())
     }
 

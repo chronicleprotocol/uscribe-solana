@@ -8,12 +8,10 @@
  *   1. verifier.initialize(deployer, BAR)        (skipped if initialized)
  *   2. verifier.lift(VALIDATORS)                 (skips already-lifted slots)
  *   3. val.init_factory(deployer)                (skipped if initialized)
- *   4. kisser.initialize(deployer)               (skipped if initialized)
- *   5. rely: kisser on verifier; DEVS on factory + kisser
- *   6. Squads v4 multisig (members = deployer + DEVS, THRESHOLD, TIME_LOCK)
- *   7. rely vault on verifier
- *   8. transfer upgrade authority of all programs to the vault
- *   9. print (and optionally write) the chronicles config JSONs
+ *   4. rely: DEVS on factory; vault everywhere
+ *   5. Squads v4 multisig (members = deployer + DEVS, THRESHOLD, TIME_LOCK)
+ *   6. transfer upgrade authority of all programs to the vault
+ *   7. print (and optionally write) the chronicles config JSONs
  *
  * Env:
  *   RPC_URL           default https://api.devnet.solana.com
@@ -90,7 +88,7 @@ async function exists(env: Env, pk: PublicKey): Promise<boolean> {
   return (await env.connection.getAccountInfo(pk)) !== null;
 }
 
-/** rely `who` on a chronicle-std program (verifier / val / kisser), signed by the deployer. */
+/** rely `who` on a chronicle-std program (verifier / val / router), signed by the deployer. */
 async function rely(
   env: Env,
   program: anchor.Program,
@@ -121,10 +119,8 @@ async function main() {
 
   const verifierId = programId("verifier");
   const valId = programId("uscribe_val_consumer");
-  const kisserId = programId("kisser");
   const verifierConfig = pda.verifierConfig(verifierId);
   const factory = pda.factory(valId);
-  const kisserConfig = pda.kisserConfig(kisserId, verifierConfig);
 
   console.log(`RPC:      ${RPC_URL}`);
   console.log(`deployer: ${deployer.publicKey.toBase58()}`);
@@ -141,7 +137,6 @@ async function main() {
   for (const [name, id] of [
     ["verifier", verifierId],
     ["uscribe_val_consumer", valId],
-    ["kisser", kisserId],
   ] as const) {
     if (!(await exists(env, id))) {
       throw new Error(`program ${name} (${id.toBase58()}) not deployed — run anchor deploy first`);
@@ -266,40 +261,14 @@ async function main() {
     ok(`val.init_factory (default auth list = ${devs.length} dev(s) + vault)`);
   }
 
-  // ── 4. kisser ────────────────────────────────────────────────────────────
-  console.log("\n[3] kisser");
-  if (await exists(env, kisserConfig)) {
-    skip("kisser.initialize");
-  } else {
-    await env.kisser.methods
-      .initialize(deployer.publicKey)
-      .accountsPartial({
-        config: kisserConfig,
-        firstAuthed: pda.authedMarker(kisserId, deployer.publicKey),
-        verifierProgram: verifierId,
-        verifierConfig,
-        payer: deployer.publicKey,
-        program: kisserId,
-        programData: programDataAddress(kisserId),
-        systemProgram: anchor.web3.SystemProgram.programId,
-      })
-      .rpc();
-    ok("kisser.initialize (auth = deployer)");
-  }
-
-  // ── 5. rely: kisser on verifier, devs on factory + kisser ────────────────
-  console.log("\n[4] auth wiring");
-  await rely(env, env.verifier, verifierId, kisserConfig, "kisser on verifier");
+  // ── 4. rely: devs on factory; vault everywhere — governance must hold
+  // every auth set, not just the verifier's, so it can manage feeds too.
+  console.log("\n[3] auth wiring");
   for (const dev of devs) {
     await rely(env, env.val, valId, dev, `dev ${dev.toBase58()} on factory`); // no-op when seeded at init
-    await rely(env, env.kisser, kisserId, dev, `dev ${dev.toBase58()} on kisser`);
   }
-
-  // ── 7. rely vault everywhere — governance must hold every auth set, not
-  // just the verifier's, so it can manage feeds and kisser membership too.
   await rely(env, env.verifier, verifierId, vaultPda, "vault on verifier");
   await rely(env, env.val, valId, vaultPda, "vault on factory");
-  await rely(env, env.kisser, kisserId, vaultPda, "vault on kisser");
 
   // ── 7b. router (stable read endpoint): auth = vault only, so retargets
   // always pass through governance.
@@ -334,7 +303,7 @@ async function main() {
   } else {
     const keypairFile =
       process.env.DEPLOYER_KEYPAIR || path.join(os.homedir(), ".config", "solana", "id.json");
-    const governed = [verifierId, valId, kisserId];
+    const governed = [verifierId, valId];
     if (await exists(env, routerId)) governed.push(routerId);
     for (const id of governed) {
       const authority = await currentUpgradeAuthority(env, id);
@@ -364,15 +333,10 @@ async function main() {
       programId: verifierId.toBase58(),
       address: verifierConfig.toBase58(),
       IAuth: {
-        authed: [
-          deployer.publicKey.toBase58(),
-          vaultPda.toBase58(),
-          kisserConfig.toBase58(),
-        ],
+        authed: [deployer.publicKey.toBase58(), vaultPda.toBase58()],
         __chaincheck_disabled: false,
         __chaincheck_severity: "critical",
       },
-      IToll: { tolled: [], __chaincheck_disabled: false, __chaincheck_severity: "info" },
       IVerifier: {
         bar: BAR,
         validators: validators.map((v) => `0x${v.toString("hex")}`),
@@ -393,30 +357,6 @@ async function main() {
       programId: valId.toBase58(),
       address: factory.toBase58(),
       IFactory: {
-        verifierProgram: verifierId.toBase58(),
-        verifierConfig: verifierConfig.toBase58(),
-        __chaincheck_disabled: false,
-        __chaincheck_severity: "critical",
-      },
-      IAuth: {
-        authed: [...devs.map((d) => d.toBase58()), vaultPda.toBase58()],
-        __chaincheck_disabled: false,
-        __chaincheck_severity: "critical",
-      },
-      IUpgradeAuthority: {
-        authority: vaultPda.toBase58(),
-        __chaincheck_disabled: false,
-        __chaincheck_severity: "critical",
-      },
-    },
-    "ChronicleGovernance_Operations_Kiss.json": {
-      name: "ChronicleGovernance_Operations_Kiss",
-      contract: "Operations_Kiss",
-      cluster: CLUSTER_NAME,
-      environment: ENV_NAME,
-      programId: kisserId.toBase58(),
-      address: kisserConfig.toBase58(),
-      IKisser: {
         verifierProgram: verifierId.toBase58(),
         verifierConfig: verifierConfig.toBase58(),
         __chaincheck_disabled: false,
