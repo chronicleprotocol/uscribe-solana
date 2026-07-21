@@ -1,5 +1,9 @@
 # uscribe-solana
 
+- toll system
+- standard interface, i.e. last poke time
+
+
 A Solana (Anchor) port of uscribe. Because Solana has no
 contract inheritance (EVM's `Consumer is UScribe, Toll`), the stack is split into
 composable programs joined by CPI (cross program invocation):
@@ -9,6 +13,7 @@ composable programs joined by CPI (cross program invocation):
 | `verifier` | Owns the **single global config** (`auth`, `toll`, validators, `bar`) **and is the poke entrypoint**: verifies, emits the `proofURI`, and pokes the named consumer | `UScribe` verification + base |
 | `val-consumer` | Receives the verified poke from the verifier via `poke`; checks caller==verifier + wat==expected; stores `(val, age)`; serves reads gated by the global whitelist | `Consumer is UScribe, Toll` |
 | `kisser` | Lets its own self-managing auth set grant (`kiss`) global read access | `KissGovernanceOperator` / `Kisser` |
+| `uscribe-val-router` | Stable read endpoint: one `Route` PDA per feed points at the active consumer `(program, store)`; a governance `set_target` migrates every client atomically | `ChronicleRegistry` / proxy |
 | `consumer-interface` (crate) | Chronicle-message helpers + the `poke` CPI ABI the verifier drives consumers with | shared consumer glue |
 | `chronicle-std` (crate) | The `Membership` PDA primitive, one mechanism for both `Auth` and `Toll` | `chronicle-std` |
 
@@ -22,16 +27,16 @@ own config PDA, which is the consumer's proof the data is genuine.
 factory ── init_factory() ──▶ val-consumer   (binds the verifier once, passed as accounts — no hardcoded id)
 factory ── create(name) ──▶ val-consumer   (mints a child for wat=keccak(name), stamped with the verifier; many per wat allowed)
 
-validators ──sign (age ‖ payload, proofURI) for wat off-chain──┐
+validators ──sign (payload, proofURI) for wat off-chain──┐   payload = abi.encode(PokeData{uint48 age, uint128 val})
                                                                ▼
-anyone ── poke(consumer, wat, age, payload, proofURI, sigs) ──▶ verifier
+anyone ── poke(consumer, wat, payload, proofURI, sigs) ──▶ verifier
                                           ├─ verify sigs vs global validator set
                                           ├─ emit UPoked { wat, proofURI }          (the uri link)
-                                          └─CPI poke(wat, age, payload)──▶ val-consumer   (signed as config PDA)
+                                          └─CPI poke(wat, payload, proofURI)──▶ val-consumer   (signed as config PDA)
                                                  checks caller==verifier PDA + wat==expected;
                                                  stores (val, age) into the created instance
 
-consumer-of-oracle ── readWithAge ──▶ val-consumer   (checks global toll; errs if never poked)
+consumer-of-oracle ── readWithAge ──▶ router ──CPI readWithAge──▶ val-consumer   (route follows the active store; the consumer checks the global toll; errs if never poked)
 
 kisser authed ── kiss(reader) ──▶ kisser ──CPI kiss──▶ verifier   (global Toll; kisser PDA is authed on the verifier; add-only)
 governance ── lift/drop/set_bar, kiss/diss ──▶ verifier ;  the kisser's authed list self-manages via rely/deny ──▶ kisser
@@ -48,6 +53,7 @@ uscribe-solana/
     ├── verifier/                # global config + poke entrypoint (verify, emit uri, poke consumer)
     ├── consumers/
     │   └── val/                 # consumer: poke (from verifier) → store (val, age); readWithAge
+    │       └── router/          # stable read endpoint: route per wat → active (program, store)
     └── operators/
         └── kisser/              # self-managing auth set; kiss (add-only whitelisting)
 ```
@@ -58,7 +64,7 @@ uscribe-solana/
   whitelist (`toll`), the validator set, and `bar`, lives in a single account,
   the verifier's `VerifierConfig` (PDA `["verifier"]`). Only the verifier mutates
   it; consumers and operators load it read-only.
-- **Verifier is the poke entrypoint.** `verifier::poke(consumer, wat, age,
+- **Verifier is the poke entrypoint.** `verifier::poke(consumer, wat,
   payload, proofURI, sigs)` reconstructs the Chronicle Signed Message, checks it
   against the global validator set (ids = `address[0]`, 256 slots, 256-bit bloom
   for uniqueness; `secp256k1_recover` is the `ecrecover` analogue), **emits the
@@ -127,13 +133,26 @@ uscribe-solana/
 - **Enumeration is off-chain.** Listing every member (Solidity's `authed()` /
   `tolled()` `address[]` views) is a naive `getProgramAccounts` scan filtered by
   the `Membership` discriminator and its `set` byte — never done on-chain.
-- **Age-monotonic replay protection.** `age` is a `u64` nonce/timestamp signed as
-  an 8-byte prefix of the payload (so a relayer can't forge it); the consumer
-  requires it to strictly increase.
+- **Age-monotonic replay protection.** The payload is opaque to the verifier;
+  for the val consumer it is uScribe's `abi.encode(PokeData { uint48 age,
+  uint128 val })`. `age` is therefore validator-signed (a relayer can't forge
+  it), and the consumer requires it to strictly increase. The 18-decimal
+  `uint128 val` is stored as-is.
 - **Signature compatibility.** The verifier reconstructs the Chronicle Signed
   Message byte-for-byte (`"\x19Chronicle Signed Message:\n32"` prefix over
-  `scheme ‖ wat ‖ (age ‖ payload) ‖ proofURI`), matching uScribe's generic
+  `scheme ‖ wat ‖ payload ‖ proofURI`), matching uScribe's generic
   payload verification.
+- **Stable reads via the router.** Clients hardcode only the router's id and a
+  wat; `create` mints the child and — when the optional router accounts are
+  supplied — CPIs the router's `init_route` in the same call, so a feed is born
+  routed (omit them for an unrouted feed; `init_route` can still be called
+  directly later). `Route { wat, name, program, store }`
+  points at the active consumer; a data-model migration deploys the new consumer
+  alongside the old and a single auth-gated `set_target` flips every client
+  atomically. The router adds no gating of its own — the forwarded reader signer
+  keeps the consumer's toll in force. Route creation is gated on the *target
+  program's* auth set (a feed-deployment concern); retargeting on the router's
+  own auth set (a governance concern).
 - **Whitelisting via the kisser.** The `kisser` delegates *adding* readers to
   its own flat, **self-managing auth set** (members `rely`/`deny` each other).
   The kisser config PDA is `rely`'d as authed on the verifier, and its

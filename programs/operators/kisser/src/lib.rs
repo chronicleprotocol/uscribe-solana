@@ -82,6 +82,7 @@ pub mod kisser {
 // State
 
 #[account]
+#[derive(InitSpace)]
 pub struct KisserConfig {
     /// The verifier **program** this kisser CPIs.
     pub verifier_program: Pubkey,
@@ -92,7 +93,6 @@ pub struct KisserConfig {
 
 impl KisserConfig {
     pub const SEED: &'static [u8] = b"kisser";
-    pub const SPACE: usize = 8 + 32 + 32 + 1;
 }
 
 //------------------------------------------------------------------------------
@@ -104,7 +104,7 @@ pub struct Initialize<'info> {
     #[account(
         init,
         payer = payer,
-        space = KisserConfig::SPACE,
+        space = 8 + KisserConfig::INIT_SPACE,
         seeds = [KisserConfig::SEED, verifier_config.key().as_ref()],
         bump,
     )]
@@ -112,7 +112,7 @@ pub struct Initialize<'info> {
     #[account(
         init,
         payer = payer,
-        space = Membership::SPACE,
+        space = 8 + Membership::INIT_SPACE,
         seeds = [AUTHED_SEED, initial_authed.as_ref()],
         bump,
     )]

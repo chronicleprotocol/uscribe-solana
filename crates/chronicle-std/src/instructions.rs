@@ -33,7 +33,7 @@ macro_rules! auth_accounts {
             #[account(
                 init,
                 payer = payer,
-                space = Membership::SPACE,
+                space = 8 + Membership::INIT_SPACE,
                 seeds = [$crate::AUTHED_SEED, who.as_ref()],
                 bump,
             )]
@@ -70,7 +70,7 @@ macro_rules! toll_accounts {
             #[account(
                 init,
                 payer = payer,
-                space = Membership::SPACE,
+                space = 8 + Membership::INIT_SPACE,
                 seeds = [$crate::TOLLED_SEED, who.as_ref()],
                 bump,
             )]

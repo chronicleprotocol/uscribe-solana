@@ -2234,7 +2234,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
 
 [[package]]
-name = "val-consumer"
+name = "uscribe-val-consumer"
+version = "0.1.0"
+dependencies = [
+ "anchor-lang",
+ "chronicle-std",
+ "uscribe_val_router",
+]
+
+[[package]]
+name = "uscribe_val_router"
 version = "0.1.0"
 dependencies = [
  "anchor-lang",

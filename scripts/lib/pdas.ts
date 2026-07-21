@@ -7,6 +7,7 @@ const VERIFIER_SEED = Buffer.from("verifier");
 const FACTORY_SEED = Buffer.from("factory");
 const VAL_SEED = Buffer.from("val");
 const KISSER_SEED = Buffer.from("kisser");
+const ROUTE_SEED = Buffer.from("route");
 
 /** The single global verifier config PDA — also the CPI signer for `poke`. */
 export function verifierConfig(verifierId: PublicKey): PublicKey {
@@ -39,6 +40,14 @@ export function valChild(valId: PublicKey, index: bigint | number): PublicKey {
   const buf = Buffer.alloc(8);
   buf.writeBigUInt64LE(BigInt(index));
   return PublicKey.findProgramAddressSync([VAL_SEED, buf], valId)[0];
+}
+
+/** A feed's route PDA under the router, seeded by its wat. */
+export function route(routerId: PublicKey, wat: Uint8Array): PublicKey {
+  return PublicKey.findProgramAddressSync(
+    [ROUTE_SEED, Buffer.from(wat)],
+    routerId
+  )[0];
 }
 
 /** The kisser config PDA for a given verifier config. */

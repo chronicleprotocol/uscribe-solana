@@ -1,12 +1,12 @@
 [package]
-name = "val-consumer"
+name = "uscribe-val-consumer"
 version = "0.1.0"
 description = "Example uScribe consumer — stores a (val, age) and serves whitelisted reads"
 edition = "2021"
 
 [lib]
 crate-type = ["cdylib", "lib"]
-name = "val_consumer"
+name = "uscribe_val_consumer"
 
 [features]
 default = []
@@ -14,12 +14,13 @@ cpi = ["no-entrypoint"]
 no-entrypoint = []
 no-idl = []
 no-log-ix-name = []
-idl-build = ["anchor-lang/idl-build", "chronicle-std/idl-build"]
+idl-build = ["anchor-lang/idl-build", "chronicle-std/idl-build", "uscribe_val_router/idl-build"]
 anchor-debug = []
 custom-heap = []
 custom-panic = []
 
 [dependencies]
+uscribe_val_router = { path = "router", features = ["cpi"] }
 anchor-lang = "0.31.0"
 chronicle-std = { path = "../../../crates/chronicle-std" }
 

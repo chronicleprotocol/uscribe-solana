@@ -16,8 +16,8 @@ export function schemeEcdsa(): Buffer {
 
 /**
  * `keccak256("\x19Chronicle Signed Message:\n32" ++ keccak256(scheme ++ wat ++
- * payload ++ proofURI))`. `payload` is the *signed* payload — `age_be(8) ++
- * value`, exactly as the verifier reassembles it in `poke`.
+ * payload ++ proofURI))`. `payload` is covered byte-for-byte — for the val
+ * consumer it is `abi.encode(PokeData)` (see `encodePokeData`).
  */
 export function chronicleSignedMessage(
   wat: Uint8Array,
@@ -87,18 +87,22 @@ export function signDigest(digest: Uint8Array, priv: Uint8Array): EcdsaSig {
   };
 }
 
-/** Big-endian u128 as 16 bytes — the val consumer's value payload encoding. */
-export function u128BE(value: bigint): Buffer {
-  if (value < 0n || value >= 1n << 128n) throw new Error("value exceeds u128");
-  const buf = Buffer.alloc(16);
-  buf.writeBigUInt64BE(value >> 64n, 0);
-  buf.writeBigUInt64BE(value & 0xffffffffffffffffn, 8);
+/** A value left-padded to a 32-byte big-endian word (Solidity abi encoding). */
+function abiWord(value: bigint): Buffer {
+  if (value < 0n || value >= 1n << 256n) throw new Error("value exceeds a word");
+  const buf = Buffer.alloc(32);
+  for (let i = 0; i < 4; i++) {
+    buf.writeBigUInt64BE((value >> BigInt(64 * (3 - i))) & 0xffffffffffffffffn, i * 8);
+  }
   return buf;
 }
 
-/** Big-endian u64 as 8 bytes — the signed `age` prefix. */
-export function u64BE(value: bigint): Buffer {
-  const buf = Buffer.alloc(8);
-  buf.writeBigUInt64BE(value);
-  return buf;
+/**
+ * `abi.encode(PokeData { uint48 age, uint128 val })` — uScribe's poked payload,
+ * two left-padded 32-byte words. `val` is 18-decimal.
+ */
+export function encodePokeData(age: bigint, val: bigint): Buffer {
+  if (age >= 1n << 48n) throw new Error("age exceeds uint48");
+  if (val >= 1n << 128n) throw new Error("val exceeds uint128");
+  return Buffer.concat([abiWord(age), abiWord(val)]);
 }

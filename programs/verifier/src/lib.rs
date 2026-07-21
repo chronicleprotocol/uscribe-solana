@@ -123,22 +123,19 @@ pub mod verifier {
         verify_ecdsa(&cfg, &message, &sigs)
     }
 
-    /// The poke entrypoint. Verifies the signed `(wat, age, payload)`, emits the
-    /// `proof_uri`, then CPIs `poke` on the named consumer — signed as the
-    /// config PDA. Permissionless: security is the signatures, not the caller.
+    /// The poke entrypoint. Verifies the signed `(wat, payload, proof_uri)`,
+    /// emits the `proof_uri`, then CPIs `poke` on the named consumer — signed
+    /// as the config PDA. The payload is opaque here (the consumer decodes
+    /// it); the digest covers it byte-for-byte, exactly as on the EVM.
+    /// Permissionless: security is the signatures, not the caller.
     pub fn poke<'info>(
         ctx: Context<'_, '_, '_, 'info, Poke<'info>>,
         wat: [u8; 32],
-        age: u64,
         payload: Vec<u8>,
         proof_uri: String,
         sigs: Vec<EcdsaData>,
     ) -> Result<()> {
-        // Validators sign `age_be(8) ++ payload` as the message payload.
-        let mut signed = Vec::with_capacity(8 + payload.len());
-        signed.extend_from_slice(&age.to_be_bytes());
-        signed.extend_from_slice(&payload);
-        let digest = chronicle_signed_message(&scheme_ecdsa(), &wat, &signed, &proof_uri);
+        let digest = chronicle_signed_message(&scheme_ecdsa(), &wat, &payload, &proof_uri);
 
         let bump = {
             let cfg = ctx.accounts.config.load()?;
@@ -146,7 +143,7 @@ pub mod verifier {
             cfg.bump
         };
 
-        emit!(UPoked { wat, proof_uri });
+        emit!(UPoked { wat, proof_uri: proof_uri.clone() });
 
         let seeds: &[&[u8]] = &[VerifierConfig::SEED, &[bump]];
         cpi_poke(
@@ -154,7 +151,7 @@ pub mod verifier {
             ctx.accounts.config.to_account_info(),
             ctx.accounts.consumer_store.to_account_info(),
             ctx.remaining_accounts,
-            PokeArgs { wat, age, payload },
+            PokeArgs { wat, payload, proof_uri },
             &[seeds],
         )
     }
@@ -201,7 +198,7 @@ pub struct Initialize<'info> {
     #[account(
         init,
         payer = payer,
-        space = Membership::SPACE,
+        space = 8 + Membership::INIT_SPACE,
         seeds = [AUTHED_SEED, initial_authed.as_ref()],
         bump,
     )]

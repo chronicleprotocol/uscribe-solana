@@ -6,7 +6,8 @@ skip-lint = false
 
 [programs.localnet]
 kisser = "AHrjMAyjdntoHdj6HM4UGj8WF1zRQ7gzWVzzf1mdpv4d"
-val_consumer = "3cQEAsBUdoDwH8JWxQ2u9fJQ69Uig5CAy5NwVswrSha1"
+uscribe_val_router = "CcmH2T5Nm37yz1wFY6Dy3iTbz1vSP1rMMApvwqkj9s2i"
+uscribe_val_consumer = "3cQEAsBUdoDwH8JWxQ2u9fJQ69Uig5CAy5NwVswrSha1"
 verifier = "3PkUrw1jwoiG1iWKiu7Qvtp7Km6g7UnxzxtNBTze9ZbH"
 
 [registry]
@@ -17,7 +18,7 @@ cluster = "localnet"
 wallet = "~/.config/solana/id.json"
 
 [workspace]
-members = ["programs/verifier", "programs/consumers/val", "programs/operators/kisser"]
+members = ["programs/verifier", "programs/consumers/val", "programs/operators/kisser", "programs/consumers/val/router"]
 
 [scripts]
 test = "yarn run ts-mocha -p ./tsconfig.json -t 1000000 tests/**/*.ts"

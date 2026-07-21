@@ -12,15 +12,19 @@ use anchor_lang::solana_program::instruction::{AccountMeta, Instruction};
 use anchor_lang::solana_program::keccak;
 use anchor_lang::solana_program::program::invoke_signed;
 
-/// Anchor discriminator for a consumer's `poke(wat, age, payload)` instruction.
+/// Anchor discriminator for a consumer's `poke(wat, payload, proof_uri)` instruction.
 pub const POKE_DISCRIMINATOR: [u8; 8] = [46, 24, 16, 107, 212, 9, 17, 5];
 
 /// Arguments of a consumer's `poke`, in Anchor instruction-argument order.
+/// The payload is the signed bytes verbatim; its encoding is the consumer's
+/// concern (the val consumer decodes a `(val, age)` uint256 pair).
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
 pub struct PokeArgs {
     pub wat: [u8; 32],
-    pub age: u64,
     pub payload: Vec<u8>,
+    /// The proof URI (eg ipfs://…) that was part of the signed message — the
+    /// consumer stores it so every value is traceable to its proof.
+    pub proof_uri: String,
 }
 
 /// CPIs `poke` on `consumer_program`, signed by `authority` (the verifier's

@@ -58,6 +58,7 @@ macro_rules! membership {
         // `Pubkey` is spelled unqualified on purpose: Anchor's IDL builder only
         // maps it to the builtin `pubkey` type by that exact name.
         #[account]
+        #[derive(InitSpace)]
         pub struct Membership {
             /// The authed/tolled address this marker represents.
             pub who: Pubkey,
@@ -67,8 +68,6 @@ macro_rules! membership {
         }
 
         impl Membership {
-            pub const SPACE: usize = 8 + 32 + 1 + 1;
-
             /// Populates a freshly `init`'d marker.
             pub fn grant(&mut self, who: Pubkey, set: u8, bump: u8) {
                 self.who = who;

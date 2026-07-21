@@ -22,7 +22,7 @@ ARCH="${SBF_ARCH:-v3}"
 # building three programs' dep graphs at once can exhaust RAM on modest machines.
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
 
-for p in programs/verifier programs/consumers/val programs/operators/kisser; do
+for p in programs/verifier programs/consumers/val programs/operators/kisser programs/consumers/val/router; do
   echo ">> building $p (arch $ARCH)"
   ( cd "$p" && cargo build-sbf --arch "$ARCH" )
 done

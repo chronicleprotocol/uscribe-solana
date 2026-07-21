@@ -3,6 +3,7 @@ members = [
     "programs/verifier",
     "programs/consumers/val",
     "programs/operators/kisser",
+    "programs/consumers/val/router",
     "crates/chronicle-std",
     "crates/consumer-interface",
 ]
