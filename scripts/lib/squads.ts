@@ -71,6 +71,30 @@ export async function createGovernance(
   return { multisigPda, vaultPda, members, threshold, timeLock };
 }
 
+/**
+ * Loads an existing multisig into a Governance handle. `members` are the
+ * locally available signer keypairs (they must be members; for a 1-of-1
+ * stage multisig that is just the deployer).
+ */
+export async function loadGovernance(
+  connection: Connection,
+  multisigPda: PublicKey,
+  members: Keypair[]
+): Promise<Governance> {
+  const info = await multisig.accounts.Multisig.fromAccountAddress(
+    connection,
+    multisigPda
+  );
+  const [vaultPda] = multisig.getVaultPda({ multisigPda, index: 0 });
+  return {
+    multisigPda,
+    vaultPda,
+    members,
+    threshold: Number(info.threshold),
+    timeLock: Number(info.timeLock),
+  };
+}
+
 async function nextTransactionIndex(
   connection: Connection,
   multisigPda: PublicKey
@@ -105,8 +129,11 @@ export async function governanceExecute(
     instructions,
   });
 
+  // Each step is confirmed before the next is sent: with skipPreflight and no
+  // confirmation, an approve/execute can land before its prerequisite account
+  // exists (flaky AccountNotInitialized failures).
   console.log(`  [gov] "${label}" — creating vault tx #${transactionIndex}`);
-  await multisig.rpc.vaultTransactionCreate({
+  const createSig = await multisig.rpc.vaultTransactionCreate({
     connection,
     feePayer: proposer,
     multisigPda,
@@ -118,8 +145,9 @@ export async function governanceExecute(
     memo: label,
     sendOptions: { skipPreflight: true },
   });
+  await connection.confirmTransaction(createSig, "confirmed");
 
-  await multisig.rpc.proposalCreate({
+  const proposalSig = await multisig.rpc.proposalCreate({
     connection,
     feePayer: proposer,
     multisigPda,
@@ -127,9 +155,10 @@ export async function governanceExecute(
     creator: proposer,
     sendOptions: { skipPreflight: true },
   });
+  await connection.confirmTransaction(proposalSig, "confirmed");
 
   for (let i = 0; i < threshold; i++) {
-    await multisig.rpc.proposalApprove({
+    const approveSig = await multisig.rpc.proposalApprove({
       connection,
       feePayer: members[i],
       multisigPda,
@@ -137,6 +166,7 @@ export async function governanceExecute(
       member: members[i],
       sendOptions: { skipPreflight: true },
     });
+    await connection.confirmTransaction(approveSig, "confirmed");
   }
   console.log(`  [gov] approved by ${threshold} member(s); waiting timelock ${timeLock}s`);
   await sleep((timeLock + 2) * 1000);
@@ -150,6 +180,16 @@ export async function governanceExecute(
     signers: [proposer],
     sendOptions: { skipPreflight: true },
   });
-  await connection.confirmTransaction(sig, "confirmed");
+  const conf = await connection.confirmTransaction(sig, "confirmed");
+  if (conf.value.err) {
+    const tx = await connection.getTransaction(sig, {
+      commitment: "confirmed",
+      maxSupportedTransactionVersion: 0,
+    });
+    const logs = tx?.meta?.logMessages?.join("\n    ") ?? "(no logs)";
+    throw new Error(
+      `governance execution of "${label}" failed on-chain (${sig}):\n    ${logs}`
+    );
+  }
   console.log(`  [gov] executed "${label}" (${sig})`);
 }

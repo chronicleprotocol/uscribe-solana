@@ -1,0 +1,26 @@
+[package]
+name = "uscribe_val_router"
+version = "0.1.0"
+description = "Stable read endpoint for val consumer feeds — routes clients to the active store per feed, so data-model migrations are a governance retarget instead of a client change"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "uscribe_val_router"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build"]
+anchor-debug = []
+custom-heap = []
+custom-panic = []
+
+[dependencies]
+anchor-lang = "0.31.0"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }

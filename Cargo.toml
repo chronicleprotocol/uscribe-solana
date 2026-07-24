@@ -2,9 +2,9 @@
 members = [
     "programs/verifier",
     "programs/consumers/val",
-    "programs/operators/kisser",
-    "crates/chronicle-std",
+    "programs/consumers/val/router",
     "crates/consumer-interface",
+    "sdk/val-reader",
 ]
 resolver = "2"
 

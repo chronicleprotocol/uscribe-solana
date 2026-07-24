@@ -53,7 +53,7 @@ export interface Env {
   deployer: Keypair;
   verifier: anchor.Program;
   val: anchor.Program;
-  kisser: anchor.Program;
+  router: anchor.Program;
 }
 
 export function makeEnv(): Env {
@@ -70,8 +70,8 @@ export function makeEnv(): Env {
     provider,
     deployer,
     verifier: loadProgram("verifier", provider),
-    val: loadProgram("val_consumer", provider),
-    kisser: loadProgram("kisser", provider),
+    val: loadProgram("uscribe_val_consumer", provider),
+    router: loadProgram("uscribe_val_router", provider),
   };
 }
 

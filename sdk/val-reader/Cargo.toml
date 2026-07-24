@@ -1,0 +1,18 @@
+[package]
+name = "uscribe-val-reader"
+version = "0.1.0"
+description = "Chronicle feed-reading SDK — anchor-free, hardcodes the router id and parses the route + val/age store at fixed offsets"
+edition = "2021"
+
+[lib]
+crate-type = ["lib"]
+name = "uscribe_val_reader"
+
+[dependencies]
+solana-program = "2"
+
+# Layout-pinning tests only; integrators never pull these.
+[dev-dependencies]
+anchor-lang = "0.31.0"
+uscribe_val_router = { path = "../../programs/consumers/val/router", features = ["no-entrypoint"] }
+uscribe-val-consumer = { path = "../../programs/consumers/val", features = ["no-entrypoint"] }
