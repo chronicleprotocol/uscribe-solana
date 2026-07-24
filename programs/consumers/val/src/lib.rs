@@ -5,24 +5,16 @@
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::bpf_loader_upgradeable;
 use anchor_lang::solana_program::keccak;
-use anchor_lang::solana_program::program::{invoke_signed, set_return_data};
-use anchor_lang::solana_program::system_instruction;
-use anchor_lang::Discriminator;
+use anchor_lang::solana_program::program::set_return_data;
 
-use chronicle_std::{AuthGranted, AuthRenounced, AUTHED_SEED};
-
-declare_id!("3cQEAsBUdoDwH8JWxQ2u9fJQ69Uig5CAy5NwVswrSha1");
-
-// Membership PDA type + the `Auth` contexts: `rely`/`deny` manage who may
-// `create` feeds.
-chronicle_std::membership!();
-chronicle_std::auth_accounts!();
+declare_id!("3nnkzydQABD7cWKiqzT4t1cRJTzJrY2SMyi3Vjjbc73h");
 
 /// # Val consumer (example uScribe consumer) + factory
 ///
 /// One deployed program, many feeds. The **factory** pins the verifier at
-/// `init_factory` and mints child feeds (`create`); `create` is gated on the
-/// factory's own auth set (a `chronicle_std` membership owned by this program).
+/// `init_factory` and mints child feeds (`create`), gated on the factory's
+/// single `owner` (deliberately separate from the program upgrade authority).
+/// Routing lives in the standalone router factory.
 ///
 /// After validating a poke the verifier CPIs `poke` on a child, signed as its
 /// config PDA; the child checks caller == verifier and wat == expected.
@@ -31,88 +23,77 @@ chronicle_std::auth_accounts!();
 pub mod uscribe_val_consumer {
     use super::*;
 
-    /// Bootstraps the factory with its default auth list, binding it to a
-    /// verifier.
+    /// Bootstraps the factory with its owner, binding it to a verifier.
     ///
     /// The verifier is supplied as **accounts, not a hardcoded id**; both keys
-    /// are recorded and stamped onto every feed. `initial_authed` seeds the
-    /// full admin set in one shot (eg deployer + governance vault); the
-    /// caller passes one uninitialized `[AUTHED_SEED, who]` marker PDA per
-    /// member as remaining accounts, in order. Only callable by the shared
-    /// upgrade authority of this program and the verifier — see [`InitFactory`].
-    pub fn init_factory<'info>(
-        ctx: Context<'_, '_, 'info, 'info, InitFactory<'info>>,
-        initial_authed: Vec<Pubkey>,
-    ) -> Result<()> {
-        require!(!initial_authed.is_empty(), ValError::EmptyAuthList);
+    /// are recorded and stamped onto every feed. Only callable by the shared
+    /// upgrade authority of this program and the verifier, see [`InitFactory`].
+    pub fn init_factory(ctx: Context<InitFactory>, owner: Pubkey, offboarder: Pubkey) -> Result<()> {
         let f = &mut ctx.accounts.factory;
         f.count = 0;
+        f.owner = owner;
+        f.offboarder = offboarder;
         f.verifier_program = ctx.accounts.verifier_program.key();
         f.verifier_config = ctx.accounts.verifier_config.key();
         f.bump = ctx.bumps.factory;
-
-        require!(
-            ctx.remaining_accounts.len() == initial_authed.len(),
-            ValError::BadAuthMarker
-        );
-        let rent = Rent::get()?.minimum_balance(8 + Membership::INIT_SPACE);
-        for (who, marker) in initial_authed.iter().zip(ctx.remaining_accounts.iter()) {
-            let (pda, bump) =
-                Pubkey::find_program_address(&[AUTHED_SEED, who.as_ref()], ctx.program_id);
-            require_keys_eq!(marker.key(), pda, ValError::BadAuthMarker);
-            invoke_signed(
-                &system_instruction::create_account(
-                    &ctx.accounts.payer.key(),
-                    &pda,
-                    rent,
-                    (8 + Membership::INIT_SPACE) as u64,
-                    ctx.program_id,
-                ),
-                &[
-                    ctx.accounts.payer.to_account_info(),
-                    marker.clone(),
-                    ctx.accounts.system_program.to_account_info(),
-                ],
-                &[&[AUTHED_SEED, who.as_ref(), &[bump]]],
-            )?;
-            // Write the Membership layout the `membership!` macro defines:
-            // discriminator ++ who ++ bump.
-            let mut data = marker.try_borrow_mut_data()?;
-            data[..8].copy_from_slice(Membership::DISCRIMINATOR);
-            data[8..40].copy_from_slice(who.as_ref());
-            data[40] = bump;
-            emit!(AuthGranted { caller: Pubkey::default(), who: *who });
-        }
+        emit!(OwnerUpdated { old_owner: Pubkey::default(), new_owner: owner });
+        emit!(OffboarderUpdated { old_offboarder: Pubkey::default(), new_offboarder: offboarder });
         Ok(())
     }
 
-    /// `rely(who)`: add an authed member. Only callable by auth'ed callers.
-    pub fn rely(ctx: Context<Rely>, who: Pubkey) -> Result<()> {
-        ctx.accounts.new_member.grant(who, ctx.bumps.new_member);
-        emit!(AuthGranted { caller: *ctx.accounts.authority.key, who });
+    /// Hands the factory to a new owner. Only callable by the owner.
+    pub fn set_owner(ctx: Context<SetOwner>, new_owner: Pubkey) -> Result<()> {
+        let f = &mut ctx.accounts.factory;
+        emit!(OwnerUpdated { old_owner: f.owner, new_owner });
+        f.owner = new_owner;
         Ok(())
     }
 
-    /// `deny(who)`: remove an authed member. Only callable by auth'ed callers.
-    pub fn deny(ctx: Context<Deny>, who: Pubkey) -> Result<()> {
-        emit!(AuthRenounced { caller: *ctx.accounts.authority.key, who });
+    /// Hands the offboard role to a new key. Only callable by the offboarder.
+    pub fn set_offboarder(ctx: Context<SetOffboarder>, new_offboarder: Pubkey) -> Result<()> {
+        let f = &mut ctx.accounts.factory;
+        emit!(OffboarderUpdated { old_offboarder: f.offboarder, new_offboarder });
+        f.offboarder = new_offboarder;
         Ok(())
     }
 
-    /// Mints a new child feed named `name`, and optionally its route in the
-    /// same call: with the router accounts supplied it CPIs the router's
-    /// `init_route` so the route targets the new child; with them omitted the
-    /// feed is unrouted (a route can be added later via `init_route`
-    /// directly). Like uScribe, `wat = keccak256(name)`. The router gates
-    /// route creation on the *target program's* auth set, so the caller's
-    /// factory marker forwards as the CPI's auth — being auth'ed here is all
-    /// it takes.
-    pub fn create(ctx: Context<Create>, name: String) -> Result<()> {
+    /// Retires a feed: zeroes its `(val, age)` and marks it un-pokable, so a
+    /// decommissioned feed serves nothing until re-onboarded. Only callable by
+    /// the offboarder (deliberately not the factory owner).
+    pub fn offboard(ctx: Context<Offboard>) -> Result<()> {
+        let store = &mut ctx.accounts.store;
+        store.val = 0;
+        store.age = 0;
+        store.proof_uri = String::new();
+        store.offboarded = true;
+        emit!(Offboarded { wat: store.wat, store: store.key() });
+        Ok(())
+    }
+
+    /// Re-onboards an offboarded feed so it can be poked again (its value
+    /// stays empty until the next poke). Only callable by the offboarder.
+    pub fn onboard(ctx: Context<Offboard>) -> Result<()> {
+        let store = &mut ctx.accounts.store;
+        store.offboarded = false;
+        emit!(Onboarded { wat: store.wat, store: store.key() });
+        Ok(())
+    }
+
+    /// Mints a new child feed named `name`, at `["val", wat, index]` — the
+    /// factory counter makes many feeds per wat possible. `wat` is passed
+    /// explicitly (it is a PDA seed) and must be `keccak256(name)`, like
+    /// uScribe. Only callable by the factory owner. Routing is the router
+    /// factory's separate concern.
+    pub fn create(ctx: Context<Create>, name: String, wat: [u8; 32]) -> Result<()> {
         require!(
             !name.is_empty() && name.len() <= MAX_NAME,
             ValError::BadName
         );
-        let wat = keccak::hash(name.as_bytes()).to_bytes();
+        // The name is the wat's preimage — a feed can never be mislabeled.
+        require!(
+            keccak::hash(name.as_bytes()).to_bytes() == wat,
+            ValError::NameWatMismatch
+        );
         let verifier_program = ctx.accounts.factory.verifier_program;
         let verifier_config = ctx.accounts.factory.verifier_config;
         let index = ctx.accounts.factory.count;
@@ -129,34 +110,8 @@ pub mod uscribe_val_consumer {
         child.proof_uri = String::new();
         let child = ctx.accounts.child.key();
 
-        emit!(Created {
-            wat,
-            name: name.clone(),
-            decimals: ValStore::DECIMALS,
-            verifier_program,
-            verifier_config,
-            child,
-            index
-        });
-
-        match (&ctx.accounts.router_program, &ctx.accounts.route) {
-            (Some(router_program), Some(route)) => {
-                let cpi = CpiContext::new(
-                    router_program.to_account_info(),
-                    uscribe_val_router::cpi::accounts::InitRoute {
-                        route: route.to_account_info(),
-                        target_program: ctx.accounts.this_program.to_account_info(),
-                        target_store: ctx.accounts.child.to_account_info(),
-                        authority: ctx.accounts.authority.to_account_info(),
-                        caller_authed: ctx.accounts.caller_authed.to_account_info(),
-                        system_program: ctx.accounts.system_program.to_account_info(),
-                    },
-                );
-                uscribe_val_router::cpi::init_route(cpi, wat, name)
-            }
-            (None, None) => Ok(()),
-            _ => err!(ValError::PartialRouterAccounts),
-        }
+        emit!(Created { wat, name, decimals: ValStore::DECIMALS, verifier_program, verifier_config, child, index });
+        Ok(())
     }
 
     /// Handles a verified poke forwarded by the verifier. The signed `payload`
@@ -188,12 +143,14 @@ pub mod uscribe_val_consumer {
             store.verifier_config,
             ValError::NotVerifier
         );
+        require!(!store.offboarded, ValError::FeedOffboarded);
         require!(store.wat == wat, ValError::WrongWat);
         require!(age > store.age, ValError::StaleMessage);
 
         store.age = age;
         store.val = val;
         store.proof_uri = proof_uri;
+        // TODO emit proof uri
         emit!(Stored { wat, age });
         Ok(())
     }
@@ -232,6 +189,10 @@ pub mod uscribe_val_consumer {
 #[derive(InitSpace)]
 pub struct Factory {
     pub count: u64,
+    /// Governs feed creation; separate from the program upgrade authority.
+    pub owner: Pubkey,
+    /// May retire feeds (`offboard`); deliberately a distinct role from `owner`.
+    pub offboarder: Pubkey,
     /// The verifier **program** this factory is bound to.
     pub verifier_program: Pubkey,
     /// The verifier's global **config PDA** — the signer of `poke` CPIs.
@@ -244,17 +205,17 @@ impl Factory {
 }
 
 /// Max feed-name length; like uScribe, `wat = keccak256(name)`.
-pub const MAX_NAME: usize = 32;
+pub const MAX_NAME: usize = 64;
 /// Max stored proof-URI length.
 pub const MAX_PROOF_URI: usize = 128;
 
-/// A child feed — a PDA seeded by its factory `index`, so many can exist per
-/// wat. Like uScribe, it has a `name` with `wat == keccak256(name)`.
+/// A child feed — a PDA at `["val", wat, index]`; the factory counter makes
+/// many feeds per wat possible. Like uScribe, `wat == keccak256(name)`.
 ///
 /// The first three fields are the **val/age mini-ABI**: any val/age-style
 /// store starts with `wat ++ val ++ age` right after its discriminator, so
 /// direct (zero-CPI) readers parse fixed offsets across data-model
-/// migrations — see `crates/val-reader`.
+/// migrations — see `sdk/val-reader`.
 #[account]
 #[derive(InitSpace)]
 pub struct ValStore {
@@ -271,6 +232,8 @@ pub struct ValStore {
     pub bump: u8,
     /// The value's decimal places; always [`Self::DECIMALS`].
     pub decimals: u8,
+    /// Set by `offboard` (cleared by `onboard`): while true, pokes are rejected.
+    pub offboarded: bool,
     #[max_len(MAX_NAME)]
     pub name: String,
     /// The proof URI of the latest poke (eg ipfs://…) — part of the message
@@ -299,9 +262,6 @@ pub struct ValueAge {
 pub struct InitFactory<'info> {
     #[account(init, payer = payer, space = 8 + Factory::INIT_SPACE, seeds = [Factory::SEED], bump)]
     pub factory: Account<'info, Factory>,
-    // The default auth list's marker PDAs arrive as remaining accounts, one
-    // uninitialized `[AUTHED_SEED, who]` PDA per member, in `initial_authed`
-    // order; the handler creates and writes each.
 
     /// The verifier program to bind this factory to.
     /// CHECK: constrained `executable`; further pinned by owning `verifier_config`
@@ -335,43 +295,53 @@ pub struct InitFactory<'info> {
     pub system_program: Program<'info, System>,
 }
 
-/// `create`: mints the child; with the optional router leg supplied (all
-/// three or none), also CPIs the router's `init_route`. The router validates
-/// its own accounts (route PDA, the forwarded auth marker); this program just
-/// forwards them with the caller's signature.
 #[derive(Accounts)]
+#[instruction(name: String, wat: [u8; 32])]
 pub struct Create<'info> {
     #[account(mut, seeds = [Factory::SEED], bump = factory.bump)]
     pub factory: Account<'info, Factory>,
-    /// The child PDA, seeded by the current factory counter.
+    /// The child PDA, seeded by the feed's wat and the factory counter.
     #[account(
         init,
         payer = authority,
         space = 8 + ValStore::INIT_SPACE,
-        seeds = [ValStore::SEED, &factory.count.to_le_bytes()],
+        seeds = [ValStore::SEED, wat.as_ref(), &factory.count.to_le_bytes()],
         bump,
     )]
     pub child: Account<'info, ValStore>,
-    /// An auth'ed caller (pays the child's and the route's rent).
-    #[account(mut)]
+    /// The factory owner (pays the child's rent).
+    #[account(mut, constraint = authority.key() == factory.owner @ ValError::NotOwner)]
     pub authority: Signer<'info>,
-    /// The auth gate: the caller's marker PDA at `[AUTHED_SEED, authority]`
-    /// under this program — its existence is the proof of auth.
-    #[account(seeds = [AUTHED_SEED, authority.key().as_ref()], bump = caller_authed.bump)]
-    pub caller_authed: Account<'info, Membership>,
-    /// This program's executable account — the route's target program. Always
-    /// required: it can't join the optional pair because Anchor encodes a
-    /// `None` optional as the executing program's id, which is this account's
-    /// only legitimate value.
-    pub this_program: Program<'info, crate::program::UscribeValConsumer>,
     pub system_program: Program<'info, System>,
+}
 
-    /// The router program to CPI, for a routed feed.
-    pub router_program: Option<Program<'info, uscribe_val_router::program::UscribeValRouter>>,
-    /// The route PDA to create; validated by the router's `init` constraints.
-    /// CHECK: validated by the router.
-    #[account(mut)]
-    pub route: Option<UncheckedAccount<'info>>,
+#[derive(Accounts)]
+pub struct SetOwner<'info> {
+    #[account(mut, seeds = [Factory::SEED], bump = factory.bump)]
+    pub factory: Account<'info, Factory>,
+    #[account(constraint = authority.key() == factory.owner @ ValError::NotOwner)]
+    pub authority: Signer<'info>,
+}
+
+#[derive(Accounts)]
+pub struct SetOffboarder<'info> {
+    #[account(mut, seeds = [Factory::SEED], bump = factory.bump)]
+    pub factory: Account<'info, Factory>,
+    #[account(constraint = authority.key() == factory.offboarder @ ValError::NotOffboarder)]
+    pub authority: Signer<'info>,
+}
+
+/// `offboard`/`onboard`: retire or revive a feed. Gated on the factory's
+/// offboarder.
+#[derive(Accounts)]
+pub struct Offboard<'info> {
+    #[account(seeds = [Factory::SEED], bump = factory.bump)]
+    pub factory: Account<'info, Factory>,
+    /// Self-validates as the canonical factory PDA for its own `(wat, index)`.
+    #[account(mut, seeds = [ValStore::SEED, store.wat.as_ref(), &store.index.to_le_bytes()], bump = store.bump)]
+    pub store: Account<'info, ValStore>,
+    #[account(constraint = authority.key() == factory.offboarder @ ValError::NotOffboarder)]
+    pub authority: Signer<'info>,
 }
 
 /// Interface context for the verifier's `poke` CPI. Account order (fixed by
@@ -380,9 +350,9 @@ pub struct Create<'info> {
 pub struct Poke<'info> {
     /// The caller; must equal the child's stored `verifier_config` and have signed.
     pub verifier: Signer<'info>,
-    /// Self-validates as the canonical factory PDA for its own `index`, so only
-    /// genuine factory-minted feeds can be poked.
-    #[account(mut, seeds = [ValStore::SEED, &store.index.to_le_bytes()], bump = store.bump)]
+    /// Self-validates as the canonical factory PDA for its own `(wat, index)`,
+    /// so only genuine factory-minted feeds can be poked.
+    #[account(mut, seeds = [ValStore::SEED, store.wat.as_ref(), &store.index.to_le_bytes()], bump = store.bump)]
     pub store: Account<'info, ValStore>,
 }
 
@@ -390,7 +360,7 @@ pub struct Poke<'info> {
 /// factory PDA for its own `index`.
 #[derive(Accounts)]
 pub struct Read<'info> {
-    #[account(seeds = [ValStore::SEED, &store.index.to_le_bytes()], bump = store.bump)]
+    #[account(seeds = [ValStore::SEED, store.wat.as_ref(), &store.index.to_le_bytes()], bump = store.bump)]
     pub store: Account<'info, ValStore>,
 }
 
@@ -414,6 +384,30 @@ pub struct Stored {
     pub age: u64,
 }
 
+#[event]
+pub struct OwnerUpdated {
+    pub old_owner: Pubkey,
+    pub new_owner: Pubkey,
+}
+
+#[event]
+pub struct OffboarderUpdated {
+    pub old_offboarder: Pubkey,
+    pub new_offboarder: Pubkey,
+}
+
+#[event]
+pub struct Offboarded {
+    pub wat: [u8; 32],
+    pub store: Pubkey,
+}
+
+#[event]
+pub struct Onboarded {
+    pub wat: [u8; 32],
+    pub store: Pubkey,
+}
+
 #[error_code]
 pub enum ValError {
     #[msg("Payload is not an abi-encoded PokeData (uint48 age, uint128 val)")]
@@ -426,18 +420,20 @@ pub enum ValError {
     StaleMessage,
     #[msg("Feed name is empty or too long")]
     BadName,
+    #[msg("Name does not hash to the supplied wat")]
+    NameWatMismatch,
     #[msg("Feed has no value yet")]
     NoValue,
     #[msg("Initializer is not the program upgrade authority")]
     NotUpgradeAuthority,
     #[msg("This program and the verifier must share an upgrade authority")]
     UpgradeAuthorityMismatch,
-    #[msg("Default auth list must not be empty")]
-    EmptyAuthList,
-    #[msg("Auth marker account does not match the expected PDA")]
-    BadAuthMarker,
     #[msg("Proof URI exceeds the maximum length")]
     ProofUriTooLong,
-    #[msg("Router accounts must be supplied together (all or none)")]
-    PartialRouterAccounts,
+    #[msg("Caller is not the factory owner")]
+    NotOwner,
+    #[msg("Caller is not the offboarder")]
+    NotOffboarder,
+    #[msg("Feed is offboarded; onboard it before poking")]
+    FeedOffboarded,
 }

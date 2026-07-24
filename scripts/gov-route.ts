@@ -1,7 +1,7 @@
 /**
- * Governance routing: creates or retargets a feed's route by executing the
- * router's `init_route`/`set_target` through the Squads vault. This is the
- * route-change path on clusters where only the vault is authed on the router.
+ * Route management. Retargeting a live route flips every client, so it
+ * executes `set_target` through the Squads vault (the retargeter). Minting a
+ * new route (`create`) is a plain owner action signed by the deployer.
  *
  * Env:
  *   RPC_URL           default https://api.devnet.solana.com
@@ -9,6 +9,8 @@
  *   MULTISIG_ADDRESS  required: the Squads multisig account
  *   FEED              required: feed name, eg ETH/USD (wat = keccak256(name))
  *   STORE             required: the target ValStore address (base58)
+ *   ROUTE_INDEX       retarget the existing route at (wat, index); omit to
+ *                     mint a new route at the router factory's counter
  *
  * Run: MULTISIG_ADDRESS=… FEED=ETH/USD STORE=… npm run gov-route
  */
@@ -17,6 +19,7 @@ import { LAMPORTS_PER_SOL, PublicKey, SystemProgram } from "@solana/web3.js";
 
 import { watOf } from "./lib/chronicle";
 import { makeEnv, programId, RPC_URL } from "./lib/env";
+import * as pda from "./lib/pdas";
 import { governanceExecute, loadGovernance } from "./lib/squads";
 
 async function main() {
@@ -32,23 +35,16 @@ async function main() {
   const routerId = programId("uscribe_val_router");
   const valId = programId("uscribe_val_consumer");
   const wat = watOf(feed);
-  const [route] = PublicKey.findProgramAddressSync(
-    [Buffer.from("route"), Buffer.from(wat)],
-    routerId
-  );
-  // Retargets are gated on the router's own auth set; creations on the
-  // target program's (the vault is authed on both, so either path works).
-  const [routerCallerAuthed] = PublicKey.findProgramAddressSync(
-    [Buffer.from("authed"), gov.vaultPda.toBuffer()],
-    routerId
-  );
-  const [valCallerAuthed] = PublicKey.findProgramAddressSync(
-    [Buffer.from("authed"), gov.vaultPda.toBuffer()],
-    valId
-  );
+  // Both creation and retargeting are gated on the route factory's owner.
+  const routerFactory = pda.routerFactory(routerId);
+  const indexEnv = process.env.ROUTE_INDEX;
+  const cfg: any = await (env.router.account as any).factory.fetch(routerFactory);
+  const index = indexEnv !== undefined ? BigInt(indexEnv) : BigInt(cfg.count.toString());
+  const exists = indexEnv !== undefined;
 
+  const route = pda.route(routerId, wat, index);
   console.log(`RPC:      ${RPC_URL}`);
-  console.log(`feed:     ${feed}`);
+  console.log(`feed:     ${feed} (route index ${index})`);
   console.log(`route:    ${route.toBase58()}`);
   console.log(`target:   ${store.toBase58()} (program ${valId.toBase58()})`);
   console.log(`vault:    ${gov.vaultPda.toBase58()} (threshold ${gov.threshold}, timelock ${gov.timeLock}s)`);
@@ -67,37 +63,31 @@ async function main() {
     await anchor.web3.sendAndConfirmTransaction(connection, tx, [deployer]);
   }
 
-  const exists = (await connection.getAccountInfo(route)) !== null;
-  const ix = exists
-    ? await env.router.methods
-        .setTarget()
-        .accountsPartial({
-          route,
-          targetProgram: valId,
-          targetStore: store,
-          authority: gov.vaultPda,
-          callerAuthed: routerCallerAuthed,
-        })
-        .instruction()
-    : await env.router.methods
-        .initRoute(Array.from(wat), feed)
-        .accountsPartial({
-          route,
-          targetProgram: valId,
-          targetStore: store,
-          authority: gov.vaultPda,
-          callerAuthed: valCallerAuthed,
-          systemProgram: anchor.web3.SystemProgram.programId,
-        })
-        .instruction();
-
-  await governanceExecute(
-    connection,
-    deployer,
-    gov,
-    [ix],
-    `${exists ? "set_target" : "init_route"}(${feed})`
-  );
+  if (exists) {
+    const ix = await env.router.methods
+      .setTarget()
+      .accountsPartial({
+        factory: routerFactory,
+        route,
+        targetProgram: valId,
+        targetStore: store,
+        authority: gov.vaultPda,
+      })
+      .instruction();
+    await governanceExecute(connection, deployer, gov, [ix], `set_target(${feed})`);
+  } else {
+    await env.router.methods
+      .create(Array.from(wat))
+      .accountsPartial({
+        factory: routerFactory,
+        route,
+        targetProgram: valId,
+        targetStore: store,
+        authority: deployer.publicKey,
+        systemProgram: anchor.web3.SystemProgram.programId,
+      })
+      .rpc();
+  }
   console.log(`✓ route ${route.toBase58()} → ${store.toBase58()}`);
   console.log(`  add to the feed's chronicles config: "route": "${route.toBase58()}"`);
 }

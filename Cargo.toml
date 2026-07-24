@@ -3,9 +3,8 @@ members = [
     "programs/verifier",
     "programs/consumers/val",
     "programs/consumers/val/router",
-    "crates/chronicle-std",
     "crates/consumer-interface",
-    "crates/val-reader",
+    "sdk/val-reader",
 ]
 resolver = "2"
 

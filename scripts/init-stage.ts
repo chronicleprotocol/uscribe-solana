@@ -1,33 +1,44 @@
 /**
- * Stage (devnet) bootstrap — the deployable counterpart of the localnet e2e.
+ * Stage (devnet) bootstrap — the deployable counterpart of init-local.ts.
  *
- * Assumes the three programs are already deployed (anchor deploy) with the
- * deployer wallet as upgrade authority. Idempotent: every step checks on-chain
- * state first, so it can be re-run after a partial failure.
+ * Assumes the three programs are already deployed (scripts/deploy-stage.sh runs
+ * `anchor deploy` first) with the deployer wallet as upgrade authority. Wires
+ * the full post-rewrite governance model and writes the chronicles configs for
+ * stage/solana-devnet. Idempotent: every step checks on-chain state first, so
+ * it can be re-run after a partial failure.
  *
- *   1. verifier.initialize(deployer, BAR)        (skipped if initialized)
- *   2. verifier.lift(VALIDATORS)                 (skips already-lifted slots)
- *   3. val.init_factory(deployer)                (skipped if initialized)
- *   4. rely: DEVS on factory; vault everywhere
- *   5. Squads v4 multisig (members = deployer + DEVS, THRESHOLD, TIME_LOCK)
- *   6. transfer upgrade authority of all programs to the vault
- *   7. print (and optionally write) the chronicles config JSONs
+ * Two Squads v4 multisigs (members = deployer + $DEVS, $THRESHOLD-of-N):
+ *   - GOV holds every sensitive role + all program upgrade authorities.
+ *   - DEV holds the creation roles (val factory owner, router owner).
+ *
+ * Steps:
+ *   1. create GOV + DEV multisigs
+ *   2. verifier.initialize(owner = deployer, BAR); lift(VALIDATORS)
+ *   3. val.init_factory(owner = deployer, offboarder = GOV vault)
+ *   4. router.init_factory(owner = deployer, retargeter = GOV vault)
+ *   5. val.create(FEED) + router.create(wat) → feed + route (as deployer)
+ *   6. hand creation ownership to DEV: val.set_owner / router.set_owner(DEV vault)
+ *   7. verifier.set_owner(GOV vault)
+ *   8. transfer upgrade authority of all programs → GOV vault
+ *   9. write chronicles configs (incl. the ValidatorRegistry) to OUT_DIR
+ *
+ * The validator set is the mock-API keyset (scripts/mock_validators.json) so
+ * the mock relay can produce verifying pokes.
  *
  * Env:
  *   RPC_URL           default https://api.devnet.solana.com
  *   DEPLOYER_KEYPAIR  keypair file (eg /dev/shm/deployer.json), default ~/.config/solana/id.json
- *   VALIDATORS        required: comma-separated 0x… 20-byte ECDSA addresses.
- *                     No two may share their first byte (slot = addr[0]).
+ *   VALIDATORS_FILE   mock_validators.json path (default scripts/mock_validators.json)
+ *   VALIDATORS        override: comma-separated 0x… 20-byte addresses (else read from the file)
  *   BAR               signature threshold, default 1
- *   DEVS              comma-separated base58 pubkeys of the other devs (deployer
- *                     is always included), default none
+ *   FEED_NAME         feed to create, default ETH/USD
+ *   DEVS              comma-separated base58 pubkeys of the other multisig members
  *   THRESHOLD         multisig approvals required, default 1
  *   TIME_LOCK         multisig timelock seconds, default 0
- *   MULTISIG_ADDRESS  reuse an existing multisig instead of creating one
- *   SKIP_AUTHORITY_TRANSFER  set to keep upgrade authority with the deployer
- *   OUT_DIR           write the chronicles JSONs here (eg ../chronicles/solana/stage/solana-devnet)
+ *   OUT_DIR           chronicles dir (default ../chronicles/solana/stage/solana-devnet)
  *
- * Run: RPC_URL=https://api.devnet.solana.com VALIDATORS=0x… npx ts-node scripts/init-stage.ts
+ * Run (via the orchestrator): scripts/deploy-stage.sh
+ * Or standalone (programs already deployed): npx ts-node scripts/init-stage.ts
  */
 import { execSync } from "child_process";
 import * as fs from "fs";
@@ -37,15 +48,18 @@ import * as anchor from "@coral-xyz/anchor";
 import { Keypair, PublicKey, LAMPORTS_PER_SOL } from "@solana/web3.js";
 import * as squads from "@sqds/multisig";
 
-import { makeEnv, programId, programDataAddress, RPC_URL, Env } from "./lib/env";
+import { makeEnv, programId, programDataAddress, REPO_ROOT, RPC_URL, Env } from "./lib/env";
 import * as pda from "./lib/pdas";
+import { watOf } from "./lib/chronicle";
 
 const ENV_NAME = "stage";
 const CLUSTER_NAME = "solana-devnet";
+const SQUADS_PROGRAM = "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf";
 
 const BAR = Number(process.env.BAR || "1");
 const THRESHOLD = Number(process.env.THRESHOLD || "1");
 const TIME_LOCK = Number(process.env.TIME_LOCK || "0");
+const FEED_NAME = process.env.FEED_NAME || "ETH/USD";
 
 function ok(msg: string) {
   console.log(`  ✓ ${msg}`);
@@ -53,17 +67,27 @@ function ok(msg: string) {
 function skip(msg: string) {
   console.log(`  - ${msg} (already done)`);
 }
+async function exists(env: Env, pk: PublicKey): Promise<boolean> {
+  return (await env.connection.getAccountInfo(pk)) !== null;
+}
 
+/** The validator address set to lift — the mock-API keyset by default. */
 function parseValidators(): Buffer[] {
-  const raw = process.env.VALIDATORS;
-  if (!raw) {
-    throw new Error(
-      "VALIDATORS is required: comma-separated 0x… 20-byte ECDSA validator addresses"
-    );
+  let hexes: string[];
+  if (process.env.VALIDATORS) {
+    hexes = process.env.VALIDATORS.split(",").map((s) => s.trim()).filter(Boolean);
+  } else {
+    const file =
+      process.env.VALIDATORS_FILE || path.resolve(REPO_ROOT, "scripts", "mock_validators.json");
+    if (!fs.existsSync(file)) {
+      throw new Error(`validator set not found at ${file}; set VALIDATORS_FILE or VALIDATORS`);
+    }
+    const data = JSON.parse(fs.readFileSync(file, "utf8"));
+    hexes = (data.validators as Array<{ address: string }>).map((v) => v.address);
+    console.log(`validators from ${file} (${hexes.length})`);
   }
-  const out = raw.split(",").map((s) => {
-    const h = s.trim().replace(/^0x/, "");
-    const b = Buffer.from(h, "hex");
+  const out = hexes.map((s) => {
+    const b = Buffer.from(s.replace(/^0x/, ""), "hex");
     if (b.length !== 20) throw new Error(`validator ${s} is not 20 bytes`);
     return b;
   });
@@ -71,10 +95,12 @@ function parseValidators(): Buffer[] {
   if (slots.size !== out.length) {
     throw new Error("two validators share their first byte (slot = addr[0])");
   }
+  if (out.length === 0) throw new Error("empty validator set");
   return out;
 }
 
-function parseDevs(deployer: PublicKey): PublicKey[] {
+/** The multisig members: the deployer plus any $DEVS, de-duplicated. */
+function parseMembers(deployer: PublicKey): PublicKey[] {
   const extra = (process.env.DEVS || "")
     .split(",")
     .map((s) => s.trim())
@@ -84,109 +110,78 @@ function parseDevs(deployer: PublicKey): PublicKey[] {
   return all.filter((k, i) => all.findIndex((o) => o.equals(k)) === i);
 }
 
-async function exists(env: Env, pk: PublicKey): Promise<boolean> {
-  return (await env.connection.getAccountInfo(pk)) !== null;
+async function createMultisig(
+  env: Env,
+  label: string,
+  members: PublicKey[]
+): Promise<{ multisigPda: PublicKey; createKey: PublicKey; vault: PublicKey }> {
+  const { connection, deployer } = env;
+  const createKeypair = Keypair.generate();
+  const createKey = createKeypair.publicKey;
+  const [multisigPda] = squads.getMultisigPda({ createKey });
+  const [programConfigPda] = squads.getProgramConfigPda({});
+  const programConfig = await squads.accounts.ProgramConfig.fromAccountAddress(connection, programConfigPda);
+  const sig = await squads.rpc.multisigCreateV2({
+    connection,
+    createKey: createKeypair,
+    creator: deployer,
+    multisigPda,
+    configAuthority: null,
+    threshold: THRESHOLD,
+    members: members.map((key) => ({ key, permissions: squads.types.Permissions.all() })),
+    timeLock: TIME_LOCK,
+    treasury: programConfig.treasury,
+    rentCollector: null,
+    sendOptions: { skipPreflight: true },
+  });
+  await connection.confirmTransaction(sig, "confirmed");
+  const [vault] = squads.getVaultPda({ multisigPda, index: 0 });
+  ok(`${label} multisig ${multisigPda.toBase58()} (vault ${vault.toBase58()}, ${THRESHOLD}-of-${members.length})`);
+  return { multisigPda, createKey, vault };
 }
 
-/** rely `who` on a chronicle-std program (verifier / val / router), signed by the deployer. */
-async function rely(
-  env: Env,
-  program: anchor.Program,
-  pid: PublicKey,
-  who: PublicKey,
-  label: string
-) {
-  const marker = pda.authedMarker(pid, who);
-  if (await exists(env, marker)) return skip(`rely ${label}`);
-  await program.methods
-    .rely(who)
-    .accountsPartial({
-      authority: env.deployer.publicKey,
-      callerAuthed: pda.authedMarker(pid, env.deployer.publicKey),
-      newMember: marker,
-      payer: env.deployer.publicKey,
-      systemProgram: anchor.web3.SystemProgram.programId,
-    })
-    .rpc();
-  ok(`rely ${label}`);
+async function currentUpgradeAuthority(env: Env, id: PublicKey): Promise<PublicKey | null> {
+  const info = await env.connection.getAccountInfo(programDataAddress(id));
+  if (!info) return null;
+  // ProgramData: u32 tag(3) + u64 slot + Option<Pubkey>(1 + 32).
+  if (info.data[12] === 0) return null;
+  return new PublicKey(info.data.subarray(13, 45));
 }
 
 async function main() {
   const env = makeEnv();
   const { connection, deployer } = env;
   const validators = parseValidators();
-  const devs = parseDevs(deployer.publicKey);
+  const members = parseMembers(deployer.publicKey);
 
   const verifierId = programId("verifier");
   const valId = programId("uscribe_val_consumer");
+  const routerId = programId("uscribe_val_router");
   const verifierConfig = pda.verifierConfig(verifierId);
   const factory = pda.factory(valId);
+  const routerFactory = pda.routerFactory(routerId);
 
   console.log(`RPC:      ${RPC_URL}`);
   console.log(`deployer: ${deployer.publicKey.toBase58()}`);
-  console.log(`devs:     ${devs.map((d) => d.toBase58()).join(", ")}`);
+  console.log(`members:  ${members.map((d) => d.toBase58()).join(", ")}`);
+  console.log(`bar:      ${BAR}  validators: ${validators.length}`);
 
   const balance = await connection.getBalance(deployer.publicKey);
   console.log(`balance:  ${(balance / LAMPORTS_PER_SOL).toFixed(3)} SOL`);
   if (balance < 1 * LAMPORTS_PER_SOL) {
-    throw new Error(
-      "deployer balance below 1 SOL; fund it first (solana airdrop / faucet.solana.com)"
-    );
+    throw new Error("deployer balance below 1 SOL; fund it (faucet.solana.com / solana airdrop)");
+  }
+  for (const [name, id] of [["verifier", verifierId], ["uscribe_val_consumer", valId], ["uscribe_val_router", routerId]] as const) {
+    if (!(await exists(env, id))) throw new Error(`program ${name} (${id.toBase58()}) not deployed — run deploy-stage.sh / anchor deploy first`);
   }
 
-  for (const [name, id] of [
-    ["verifier", verifierId],
-    ["uscribe_val_consumer", valId],
-  ] as const) {
-    if (!(await exists(env, id))) {
-      throw new Error(`program ${name} (${id.toBase58()}) not deployed — run anchor deploy first`);
-    }
-  }
+  // ── 1. governance + dev multisigs ─────────────────────────────────────────
+  console.log("\n[1] multisigs");
+  const gov = await createMultisig(env, "GOV", members);
+  const dev = await createMultisig(env, "DEV", members);
 
-  // ── 0. Squads multisig (members = devs) — first, so the vault can sit in
-  // the default auth lists provided to the program inits below.
-  console.log("\n[0] governance multisig");
-  let multisigPda: PublicKey;
-  let createKey: PublicKey;
-  if (process.env.MULTISIG_ADDRESS) {
-    multisigPda = new PublicKey(process.env.MULTISIG_ADDRESS);
-    const ms = await squads.accounts.Multisig.fromAccountAddress(connection, multisigPda);
-    createKey = ms.createKey;
-    skip(`multisig ${multisigPda.toBase58()} (reused)`);
-  } else {
-    const createKeypair = Keypair.generate();
-    createKey = createKeypair.publicKey;
-    [multisigPda] = squads.getMultisigPda({ createKey });
-    const [programConfigPda] = squads.getProgramConfigPda({});
-    const programConfig = await squads.accounts.ProgramConfig.fromAccountAddress(
-      connection,
-      programConfigPda
-    );
-    const sig = await squads.rpc.multisigCreateV2({
-      connection,
-      createKey: createKeypair,
-      creator: deployer,
-      multisigPda,
-      configAuthority: null,
-      threshold: THRESHOLD,
-      members: devs.map((key) => ({
-        key,
-        permissions: squads.types.Permissions.all(),
-      })),
-      timeLock: TIME_LOCK,
-      treasury: programConfig.treasury,
-      rentCollector: null,
-      sendOptions: { skipPreflight: true },
-    });
-    await connection.confirmTransaction(sig, "confirmed");
-    ok(`multisig created (${THRESHOLD}-of-${devs.length}, timelock ${TIME_LOCK}s)`);
-  }
-  const [vaultPda] = squads.getVaultPda({ multisigPda, index: 0 });
-  console.log(`    multisig ${multisigPda.toBase58()}`);
-  console.log(`    vault    ${vaultPda.toBase58()}`);
-
-  // ── 1. verifier.initialize ────────────────────────────────────────────────
-  console.log("\n[1] verifier");
+  // ── 2. verifier ────────────────────────────────────────────────────────────
+  console.log("\n[2] verifier");
   if (await exists(env, verifierConfig)) {
     skip("verifier.initialize");
   } else {
@@ -194,52 +189,27 @@ async function main() {
       .initialize(deployer.publicKey, BAR)
       .accountsPartial({
         config: verifierConfig,
-        firstAuthed: pda.authedMarker(verifierId, deployer.publicKey),
         payer: deployer.publicKey,
         program: verifierId,
         programData: programDataAddress(verifierId),
         systemProgram: anchor.web3.SystemProgram.programId,
       })
       .rpc();
-    ok(`verifier.initialize (auth = deployer, bar = ${BAR})`);
+    ok(`verifier.initialize (owner = deployer, bar = ${BAR})`);
   }
+  await env.verifier.methods
+    .lift(validators.map((v) => Array.from(v)))
+    .accountsPartial({ config: verifierConfig, authority: deployer.publicKey })
+    .rpc();
+  ok(`verifier.lift (${validators.length} validators)`);
 
-  // ── 2. lift validators (skip slots already holding the same address) ─────
-  const info = await connection.getAccountInfo(verifierConfig);
-  if (!info) throw new Error("verifier config vanished");
-  const toLift: Buffer[] = [];
-  for (const v of validators) {
-    const slot = v[0];
-    const current = info.data.subarray(8 + slot * 20, 8 + (slot + 1) * 20);
-    if (current.equals(v)) continue;
-    if (!current.every((b) => b === 0)) {
-      throw new Error(
-        `validator slot ${slot} already holds 0x${Buffer.from(current).toString("hex")}`
-      );
-    }
-    toLift.push(v);
-  }
-  if (toLift.length === 0) {
-    skip("verifier.lift");
-  } else {
-    await env.verifier.methods
-      .lift(toLift.map((v) => Array.from(v)))
-      .accountsPartial({
-        config: verifierConfig,
-        authority: deployer.publicKey,
-        callerAuthed: pda.authedMarker(verifierId, deployer.publicKey),
-      })
-      .rpc();
-    ok(`verifier.lift (${toLift.length} validator(s))`);
-  }
-
-  // ── 3. factory ────────────────────────────────────────────────────────────
-  console.log("\n[2] factory");
+  // ── 3-4. factories (owner = deployer for now; handed over below) ───────────
+  console.log("\n[3] factories");
   if (await exists(env, factory)) {
     skip("val.init_factory");
   } else {
     await env.val.methods
-      .initFactory([...devs, vaultPda])
+      .initFactory(deployer.publicKey, gov.vault)
       .accountsPartial({
         factory,
         verifierProgram: verifierId,
@@ -250,80 +220,110 @@ async function main() {
         verifierProgramData: programDataAddress(verifierId),
         systemProgram: anchor.web3.SystemProgram.programId,
       })
-      .remainingAccounts(
-        [...devs, vaultPda].map((d) => ({
-          pubkey: pda.authedMarker(valId, d),
-          isSigner: false,
-          isWritable: true,
-        }))
-      )
       .rpc();
-    ok(`val.init_factory (default auth list = ${devs.length} dev(s) + vault)`);
+    ok("val.init_factory (owner = deployer, offboarder = GOV vault)");
   }
-
-  // ── 4. rely: devs on factory; vault everywhere — governance must hold
-  // every auth set, not just the verifier's, so it can manage feeds too.
-  console.log("\n[3] auth wiring");
-  for (const dev of devs) {
-    await rely(env, env.val, valId, dev, `dev ${dev.toBase58()} on factory`); // no-op when seeded at init
-  }
-  await rely(env, env.verifier, verifierId, vaultPda, "vault on verifier");
-  await rely(env, env.val, valId, vaultPda, "vault on factory");
-
-  // ── 7b. router (stable read endpoint): auth = vault only, so retargets
-  // always pass through governance.
-  const routerId = programId("uscribe_val_router");
-  const routerConfig = PublicKey.findProgramAddressSync(
-    [Buffer.from("router")],
-    routerId
-  )[0];
-  if (!(await exists(env, routerId))) {
-    console.log("  ! uscribe_val_router program not deployed — skipping router init (deploy it and re-run)");
-  } else if (await exists(env, routerConfig)) {
-    skip("router.initialize");
+  if (await exists(env, routerFactory)) {
+    skip("router.init_factory");
   } else {
     await env.router.methods
-      .initialize(vaultPda)
+      .initFactory(deployer.publicKey, gov.vault)
       .accountsPartial({
-        config: routerConfig,
-        firstAuthed: pda.authedMarker(routerId, vaultPda),
+        factory: routerFactory,
         payer: deployer.publicKey,
         program: routerId,
         programData: programDataAddress(routerId),
         systemProgram: anchor.web3.SystemProgram.programId,
       })
       .rpc();
-    ok("router.initialize (auth = vault only)");
+    ok("router.init_factory (owner = deployer, retargeter = GOV vault)");
   }
 
-  // ── 8. upgrade authority → vault ─────────────────────────────────────────
-  console.log("\n[6] upgrade authority");
-  if (process.env.SKIP_AUTHORITY_TRANSFER) {
-    skip("authority transfer (SKIP_AUTHORITY_TRANSFER set)");
+  // ── 5. create the feed + route (as the deployer, still the owner) ──────────
+  console.log("\n[4] feed + route");
+  const wat = watOf(FEED_NAME);
+  const feedIndex = 0n;
+  const child = pda.valChild(valId, wat, feedIndex);
+  if (await exists(env, child)) {
+    skip(`val.create ${FEED_NAME}`);
   } else {
-    const keypairFile =
-      process.env.DEPLOYER_KEYPAIR || path.join(os.homedir(), ".config", "solana", "id.json");
-    const governed = [verifierId, valId];
-    if (await exists(env, routerId)) governed.push(routerId);
-    for (const id of governed) {
-      const authority = await currentUpgradeAuthority(env, id);
-      if (authority && authority.equals(vaultPda)) {
-        skip(`upgrade authority of ${id.toBase58()}`);
-        continue;
-      }
-      execSync(
-        `solana program set-upgrade-authority ${id.toBase58()} ` +
-          `--new-upgrade-authority ${vaultPda.toBase58()} ` +
-          `--skip-new-upgrade-authority-signer-check ` +
-          `-u ${RPC_URL} -k ${keypairFile}`,
-        { encoding: "utf8" }
-      );
-      ok(`upgrade authority of ${id.toBase58()} -> vault`);
-    }
+    await env.val.methods
+      .create(FEED_NAME, Array.from(wat))
+      .accountsPartial({
+        factory,
+        child,
+        authority: deployer.publicKey,
+        systemProgram: anchor.web3.SystemProgram.programId,
+      })
+      .rpc();
+    ok(`val.create ${FEED_NAME} → ${child.toBase58()}`);
+  }
+  const routeIndex = 0n;
+  const routePda = pda.route(routerId, wat, routeIndex);
+  if (await exists(env, routePda)) {
+    skip("router.create route");
+  } else {
+    await env.router.methods
+      .create(Array.from(wat))
+      .accountsPartial({
+        factory: routerFactory,
+        route: routePda,
+        targetProgram: valId,
+        targetStore: child,
+        authority: deployer.publicKey,
+        systemProgram: anchor.web3.SystemProgram.programId,
+      })
+      .rpc();
+    ok(`router.create → ${routePda.toBase58()}`);
   }
 
-  // ── 9. chronicles configs ────────────────────────────────────────────────
+  // ── 6-7. hand ownership to the vaults ──────────────────────────────────────
+  console.log("\n[5] ownership handover");
+  await env.val.methods.setOwner(dev.vault).accountsPartial({ factory, authority: deployer.publicKey }).rpc();
+  ok("val.set_owner(DEV vault)");
+  await env.router.methods.setOwner(dev.vault).accountsPartial({ factory: routerFactory, authority: deployer.publicKey }).rpc();
+  ok("router.set_owner(DEV vault)");
+  await env.verifier.methods.setOwner(gov.vault).accountsPartial({ config: verifierConfig, authority: deployer.publicKey }).rpc();
+  ok("verifier.set_owner(GOV vault)");
+
+  // ── 8. upgrade authority → GOV vault ───────────────────────────────────────
+  console.log("\n[6] upgrade authority");
+  const keypairFile = process.env.DEPLOYER_KEYPAIR || path.join(os.homedir(), ".config", "solana", "id.json");
+  for (const id of [verifierId, valId, routerId]) {
+    const authority = await currentUpgradeAuthority(env, id);
+    if (authority && authority.equals(gov.vault)) {
+      skip(`upgrade authority of ${id.toBase58()}`);
+      continue;
+    }
+    execSync(
+      `solana program set-upgrade-authority ${id.toBase58()} --new-upgrade-authority ${gov.vault.toBase58()} ` +
+        `--skip-new-upgrade-authority-signer-check -u ${RPC_URL} -k ${keypairFile}`,
+      { encoding: "utf8" }
+    );
+    ok(`upgrade authority of ${id.toBase58()} -> GOV vault`);
+  }
+
+  // ── 9. chronicles configs ──────────────────────────────────────────────────
   console.log("\n[7] chronicles configs");
+  const cc = { __chaincheck_disabled: false, __chaincheck_severity: "critical" };
+  const multisigFile = (name: string, m: { multisigPda: PublicKey; createKey: PublicKey; vault: PublicKey }) => ({
+    name,
+    contract: "SquadsV4Multisig",
+    cluster: CLUSTER_NAME,
+    environment: ENV_NAME,
+    programId: SQUADS_PROGRAM,
+    address: m.multisigPda.toBase58(),
+    IMultisig: {
+      createKey: m.createKey.toBase58(),
+      vaultIndex: 0,
+      vault: m.vault.toBase58(),
+      threshold: THRESHOLD,
+      timeLock: TIME_LOCK,
+      members: members.map((k) => k.toBase58()),
+      ...cc,
+    },
+  });
+
   const files: Record<string, object> = {
     "ChronicleVAO_Verifier.json": {
       name: "ChronicleVAO_Verifier",
@@ -332,22 +332,9 @@ async function main() {
       environment: ENV_NAME,
       programId: verifierId.toBase58(),
       address: verifierConfig.toBase58(),
-      IAuth: {
-        authed: [deployer.publicKey.toBase58(), vaultPda.toBase58()],
-        __chaincheck_disabled: false,
-        __chaincheck_severity: "critical",
-      },
-      IVerifier: {
-        bar: BAR,
-        validators: validators.map((v) => `0x${v.toString("hex")}`),
-        __chaincheck_disabled: false,
-        __chaincheck_severity: "critical",
-      },
-      IUpgradeAuthority: {
-        authority: vaultPda.toBase58(),
-        __chaincheck_disabled: false,
-        __chaincheck_severity: "critical",
-      },
+      IOwnable: { owner: gov.vault.toBase58(), ...cc },
+      IVerifier: { bar: BAR, validators: validators.map((v) => `0x${v.toString("hex")}`), ...cc },
+      IUpgradeAuthority: { authority: gov.vault.toBase58(), ...cc },
     },
     "ChronicleVAO_ValConsumerFactory.json": {
       name: "ChronicleVAO_ValConsumerFactory",
@@ -356,97 +343,102 @@ async function main() {
       environment: ENV_NAME,
       programId: valId.toBase58(),
       address: factory.toBase58(),
-      IFactory: {
-        verifierProgram: verifierId.toBase58(),
-        verifierConfig: verifierConfig.toBase58(),
-        __chaincheck_disabled: false,
-        __chaincheck_severity: "critical",
-      },
-      IAuth: {
-        authed: [...devs.map((d) => d.toBase58()), vaultPda.toBase58()],
-        __chaincheck_disabled: false,
-        __chaincheck_severity: "critical",
-      },
-      IUpgradeAuthority: {
-        authority: vaultPda.toBase58(),
-        __chaincheck_disabled: false,
-        __chaincheck_severity: "critical",
-      },
+      IFactory: { verifierProgram: verifierId.toBase58(), verifierConfig: verifierConfig.toBase58(), ...cc },
+      IOwnable: { owner: dev.vault.toBase58(), offboarder: gov.vault.toBase58(), ...cc },
+      IUpgradeAuthority: { authority: gov.vault.toBase58(), ...cc },
     },
-    "ChronicleVAO_ValConsumerRouter.json": {
-      name: "ChronicleVAO_ValConsumerRouter",
-      contract: "UScribe_ValConsumerRouter",
+    "ChronicleVAO_ValRouterFactory.json": {
+      name: "ChronicleVAO_ValRouterFactory",
+      contract: "UScribe_ValRouterFactory",
       cluster: CLUSTER_NAME,
       environment: ENV_NAME,
       programId: routerId.toBase58(),
-      address: routerConfig.toBase58(),
-      IRouter: {
-        consumerProgram: valId.toBase58(),
-        __chaincheck_disabled: false,
-        __chaincheck_severity: "critical",
-      },
-      IAuth: {
-        authed: [vaultPda.toBase58()],
-        __chaincheck_disabled: false,
-        __chaincheck_severity: "critical",
-      },
-      IUpgradeAuthority: {
-        authority: vaultPda.toBase58(),
-        __chaincheck_disabled: false,
-        __chaincheck_severity: "critical",
-      },
+      address: routerFactory.toBase58(),
+      IRouter: { ...cc },
+      IOwnable: { owner: dev.vault.toBase58(), retargeter: gov.vault.toBase58(), ...cc },
+      IUpgradeAuthority: { authority: gov.vault.toBase58(), ...cc },
     },
-    "ChronicleGovernance_Multisig.json": {
-      name: "ChronicleGovernance_Multisig",
-      contract: "SquadsV4Multisig",
+    "ChronicleVAO_ETH_USD_Consumer_0.json": {
+      name: "ChronicleVAO_ETH_USD_Consumer_0",
+      contract: "UScribe_ValConsumer",
       cluster: CLUSTER_NAME,
       environment: ENV_NAME,
-      programId: "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf",
-      address: multisigPda.toBase58(),
-      IMultisig: {
-        createKey: createKey.toBase58(),
-        vaultIndex: 0,
-        vault: vaultPda.toBase58(),
-        threshold: THRESHOLD,
-        timeLock: TIME_LOCK,
-        members: devs.map((d) => d.toBase58()),
-        __chaincheck_disabled: false,
-        __chaincheck_severity: "critical",
+      programId: valId.toBase58(),
+      address: child.toBase58(),
+      factory: factory.toBase58(),
+      index: 0,
+      IUScribe: {
+        wat: `0x${Buffer.from(wat).toString("hex")}`,
+        name: FEED_NAME,
+        decimals: 18,
+        verifierProgram: verifierId.toBase58(),
+        verifierConfig: verifierConfig.toBase58(),
+        ...cc,
+      },
+      VAO: { stalenessThreshold: 86400, stalenessOffset: 600, stalenessMonitoringDisabled: false },
+    },
+    "ChronicleVAO_ETH_USD_Router_0.json": {
+      name: "ChronicleVAO_ETH_USD_Router_0",
+      contract: "UScribe_ValRouter",
+      cluster: CLUSTER_NAME,
+      environment: ENV_NAME,
+      programId: routerId.toBase58(),
+      address: routePda.toBase58(),
+      factory: routerFactory.toBase58(),
+      index: 0,
+      IRoute: {
+        wat: `0x${Buffer.from(wat).toString("hex")}`,
+        name: FEED_NAME,
+        targetProgram: valId.toBase58(),
+        targetStore: child.toBase58(),
+        ...cc,
       },
     },
+    "ChronicleGovernance_Multisig.json": multisigFile("ChronicleGovernance_Multisig", gov),
+    "ChronicleGovernance_DevMultisig.json": multisigFile("ChronicleGovernance_DevMultisig", dev),
   };
 
-  const outDir = process.env.OUT_DIR;
+  const outDir =
+    process.env.OUT_DIR || path.resolve(REPO_ROOT, "..", "chronicles", "solana", "stage", "solana-devnet");
+  fs.mkdirSync(outDir, { recursive: true });
   for (const [file, json] of Object.entries(files)) {
-    if (outDir) {
-      fs.mkdirSync(outDir, { recursive: true });
-      fs.writeFileSync(path.join(outDir, file), JSON.stringify(json, null, 2) + "\n");
-      ok(`wrote ${path.join(outDir, file)}`);
-    } else {
-      console.log(`\n--- ${file} ---`);
-      console.log(JSON.stringify(json, null, 2));
+    fs.writeFileSync(path.join(outDir, file), JSON.stringify(json, null, 2) + "\n");
+    ok(`wrote ${path.join(outDir, file)}`);
+  }
+
+  // The validator set is a standalone per-env file (like chronicles'
+  // deployments/<env>/feeds.json), one directory above the cluster configs.
+  const validatorsJson = {
+    validators: validators.map((v, i) => ({
+      state: "onboarded",
+      address: `0x${v.toString("hex")}`,
+      name: `mock-${i + 1}`,
+    })),
+  };
+  const validatorsPath = path.resolve(outDir, "..", "validators.json");
+  fs.writeFileSync(validatorsPath, JSON.stringify(validatorsJson, null, 2) + "\n");
+  ok(`wrote ${validatorsPath}`);
+
+  // Remove files from the pre-rewrite stage layout (single router file, kisser).
+  for (const stale of [
+    "ChronicleGovernance_Operations_Kiss.json",
+    "ChronicleVAO_ValConsumerRouter.json",
+    "ChronicleVAO_ETH_USD_Route_0.json",
+  ]) {
+    const p = path.join(outDir, stale);
+    if (fs.existsSync(p)) {
+      fs.rmSync(p);
+      ok(`removed stale ${stale}`);
     }
   }
 
-  console.log(`
-NEXT:
-  - ensure every dev above is in chronicles solana/wallets.json with scope
-    "dev" and envs including "${ENV_NAME}" (the @devs references resolve
-    through it; the on-chain sets must match exactly)
-  - create feeds:  chro-sol uscribe create ${ENV_NAME} ${CLUSTER_NAME} ETH/USD --keypair prompt://
-    and save the printed consumer JSON next to the files above
-  - verify:        chro-sol cc ${ENV_NAME} -v && chro-sol uscribe hc factory ${ENV_NAME}
-  - note: the vault (${vaultPda.toBase58()}) needs SOL before it can pay rent
-    in governance-executed transactions`);
+  console.log(`\ndone. chronicles configs written for ${ENV_NAME}/${CLUSTER_NAME}.`);
 }
 
-async function currentUpgradeAuthority(env: Env, program: PublicKey): Promise<PublicKey | null> {
-  const info = await env.connection.getAccountInfo(programDataAddress(program));
-  if (!info || info.data.length < 45 || info.data[12] !== 1) return null;
-  return new PublicKey(info.data.subarray(13, 45));
-}
-
-main().catch((e) => {
-  console.error("\n❌ FAILED:", e);
-  process.exit(1);
-});
+main().then(
+  () => process.exit(0),
+  (e) => {
+    console.error(e);
+    process.exit(1);
+  }
+);

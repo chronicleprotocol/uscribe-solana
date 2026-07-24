@@ -58,7 +58,8 @@ async function main() {
 
   // ── Actors ──────────────────────────────────────────────────────────────
   const members = Array.from({ length: N_MEMBERS }, () => Keypair.generate());
-  const valAuthed = Keypair.generate(); // authed on the val factory (mints feeds)
+  const factoryOwner = Keypair.generate(); // owns the factory + router (mints/routes feeds)
+  const offboarder = Keypair.generate(); // may retire feeds (distinct from the owner)
 
   // ══ 1. Governance: Squads multisig + timelock ═════════════════════════════
   console.log(`\n[1] Creating Squads multisig (${THRESHOLD}-of-${N_MEMBERS}, timelock ${TIME_LOCK}s)...`);
@@ -69,7 +70,8 @@ async function main() {
   // Fund everyone who signs/pays rent.
   for (const m of members) await fund(env, m.publicKey, 5);
   await fund(env, gov.vaultPda, 10); // pays rent inside vault txs
-  await fund(env, valAuthed.publicKey, 5);
+  await fund(env, factoryOwner.publicKey, 5);
+  await fund(env, offboarder.publicKey, 5);
 
   // ══ 2. Bootstrap the programs (deployer is still upgrade authority) ════════
   console.log("\n[2] Initializing programs (vault is seeded as verifier auth)...");
@@ -77,19 +79,18 @@ async function main() {
     .initialize(gov.vaultPda, BAR)
     .accountsPartial({
       config: verifierConfig,
-      firstAuthed: pda.authedMarker(verifierId, gov.vaultPda),
       payer: deployer.publicKey,
       program: verifierId,
       programData: programDataAddress(verifierId),
       systemProgram: anchor.web3.SystemProgram.programId,
     })
     .rpc();
-  ok(`verifier.initialize (auth = vault, bar = ${BAR})`);
+  ok(`verifier.initialize (owner = vault, bar = ${BAR})`);
 
   // The verifier is bound at construction, as accounts — the factory has no
   // verifier id compiled into it.
   await env.val.methods
-    .initFactory([valAuthed.publicKey])
+    .initFactory(factoryOwner.publicKey, offboarder.publicKey)
     .accountsPartial({
       factory: pda.factory(valId),
       verifierProgram: verifierId,
@@ -100,11 +101,20 @@ async function main() {
       verifierProgramData: programDataAddress(verifierId),
       systemProgram: anchor.web3.SystemProgram.programId,
     })
-    .remainingAccounts([
-      { pubkey: pda.authedMarker(valId, valAuthed.publicKey), isSigner: false, isWritable: true },
-    ])
     .rpc();
-  ok("val.init_factory (default auth list = [valAuthed], bound to verifier at runtime)");
+  ok("val.init_factory (owner = factoryOwner, offboarder separate, bound to verifier at runtime)");
+
+  await env.router.methods
+    .initFactory(factoryOwner.publicKey, gov.vaultPda)
+    .accountsPartial({
+      factory: pda.routerFactory(routerId),
+      payer: deployer.publicKey,
+      program: routerId,
+      programData: programDataAddress(routerId),
+      systemProgram: anchor.web3.SystemProgram.programId,
+    })
+    .rpc();
+  ok("router.init_factory (owner = factoryOwner, retargeter = vault)");
 
   // ══ 3. Hand every program's upgrade authority to the vault ════════════════
   console.log("\n[3] Transferring upgrade authority to the vault...");
@@ -126,57 +136,54 @@ async function main() {
     .accountsPartial({
       config: verifierConfig,
       authority: gov.vaultPda,
-      callerAuthed: pda.authedMarker(verifierId, gov.vaultPda),
     })
     .instruction();
   await governanceExecute(connection, deployer, gov, [liftIx], "lift validator");
   ok("validator lifted via multisig+timelock");
 
-  // ══ 5. Create a feed instance (child + route, one call) ═══════════════════
-  console.log("\n[5] Creating feed instance...");
-  const child = pda.valChild(valId, 0);
+  // ══ 5. Create feeds, then route the first (two factories, same pattern) ═══
+  console.log("\n[5] Creating feed instances...");
   const wat = watOf(FEED_NAME);
-  const route = pda.route(routerId, wat);
-  await env.val.methods
-    .create(FEED_NAME)
+  const wat2 = watOf("BTC/USD");
+  const child = pda.valChild(valId, wat, 0);
+  const child2 = pda.valChild(valId, wat2, 1);
+  const route = pda.route(routerId, wat, 0);
+
+  for (const [name, feedWat, childPda] of [
+    [FEED_NAME, wat, child],
+    ["BTC/USD", wat2, child2],
+  ] as const) {
+    await env.val.methods
+      .create(name, Array.from(feedWat))
+      .accountsPartial({
+        factory: pda.factory(valId),
+        child: childPda,
+        authority: factoryOwner.publicKey,
+        systemProgram: anchor.web3.SystemProgram.programId,
+      })
+      .signers([factoryOwner])
+      .rpc();
+    ok(`feed "${name}" created at ${childPda.toBase58()}`);
+  }
+
+  // Routing is the router factory's separate concern.
+  await env.router.methods
+    .create(Array.from(wat))
     .accountsPartial({
-      factory: pda.factory(valId),
-      child,
-      authority: valAuthed.publicKey,
-      callerAuthed: pda.authedMarker(valId, valAuthed.publicKey),
-      routerProgram: routerId,
+      factory: pda.routerFactory(routerId),
       route,
-      thisProgram: valId,
+      targetProgram: valId,
+      targetStore: child,
+      authority: factoryOwner.publicKey,
       systemProgram: anchor.web3.SystemProgram.programId,
     })
-    .signers([valAuthed])
+    .signers([factoryOwner])
     .rpc();
-  ok(`feed "${FEED_NAME}" created at ${child.toBase58()}`);
-
   const routeAcc: any = await (env.router.account as any).route.fetch(route);
   assert(
     routeAcc.program.equals(valId) && routeAcc.store.equals(child),
-    "route created in the same call, targeting the new feed"
+    `route (wat, 0) minted by the router factory, targeting ${FEED_NAME}`
   );
-
-  // The router leg is optional — omit its accounts for an unrouted feed.
-  const child2 = pda.valChild(valId, 1);
-  await env.val.methods
-    .create("BTC/USD")
-    .accountsPartial({
-      factory: pda.factory(valId),
-      child: child2,
-      authority: valAuthed.publicKey,
-      callerAuthed: pda.authedMarker(valId, valAuthed.publicKey),
-      thisProgram: valId,
-      systemProgram: anchor.web3.SystemProgram.programId,
-      routerProgram: null,
-      route: null,
-    })
-    .signers([valAuthed])
-    .rpc();
-  const route2 = await connection.getAccountInfo(pda.route(routerId, watOf("BTC/USD")));
-  assert(route2 === null, 'feed "BTC/USD" created unrouted (router accounts omitted)');
 
   // ══ 6. Poke: sign the Chronicle message and drive the verifier ════════════
   console.log("\n[6] Poking the feed...");
@@ -210,7 +217,7 @@ async function main() {
 
   // ══ 7. Public reads: zero-CPI, direct getter, and through the router ══════
   console.log("\n[7] Reading the feed...");
-  const direct = await readValAge(connection, routerId, wat);
+  const direct = await readValAge(connection, routerId, wat, 0);
   assert(
     direct.val === expected && direct.age === age,
     "zero-CPI routed read (route → store prefix) matches the poke"
@@ -239,8 +246,69 @@ async function main() {
     console.log(`    (read simulate skipped: ${(e as Error).message})`);
   }
 
-  // ══ 8. Upgrade a program through the timelocked multisig ══════════════════
-  console.log("\n[8] Upgrading uscribe_val_consumer through governance...");
+  // ══ 8. Offboard, then onboard: the offboarder retires and revives a feed ══
+  console.log("\n[8] Offboarding BTC/USD...");
+  const payload2 = encodePokeData(age, PRICE * 10n ** 18n);
+  const digest2 = chronicleSignedMessage(wat2, payload2, proofUri);
+  const sigs2 = validators.map((v) => signDigest(digest2, v.priv));
+
+  await env.val.methods
+    .offboard()
+    .accountsPartial({
+      factory: pda.factory(valId),
+      store: child2,
+      authority: offboarder.publicKey,
+    })
+    .signers([offboarder])
+    .rpc();
+  const off: any = await (env.val.account as any).valStore.fetch(child2);
+  assert(
+    off.offboarded === true &&
+      BigInt(off.val.toString()) === 0n &&
+      BigInt(off.age.toString()) === 0n,
+    "feed offboarded: val/age zeroed, marked un-pokable"
+  );
+
+  let pokeRejected = false;
+  try {
+    await env.verifier.methods
+      .poke(Array.from(wat2), payload2, proofUri, sigs2)
+      .accountsPartial({
+        config: verifierConfig,
+        consumerProgram: valId,
+        consumerStore: child2,
+      })
+      .rpc();
+  } catch {
+    pokeRejected = true;
+  }
+  assert(pokeRejected, "poking an offboarded feed is rejected");
+
+  await env.val.methods
+    .onboard()
+    .accountsPartial({
+      factory: pda.factory(valId),
+      store: child2,
+      authority: offboarder.publicKey,
+    })
+    .signers([offboarder])
+    .rpc();
+  await env.verifier.methods
+    .poke(Array.from(wat2), payload2, proofUri, sigs2)
+    .accountsPartial({
+      config: verifierConfig,
+      consumerProgram: valId,
+      consumerStore: child2,
+    })
+    .rpc();
+  const back: any = await (env.val.account as any).valStore.fetch(child2);
+  assert(
+    back.offboarded === false && BigInt(back.val.toString()) === PRICE * 10n ** 18n,
+    "onboarded feed accepts pokes again"
+  );
+
+  // ══ 9. Upgrade a program through the timelocked multisig ══════════════════
+  console.log("\n[9] Upgrading uscribe_val_consumer through governance...");
   const slotBefore = await lastDeployedSlot(connection, valId);
 
   const soPath = "target/deploy/uscribe_val_consumer.so";

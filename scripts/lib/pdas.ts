@@ -1,7 +1,6 @@
 import { PublicKey } from "@solana/web3.js";
 
-// Seed prefixes — must match crates/chronicle-std + the programs.
-const AUTHED_SEED = Buffer.from("authed");
+// Seed prefixes — must match the programs.
 const VERIFIER_SEED = Buffer.from("verifier");
 const FACTORY_SEED = Buffer.from("factory");
 const VAL_SEED = Buffer.from("val");
@@ -12,30 +11,40 @@ export function verifierConfig(verifierId: PublicKey): PublicKey {
   return PublicKey.findProgramAddressSync([VERIFIER_SEED], verifierId)[0];
 }
 
-/** `[AUTHED_SEED, who]` marker under `programId` (the auth set). */
-export function authedMarker(programId: PublicKey, who: PublicKey): PublicKey {
-  return PublicKey.findProgramAddressSync(
-    [AUTHED_SEED, who.toBuffer()],
-    programId
-  )[0];
-}
-
 /** The val-consumer factory PDA. */
 export function factory(valId: PublicKey): PublicKey {
   return PublicKey.findProgramAddressSync([FACTORY_SEED], valId)[0];
 }
 
-/** A child feed PDA, seeded by its factory `index` (u64 LE). */
-export function valChild(valId: PublicKey, index: bigint | number): PublicKey {
+/** A child feed PDA at `["val", wat, index]` (index u64 LE). */
+export function valChild(
+  valId: PublicKey,
+  wat: Uint8Array,
+  index: bigint | number
+): PublicKey {
   const buf = Buffer.alloc(8);
   buf.writeBigUInt64LE(BigInt(index));
-  return PublicKey.findProgramAddressSync([VAL_SEED, buf], valId)[0];
+  return PublicKey.findProgramAddressSync(
+    [VAL_SEED, Buffer.from(wat), buf],
+    valId
+  )[0];
 }
 
-/** A feed's route PDA under the router, seeded by its wat. */
-export function route(routerId: PublicKey, wat: Uint8Array): PublicKey {
+/** The router's route-factory PDA (holds the shared route owner + counter). */
+export function routerFactory(routerId: PublicKey): PublicKey {
+  return PublicKey.findProgramAddressSync([FACTORY_SEED], routerId)[0];
+}
+
+/** A route PDA at `["route", wat, index]` (index u64 LE). */
+export function route(
+  routerId: PublicKey,
+  wat: Uint8Array,
+  index: bigint | number
+): PublicKey {
+  const buf = Buffer.alloc(8);
+  buf.writeBigUInt64LE(BigInt(index));
   return PublicKey.findProgramAddressSync(
-    [ROUTE_SEED, Buffer.from(wat)],
+    [ROUTE_SEED, Buffer.from(wat), buf],
     routerId
   )[0];
 }

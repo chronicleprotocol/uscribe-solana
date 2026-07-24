@@ -4,58 +4,44 @@
 
 use anchor_lang::prelude::*;
 
-use chronicle_std::{AuthGranted, AuthRenounced, AUTHED_SEED};
 use consumer_interface::{chronicle_signed_message, cpi_poke, scheme_ecdsa, PokeArgs};
 
 pub mod verify;
 
 use verify::{verify_ecdsa, EcdsaData};
 
-declare_id!("3PkUrw1jwoiG1iWKiu7Qvtp7Km6g7UnxzxtNBTze9ZbH");
+declare_id!("Dnq2YmsdACNnCgyXgVtgwaDvgffTt68sgEKVue2XsgPY");
 
-// Membership PDA type + the `Auth` contexts: `rely`/`deny` manage governance.
-chronicle_std::membership!();
-chronicle_std::auth_accounts!();
-
-/// # Verifier — global config + poke entrypoint
+/// # Verifier: global config + poke entrypoint
 ///
-/// Owns the validator set and `bar`. Governance (`auth`) is a
-/// `chronicle_std::Membership` PDA set owned by this program; privileged
-/// instructions require the caller's `[AUTHED_SEED, caller]` marker as an
-/// account.
+/// Owns the validator set and `bar`, governed by the single `owner` recorded
+/// in the config (deliberately separate from the program upgrade authority).
 #[program]
 pub mod verifier {
     use super::*;
 
-    /// Bootstraps the config and the first authed member. Only callable by the
-    /// program upgrade authority.
-    pub fn initialize(ctx: Context<Initialize>, initial_authed: Pubkey, bar: u8) -> Result<()> {
+    /// Bootstraps the config with its owner. Only callable by the program
+    /// upgrade authority.
+    pub fn initialize(ctx: Context<Initialize>, owner: Pubkey, bar: u8) -> Result<()> {
         require!(bar != 0, VerifierError::InvalidBar);
         let mut cfg = ctx.accounts.config.load_init()?;
+        cfg.owner = owner;
         cfg.bar = bar;
         cfg.bump = ctx.bumps.config;
-        ctx.accounts
-            .first_authed
-            .grant(initial_authed, ctx.bumps.first_authed);
-        emit!(AuthGranted { caller: Pubkey::default(), who: initial_authed });
+        emit!(OwnerUpdated { old_owner: Pubkey::default(), new_owner: owner });
         Ok(())
     }
 
-    /// `rely(who)` — add an authed member. Only callable by auth'ed callers.
-    pub fn rely(ctx: Context<Rely>, who: Pubkey) -> Result<()> {
-        ctx.accounts.new_member.grant(who, ctx.bumps.new_member);
-        emit!(AuthGranted { caller: *ctx.accounts.authority.key, who });
+    /// Hands the config to a new owner. Only callable by the owner.
+    pub fn set_owner(ctx: Context<Owner>, new_owner: Pubkey) -> Result<()> {
+        let mut cfg = ctx.accounts.config.load_mut()?;
+        emit!(OwnerUpdated { old_owner: cfg.owner, new_owner });
+        cfg.owner = new_owner;
         Ok(())
     }
 
-    /// `deny(who)` — remove an authed member. Only callable by auth'ed callers.
-    pub fn deny(ctx: Context<Deny>, who: Pubkey) -> Result<()> {
-        emit!(AuthRenounced { caller: *ctx.accounts.authority.key, who });
-        Ok(())
-    }
-
-    /// Lifts validators into the registry. Only callable by auth'ed callers.
-    pub fn lift(ctx: Context<Auth>, validators: Vec<[u8; 20]>) -> Result<()> {
+    /// Lifts validators into the registry. Only callable by the owner.
+    pub fn lift(ctx: Context<Owner>, validators: Vec<[u8; 20]>) -> Result<()> {
         let caller = *ctx.accounts.authority.key;
         let mut cfg = ctx.accounts.config.load_mut()?;
         for addr in validators {
@@ -71,8 +57,8 @@ pub mod verifier {
         Ok(())
     }
 
-    /// Drops validators by id. Only callable by auth'ed callers.
-    pub fn drop(ctx: Context<Auth>, ids: Vec<u8>) -> Result<()> {
+    /// Drops validators by id. Only callable by the owner.
+    pub fn drop(ctx: Context<Owner>, ids: Vec<u8>) -> Result<()> {
         let caller = *ctx.accounts.authority.key;
         let mut cfg = ctx.accounts.config.load_mut()?;
         for id in ids {
@@ -85,8 +71,8 @@ pub mod verifier {
         Ok(())
     }
 
-    /// Updates `bar`. Only callable by auth'ed callers.
-    pub fn set_bar(ctx: Context<Auth>, bar: u8) -> Result<()> {
+    /// Updates `bar`. Only callable by the owner.
+    pub fn set_bar(ctx: Context<Owner>, bar: u8) -> Result<()> {
         require!(bar != 0, VerifierError::InvalidBar);
         let mut cfg = ctx.accounts.config.load_mut()?;
         if cfg.bar != bar {
@@ -155,6 +141,9 @@ pub const VALIDATOR_SLOTS: usize = 256;
 pub struct VerifierConfig {
     /// Validator addresses indexed by `id = address[0]`. Zero == empty slot.
     pub validators: [[u8; 20]; VALIDATOR_SLOTS],
+    /// Governs the validator set and `bar`; separate from the program upgrade
+    /// authority.
+    pub owner: Pubkey,
     /// Signature threshold: distinct validators required for a valid message.
     pub bar: u8,
     pub bump: u8,
@@ -168,7 +157,6 @@ impl VerifierConfig {
 // Accounts
 
 #[derive(Accounts)]
-#[instruction(initial_authed: Pubkey)]
 pub struct Initialize<'info> {
     #[account(
         init,
@@ -178,15 +166,7 @@ pub struct Initialize<'info> {
         bump,
     )]
     pub config: AccountLoader<'info, VerifierConfig>,
-    #[account(
-        init,
-        payer = payer,
-        space = 8 + Membership::INIT_SPACE,
-        seeds = [AUTHED_SEED, initial_authed.as_ref()],
-        bump,
-    )]
-    pub first_authed: Account<'info, Membership>,
-    /// Must be the program's upgrade authority — only the deployer bootstraps.
+    /// Must be the program's upgrade authority, only the deployer bootstraps.
     #[account(mut)]
     pub payer: Signer<'info>,
     #[account(constraint = program.programdata_address()? == Some(program_data.key()) @ VerifierError::NotUpgradeAuthority)]
@@ -196,15 +176,13 @@ pub struct Initialize<'info> {
     pub system_program: Program<'info, System>,
 }
 
-/// Auth gate shared by config-mutating instructions: the caller's authed marker
-/// must exist (absent → the account can't be provided → not authed).
+/// Owner gate shared by config-mutating instructions.
 #[derive(Accounts)]
-pub struct Auth<'info> {
+pub struct Owner<'info> {
     #[account(mut, seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
     pub config: AccountLoader<'info, VerifierConfig>,
+    #[account(constraint = authority.key() == config.load()?.owner @ VerifierError::NotOwner)]
     pub authority: Signer<'info>,
-    #[account(seeds = [AUTHED_SEED, authority.key().as_ref()], bump = caller_authed.bump)]
-    pub caller_authed: Account<'info, Membership>,
 }
 
 #[derive(Accounts)]
@@ -233,6 +211,12 @@ pub struct Poke<'info> {
 pub struct UPoked {
     pub wat: [u8; 32],
     pub proof_uri: String,
+}
+
+#[event]
+pub struct OwnerUpdated {
+    pub old_owner: Pubkey,
+    pub new_owner: Pubkey,
 }
 
 #[event]
@@ -273,4 +257,6 @@ pub enum VerifierError {
     SignatureInvalid,
     #[msg("Initializer is not the program upgrade authority")]
     NotUpgradeAuthority,
+    #[msg("Caller is not the config owner")]
+    NotOwner,
 }

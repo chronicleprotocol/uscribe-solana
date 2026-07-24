@@ -3,19 +3,19 @@ import { Connection, PublicKey } from "@solana/web3.js";
 import { route as routePda } from "./pdas";
 
 /**
- * TS mirror of `crates/val-reader` — the zero-CPI read path: follow the
+ * TS mirror of `sdk/val-reader` — the zero-CPI read path: follow the
  * feed's route PDA to the active store and parse the val/age prefix
  * (`wat [u8;32] ++ val u128 ++ age u64`, LE, after the 8-byte discriminator)
  * at fixed offsets.
  */
 
-// Offsets — must match crates/val-reader.
+// Offsets — must match sdk/val-reader.
 const WAT_OFFSET = 8;
 const VAL_OFFSET = 40;
 const AGE_OFFSET = 56;
 const PREFIX_END = 64;
 
-// Route layout: discriminator ++ wat ++ program ++ store ++ bump ++ name.
+// Route layout: discriminator ++ wat ++ program ++ store ++ index ++ bump.
 const ROUTE_PROGRAM_OFFSET = 40;
 const ROUTE_STORE_OFFSET = 72;
 
@@ -41,13 +41,14 @@ export function parseWat(data: Buffer): Buffer {
   return data.subarray(WAT_OFFSET, WAT_OFFSET + 32);
 }
 
-/** Follows `wat`'s route to the active store and reads it — no program call. */
+/** Follows the `(wat, index)` route to the active store and reads it — no program call. */
 export async function readValAge(
   connection: Connection,
   routerId: PublicKey,
-  wat: Uint8Array
+  wat: Uint8Array,
+  index: bigint | number
 ): Promise<ValueAge & { program: PublicKey; store: PublicKey }> {
-  const route = routePda(routerId, wat);
+  const route = routePda(routerId, wat, index);
   const routeInfo = await connection.getAccountInfo(route);
   if (!routeInfo) throw new Error(`no route at ${route.toBase58()}`);
   const program = new PublicKey(

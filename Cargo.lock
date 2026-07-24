@@ -454,14 +454,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "613afe47fcd5fac7ccf1db93babcb082c5994d996f20b8b159f2ad1658eb5724"
 
 [[package]]
-name = "chronicle-std"
-version = "0.1.0"
-dependencies = [
- "anchor-lang",
- "bytemuck",
-]
-
-[[package]]
 name = "cmov"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2228,8 +2220,6 @@ name = "uscribe-val-consumer"
 version = "0.1.0"
 dependencies = [
  "anchor-lang",
- "chronicle-std",
- "uscribe_val_router",
 ]
 
 [[package]]
@@ -2237,6 +2227,8 @@ name = "uscribe-val-reader"
 version = "0.1.0"
 dependencies = [
  "anchor-lang",
+ "solana-program",
+ "uscribe-val-consumer",
  "uscribe_val_router",
 ]
 
@@ -2245,7 +2237,6 @@ name = "uscribe_val_router"
 version = "0.1.0"
 dependencies = [
  "anchor-lang",
- "chronicle-std",
 ]
 
 [[package]]
@@ -2254,7 +2245,6 @@ version = "0.1.0"
 dependencies = [
  "anchor-lang",
  "bytemuck",
- "chronicle-std",
  "consumer-interface",
 ]
 

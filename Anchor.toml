@@ -5,9 +5,9 @@ resolution = true
 skip-lint = false
 
 [programs.localnet]
-uscribe_val_router = "CcmH2T5Nm37yz1wFY6Dy3iTbz1vSP1rMMApvwqkj9s2i"
-uscribe_val_consumer = "3cQEAsBUdoDwH8JWxQ2u9fJQ69Uig5CAy5NwVswrSha1"
-verifier = "3PkUrw1jwoiG1iWKiu7Qvtp7Km6g7UnxzxtNBTze9ZbH"
+uscribe_val_consumer = "3nnkzydQABD7cWKiqzT4t1cRJTzJrY2SMyi3Vjjbc73h"
+uscribe_val_router = "Djgn79LQEdmzH5hXfUtzacw62kJGrJn6c4sGC4R2SNSr"
+verifier = "Dnq2YmsdACNnCgyXgVtgwaDvgffTt68sgEKVue2XsgPY"
 
 [registry]
 url = "https://api.apr.dev"

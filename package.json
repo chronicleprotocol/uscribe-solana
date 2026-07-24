@@ -6,7 +6,7 @@
   "scripts": {
     "e2e": "ts-node scripts/e2e.ts",
     "init-stage": "ts-node scripts/init-stage.ts",
-    "gov-rely": "ts-node scripts/gov-rely.ts",
+    "gov-set-owner": "ts-node scripts/gov-set-owner.ts",
     "gov-route": "ts-node scripts/gov-route.ts",
     "gov-upgrade": "ts-node scripts/gov-upgrade.ts",
     "typecheck": "tsc --noEmit"

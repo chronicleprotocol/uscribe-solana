@@ -1,0 +1,20 @@
+>> building programs/verifier (arch v3)
+    Finished `release` profile [optimized] target(s) in 0.19s
+>> target/deploy/verifier.so is not SBPF v3 (stale default-arch artifact) — forcing rebuild
+   Compiling verifier v0.1.0 (/home/max/Chronicle/uscribe-solana/programs/verifier)
+    Finished `release` profile [optimized] target(s) in 1.56s
+>> building programs/consumers/val (arch v3)
+    Finished `release` profile [optimized] target(s) in 0.14s
+>> target/deploy/uscribe_val_consumer.so is not SBPF v3 (stale default-arch artifact) — forcing rebuild
+   Compiling uscribe-val-consumer v0.1.0 (/home/max/Chronicle/uscribe-solana/programs/consumers/val)
+    Finished `release` profile [optimized] target(s) in 1.56s
+>> building programs/consumers/val/router (arch v3)
+    Finished `release` profile [optimized] target(s) in 0.14s
+>> target/deploy/uscribe_val_router.so is not SBPF v3 (stale default-arch artifact) — forcing rebuild
+   Compiling uscribe_val_router v0.1.0 (/home/max/Chronicle/uscribe-solana/programs/consumers/val/router)
+    Finished `release` profile [optimized] target(s) in 1.45s
+>> sizes
+-rwxr-xr-x. 1 max max 284816 Jul 21 12:07 target/deploy/kisser.so
+-rwxr-xr-x. 1 max max 301712 Jul 23 09:49 target/deploy/uscribe_val_consumer.so
+-rwxr-xr-x. 1 max max 281472 Jul 23 09:50 target/deploy/uscribe_val_router.so
+-rwxr-xr-x. 1 max max 275928 Jul 23 09:49 target/deploy/verifier.so

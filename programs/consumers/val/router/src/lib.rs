@@ -4,90 +4,89 @@
 
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::instruction::{AccountMeta, Instruction};
-use anchor_lang::solana_program::keccak;
 use anchor_lang::solana_program::program::{get_return_data, invoke, set_return_data};
 use anchor_lang::Discriminator;
 
-use chronicle_std::{AuthGranted, AuthRenounced, AUTHED_SEED};
+declare_id!("Djgn79LQEdmzH5hXfUtzacw62kJGrJn6c4sGC4R2SNSr");
 
-declare_id!("CcmH2T5Nm37yz1wFY6Dy3iTbz1vSP1rMMApvwqkj9s2i");
-
-// Membership PDA type + the `Auth` contexts: `rely`/`deny` manage the
-// (self-governing) auth set.
-chronicle_std::membership!();
-chronicle_std::auth_accounts!();
-
-/// # UScribe Val-Consumer Router
+/// # UScribe Val-Consumer Router 
 ///
-/// One `Route` PDA per feed (`["route", wat]`) points at the active consumer
-/// `(program, store)`. Clients hardcode only this program's id and the wat;
-/// a data-model migration deploys the new consumer alongside the old, then a
-/// single auth-gated `set_target` flips every client atomically. Note that the
-/// consumer is not guaranteed to have the same wat as the router, as on 
-/// a consumer switch the new consumers data model will have a unique wat.
+/// Mirrors the consumer factory exactly: `init_factory` bootstraps a
+/// [`Factory`], `create` mints `Route` PDAs off its counter, seeded
+/// `["route", wat, index]`, so more than one route can exist per wat. Two
+/// separate roles: the `owner` mints routes (in reality it matches the
+/// consumer factory's owner) while the `retargeter` (the timelock) is the
+/// only key that may flip a live route's target. A route points at the active consumer
+/// `(program, store)`; clients hardcode this program's id plus the route's
+/// `(wat, index)`. A data-model migration deploys the new consumer alongside
+/// the old, then a single owner-gated `set_target` flips every client
+/// atomically. Note that the consumer is not guaranteed to have the same wat
+/// as the route, as on a consumer switch the new consumer's data model will
+/// have a unique wat.
 ///
-/// Reads are public: `read_with_age` just forwards to the routed consumer's
-/// getter and re-emits its return data.
+/// All routes share the single `owner` in the [`Factory`] (the timelock),
+/// deliberately separate from the program upgrade authority. Reads are
+/// public: `read_with_age` just forwards to the routed consumer's getter and
+/// re-emits its return data.
 #[program]
 pub mod uscribe_val_router {
     use super::*;
 
-    /// Bootstraps the router and set initial auth. Only callable
-    /// by this program's upgrade authority.
-    pub fn initialize(ctx: Context<Initialize>, initial_authed: Pubkey) -> Result<()> {
-        ctx.accounts.config.bump = ctx.bumps.config;
-        ctx.accounts
-            .first_authed
-            .grant(initial_authed, ctx.bumps.first_authed);
-        emit!(AuthGranted { caller: Pubkey::default(), who: initial_authed });
+    /// Bootstraps the route factory with its owner (mints routes) and
+    /// retargeter (flips live routes). Only callable by this program's
+    /// upgrade authority.
+    pub fn init_factory(ctx: Context<InitFactory>, owner: Pubkey, retargeter: Pubkey) -> Result<()> {
+        let f = &mut ctx.accounts.factory;
+        f.owner = owner;
+        f.retargeter = retargeter;
+        f.count = 0;
+        f.bump = ctx.bumps.factory;
+        emit!(OwnerUpdated { old_owner: Pubkey::default(), new_owner: owner });
+        emit!(RetargeterUpdated { old_retargeter: Pubkey::default(), new_retargeter: retargeter });
         Ok(())
     }
 
-    /// `rely(who)`: add an authed member. Only callable by auth'ed callers.
-    pub fn rely(ctx: Context<Rely>, who: Pubkey) -> Result<()> {
-        ctx.accounts.new_member.grant(who, ctx.bumps.new_member);
-        emit!(AuthGranted { caller: *ctx.accounts.authority.key, who });
+    /// Hands the factory to a new owner. Only callable by the owner.
+    pub fn set_owner(ctx: Context<SetOwner>, new_owner: Pubkey) -> Result<()> {
+        let f = &mut ctx.accounts.factory;
+        emit!(OwnerUpdated { old_owner: f.owner, new_owner });
+        f.owner = new_owner;
         Ok(())
     }
 
-    /// `deny(who)`: remove an authed member. Only callable by auth'ed callers.
-    pub fn deny(ctx: Context<Deny>, who: Pubkey) -> Result<()> {
-        emit!(AuthRenounced { caller: *ctx.accounts.authority.key, who });
+    /// Hands the retarget role to a new key. Only callable by the retargeter.
+    pub fn set_retargeter(ctx: Context<SetRetargeter>, new_retargeter: Pubkey) -> Result<()> {
+        let f = &mut ctx.accounts.factory;
+        emit!(RetargeterUpdated { old_retargeter: f.retargeter, new_retargeter });
+        f.retargeter = new_retargeter;
         Ok(())
     }
 
-    /// Creates the route for `wat`, pointing at the target consumer
-    /// `(program, store)`. Callable by the **target program's** auth'ed
-    /// members (eg the factory admins): a fresh route has no clients yet, so
-    /// creation is a feed-deployment concern. Retargeting is not — see
-    /// [`set_target`].
-    pub fn init_route(ctx: Context<InitRoute>, wat: [u8; 32], name: String) -> Result<()> {
-        require!(
-            !name.is_empty() && name.len() <= MAX_NAME,
-            RouterError::BadName
-        );
-        // The name is the wat's preimage — a route can never be mislabeled.
-        require!(
-            keccak::hash(name.as_bytes()).to_bytes() == wat,
-            RouterError::NameWatMismatch
-        );
+    /// Mints the next route for `wat` (seeded by the factory counter, so many
+    /// routes per wat are possible), pointing at the target consumer
+    /// `(program, store)`. Only callable by the owner.
+    pub fn create(ctx: Context<Create>, wat: [u8; 32]) -> Result<()> {
+        let index = ctx.accounts.factory.count;
+        ctx.accounts.factory.count = index.checked_add(1).unwrap();
+
         let route = &mut ctx.accounts.route;
         route.wat = wat;
-        route.name = name;
         route.program = ctx.accounts.target_program.key();
         route.store = ctx.accounts.target_store.key();
+        route.index = index;
         route.bump = ctx.bumps.route;
-        emit!(RouteChanged {
-            caller: *ctx.accounts.authority.key,
+        emit!(Created {
             wat,
             program: route.program,
             store: route.store,
+            route: route.key(),
+            index,
         });
         Ok(())
     }
 
-    /// Retargets an existing route.
-    /// Only callable by **this router's** auth'ed members.
+    /// Retargets an existing route — this flips every client of the route, so
+    /// it belongs to the retargeter (the timelock), not the owner.
     pub fn set_target(ctx: Context<SetTarget>) -> Result<()> {
         let route = &mut ctx.accounts.route;
         route.program = ctx.accounts.target_program.key();
@@ -97,6 +96,7 @@ pub mod uscribe_val_router {
             wat: route.wat,
             program: route.program,
             store: route.store,
+            index: route.index,
         });
         Ok(())
     }
@@ -136,71 +136,56 @@ pub mod uscribe_val_router {
 
 #[account]
 #[derive(InitSpace)]
-pub struct RouterConfig {
+pub struct Factory {
+    /// Mints routes (`create`); separate from the program upgrade authority.
+    pub owner: Pubkey,
+    /// Flips live routes (`set_target`); deliberately a distinct role from
+    /// `owner` (in practice the timelock).
+    pub retargeter: Pubkey,
+    /// Route factory counter: the next route's `index`.
+    pub count: u64,
     pub bump: u8,
 }
 
-impl RouterConfig {
-    pub const SEED: &'static [u8] = b"router";
+impl Factory {
+    pub const SEED: &'static [u8] = b"factory";
 }
 
-/// Max feed-name length; must cover the target consumers' names.
-pub const MAX_NAME: usize = 32;
-
-/// The stable per-feed pointer: clients derive `["route", wat]` and follow it
-/// to the active consumer. Fixed-size fields lead so direct readers parse
-/// fixed offsets (see `crates/val-reader`).
+/// The stable per-feed pointer: clients derive `["route", wat, index]` and
+/// follow it to the active consumer. Fixed-size, so direct readers parse
+/// fixed offsets (see `sdk/val-reader`).
 #[account]
 #[derive(InitSpace)]
 pub struct Route {
-    /// The feed identifier (keccak256(name)); also this PDA's seed.
+    /// The feed identifier (keccak256(name)); a seed of this PDA.
     pub wat: [u8; 32],
     /// The active consumer program.
     pub program: Pubkey,
     /// The active store account, owned by `program`.
     pub store: Pubkey,
+    /// The factory counter at creation; the PDA's second seed.
+    pub index: u64,
     pub bump: u8,
-    /// The human-readable feed name; always hashes to `wat`.
-    #[max_len(MAX_NAME)]
-    pub name: String,
 }
 
 impl Route {
     pub const SEED: &'static [u8] = b"route";
 }
 
-#[event]
-pub struct RouteChanged {
-    pub caller: Pubkey,
-    pub wat: [u8; 32],
-    pub program: Pubkey,
-    pub store: Pubkey,
-}
-
 //------------------------------------------------------------------------------
 // Accounts
 
 #[derive(Accounts)]
-#[instruction(initial_authed: Pubkey)]
-pub struct Initialize<'info> {
+pub struct InitFactory<'info> {
     #[account(
         init,
         payer = payer,
-        space = 8 + RouterConfig::INIT_SPACE,
-        seeds = [RouterConfig::SEED],
+        space = 8 + Factory::INIT_SPACE,
+        seeds = [Factory::SEED],
         bump,
     )]
-    pub config: Account<'info, RouterConfig>,
-    #[account(
-        init,
-        payer = payer,
-        space = 8 + Membership::INIT_SPACE,
-        seeds = [AUTHED_SEED, initial_authed.as_ref()],
-        bump,
-    )]
-    pub first_authed: Account<'info, Membership>,
-
-    /// Must be this program's upgrade authority — only the deployer bootstraps.
+    pub factory: Account<'info, Factory>,
+    /// Must be this program's upgrade authority, only the deployer bootstraps.
     #[account(mut)]
     pub payer: Signer<'info>,
     #[account(constraint = program.programdata_address()? == Some(program_data.key()) @ RouterError::NotUpgradeAuthority)]
@@ -211,13 +196,25 @@ pub struct Initialize<'info> {
 }
 
 #[derive(Accounts)]
+pub struct SetOwner<'info> {
+    #[account(mut, seeds = [Factory::SEED], bump = factory.bump)]
+    pub factory: Account<'info, Factory>,
+    #[account(constraint = authority.key() == factory.owner @ RouterError::NotOwner)]
+    pub authority: Signer<'info>,
+}
+
+#[derive(Accounts)]
 #[instruction(wat: [u8; 32])]
-pub struct InitRoute<'info> {
+pub struct Create<'info> {
+    #[account(mut, seeds = [Factory::SEED], bump = factory.bump)]
+    pub factory: Account<'info, Factory>,
+    /// The next route for `wat`, seeded by the factory counter (many routes
+    /// per wat are possible).
     #[account(
         init,
         payer = authority,
         space = 8 + Route::INIT_SPACE,
-        seeds = [Route::SEED, wat.as_ref()],
+        seeds = [Route::SEED, wat.as_ref(), &factory.count.to_le_bytes()],
         bump,
     )]
     pub route: Account<'info, Route>,
@@ -232,28 +229,25 @@ pub struct InitRoute<'info> {
     #[account(owner = target_program.key())]
     pub target_store: UncheckedAccount<'info>,
 
-    /// The caller (also pays the route's rent).
-    #[account(mut)]
+    /// The owner (also pays the route's rent).
+    #[account(mut, constraint = authority.key() == factory.owner @ RouterError::NotOwner)]
     pub authority: Signer<'info>,
-    /// The auth gate: the caller's `[AUTHED_SEED, authority]` marker under
-    /// the **target program** — route creation is open to whoever can mint
-    /// the target's feeds. Existence *is* the membership, so `seeds` + `owner`
-    /// validate it completely (a non-existent account is system-owned and
-    /// fails `owner`).
-    /// CHECK: fully validated by the `seeds` + `owner` constraints.
-    #[account(
-        seeds = [AUTHED_SEED, authority.key().as_ref()],
-        bump,
-        seeds::program = target_program.key(),
-        owner = target_program.key(),
-    )]
-    pub caller_authed: UncheckedAccount<'info>,
     pub system_program: Program<'info, System>,
 }
 
 #[derive(Accounts)]
+pub struct SetRetargeter<'info> {
+    #[account(mut, seeds = [Factory::SEED], bump = factory.bump)]
+    pub factory: Account<'info, Factory>,
+    #[account(constraint = authority.key() == factory.retargeter @ RouterError::NotRetargeter)]
+    pub authority: Signer<'info>,
+}
+
+#[derive(Accounts)]
 pub struct SetTarget<'info> {
-    #[account(mut, seeds = [Route::SEED, route.wat.as_ref()], bump = route.bump)]
+    #[account(seeds = [Factory::SEED], bump = factory.bump)]
+    pub factory: Account<'info, Factory>,
+    #[account(mut, seeds = [Route::SEED, route.wat.as_ref(), &route.index.to_le_bytes()], bump = route.bump)]
     pub route: Account<'info, Route>,
 
     /// CHECK: constrained `executable`; further pinned by owning `target_store`.
@@ -263,18 +257,19 @@ pub struct SetTarget<'info> {
     #[account(owner = target_program.key())]
     pub target_store: UncheckedAccount<'info>,
 
+    #[account(constraint = authority.key() == factory.retargeter @ RouterError::NotRetargeter)]
     pub authority: Signer<'info>,
-    #[account(seeds = [AUTHED_SEED, authority.key().as_ref()], bump = caller_authed.bump)]
-    pub caller_authed: Account<'info, Membership>,
 }
 
+/// Account order (route, consumer_program, store) is ABI: the val-reader
+/// SDK's `read_feed_cpi` builds this instruction by hand.
 #[derive(Accounts)]
 pub struct ReadWithAge<'info> {
-    #[account(seeds = [Route::SEED, route.wat.as_ref()], bump = route.bump)]
+    #[account(seeds = [Route::SEED, route.wat.as_ref(), &route.index.to_le_bytes()], bump = route.bump)]
     pub route: Account<'info, Route>,
 
     /// The routed consumer program — Anchor pins it to the route's target, so
-    /// the forwarded CPI can only ever hit the program governance selected.
+    /// the forwarded CPI can only ever hit the program the owner selected.
     /// CHECK: pinned by `address` to the routed program.
     #[account(address = route.program, executable)]
     pub consumer_program: UncheckedAccount<'info>,
@@ -285,7 +280,37 @@ pub struct ReadWithAge<'info> {
 }
 
 //------------------------------------------------------------------------------
-// Errors
+// Events & Errors
+
+#[event]
+pub struct OwnerUpdated {
+    pub old_owner: Pubkey,
+    pub new_owner: Pubkey,
+}
+
+#[event]
+pub struct RetargeterUpdated {
+    pub old_retargeter: Pubkey,
+    pub new_retargeter: Pubkey,
+}
+
+#[event]
+pub struct Created {
+    pub wat: [u8; 32],
+    pub program: Pubkey,
+    pub store: Pubkey,
+    pub route: Pubkey,
+    pub index: u64,
+}
+
+#[event]
+pub struct RouteChanged {
+    pub caller: Pubkey,
+    pub wat: [u8; 32],
+    pub program: Pubkey,
+    pub store: Pubkey,
+    pub index: u64,
+}
 
 #[error_code]
 pub enum RouterError {
@@ -293,8 +318,8 @@ pub enum RouterError {
     NotUpgradeAuthority,
     #[msg("Routed consumer returned no data")]
     NoReturnData,
-    #[msg("Feed name is empty or too long")]
-    BadName,
-    #[msg("Name does not hash to the route's wat")]
-    NameWatMismatch,
+    #[msg("Caller is not the router owner")]
+    NotOwner,
+    #[msg("Caller is not the retargeter")]
+    NotRetargeter,
 }
