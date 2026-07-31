@@ -206,12 +206,12 @@ async function main() {
   console.log("\n[4] feed + route");
   const wat = watOf(FEED_NAME);
   const feedIndex = 0n; // fresh local deploy → first child
-  const child = pda.valChild(valId, wat, feedIndex);
+  const child = pda.valChild(valId, feedIndex);
   if (await exists(env, child)) {
     skip(`val.create ${FEED_NAME}`);
   } else {
     await env.val.methods
-      .create(FEED_NAME, Array.from(wat))
+      .create(FEED_NAME)
       .accountsPartial({
         factory,
         child,
@@ -222,7 +222,7 @@ async function main() {
     ok(`val.create ${FEED_NAME} → ${child.toBase58()}`);
   }
   const routeIndex = 0n;
-  const routePda = pda.route(routerId, wat, routeIndex);
+  const routePda = pda.route(routerId, routeIndex);
   if (await exists(env, routePda)) {
     skip("router.create route");
   } else {

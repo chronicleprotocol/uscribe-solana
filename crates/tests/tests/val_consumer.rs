@@ -1,0 +1,451 @@
+//! Val consumer Tests
+
+use anchor_lang::{AnchorDeserialize, InstructionData};
+use solana_sdk::instruction::Instruction;
+use solana_sdk::signature::{Keypair, Signer};
+use uscribe_tests::*;
+
+use uscribe_val_consumer::{Created, Offboarded, Poked, ValueAge};
+use verifier::UPoked;
+
+// ── create ───────────────────────────────────────────────────────────────────
+
+#[test]
+fn create() {
+    let mut env = Env::bootstrapped();
+    let feed = env.create_feed("ETH/USD");
+    let s = env.store_of(&feed);
+    assert_eq!(s.wat, feed.wat);
+    assert_eq!(s.name, "ETH/USD");
+    assert_eq!(s.decimals, 18);
+    assert!(!s.offboarded);
+    assert_eq!(s.proof_uri, "");
+    assert_eq!(s.val, 0);
+    assert_eq!(s.age, 0);
+    assert_eq!(s.verifier_program, verifier::ID);
+    assert_eq!(s.verifier_config, verifier_config());
+    assert_eq!(s.index, feed.index);
+}
+
+#[test]
+fn create_emits_created() {
+    let mut env = Env::bootstrapped();
+    let owner = env.factory_owner.insecure_clone();
+    let wat = wat_of("ETH/USD");
+    let meta = env.create_feed_as(&owner, "ETH/USD").unwrap();
+    let ev: Created = event_of(&meta);
+    assert_eq!(ev.wat, wat);
+    assert_eq!(ev.name, "ETH/USD");
+    assert_eq!(ev.index, 0);
+}
+
+#[test]
+fn create_increments_factory_counter() {
+    let mut env = Env::bootstrapped();
+    let eth = env.create_feed("ETH/USD");
+    let btc = env.create_feed("BTC/USD");
+    assert_eq!(btc.index, eth.index + 1);
+    assert_eq!(env.val_factory_count(), 2);
+}
+
+#[test]
+fn create_rejects_empty_name() {
+    let mut env = Env::bootstrapped();
+    let owner = env.factory_owner.insecure_clone();
+    assert_err(env.create_feed_as(&owner, ""), "BadName");
+}
+
+#[test]
+fn create_rejects_oversized_name() {
+    let mut env = Env::bootstrapped();
+    let owner = env.factory_owner.insecure_clone();
+    let name = "X".repeat(129); // MAX_NAME is 128
+    assert_err(env.create_feed_as(&owner, &name), "BadName");
+}
+
+#[test]
+fn create_is_owner_gated() {
+    let mut env = Env::bootstrapped();
+    let outsider = env.outsider.insecure_clone();
+    assert_err(env.create_feed_as(&outsider, "ETH/USD"), "NotOwner");
+}
+
+// ── poke ─────────────────────────────────────────────────────────────────────
+
+#[test]
+fn poke() {
+    let mut env = Env::bootstrapped();
+    let feed = env.create_feed("ETH/USD");
+    let (age, val) = (env.next_age(), 3000 * E18);
+    let meta = env
+        .poke_with(&feed, PokeArgs {
+            proof_uri: Some("ipfs://proof-1".into()),
+            ..PokeArgs::new(age, val)
+        })
+        .unwrap();
+
+    let s = env.store_of(&feed);
+    assert_eq!(s.val, val);
+    assert_eq!(s.age, age);
+    assert_eq!(s.proof_uri, "ipfs://proof-1");
+
+    let poked: Poked = event_of(&meta);
+    assert_eq!(poked.wat, feed.wat);
+    assert_eq!(poked.age, age);
+    assert_eq!(poked.proof_uri, "ipfs://proof-1");
+
+    let upoked: UPoked = event_of(&meta);
+    assert_eq!(upoked.consumer_program, uscribe_val_consumer::ID);
+    assert_eq!(upoked.consumer_store, feed.store);
+    assert_eq!(upoked.proof_uri, "ipfs://proof-1");
+}
+
+#[test]
+fn poke_rejects_non_increasing_age() {
+    let mut env = Env::bootstrapped();
+    let feed = env.create_feed("ETH/USD");
+    let age = env.next_age();
+    env.poke(&feed, age, E18).unwrap();
+    assert_err(env.poke(&feed, age, 2 * E18), "StaleMessage");
+    assert_err(env.poke(&feed, age - 1, 2 * E18), "StaleMessage");
+}
+
+#[test]
+fn poke_rejects_wat_mismatching_store() {
+    let mut env = Env::bootstrapped();
+    let eth = env.create_feed("ETH/USD");
+    let btc = env.create_feed("BTC/USD");
+    // Validly signed for ETH's wat, but aimed at the BTC store.
+    let age = env.next_age();
+    let args = PokeArgs { store: Some(btc.store), ..PokeArgs::new(age, E18) };
+    assert_err(env.poke_with(&eth, args), "WrongWat");
+}
+
+#[test]
+fn poke_rejects_wrong_payload_length() {
+    let mut env = Env::bootstrapped();
+    let feed = env.create_feed("ETH/USD");
+    let args = PokeArgs { payload: Some(vec![0u8; 63]), ..Default::default() };
+    assert_err(env.poke_with(&feed, args), "BadPayload");
+}
+
+#[test]
+fn poke_rejects_dirty_age_padding() {
+    let mut env = Env::bootstrapped();
+    let feed = env.create_feed("ETH/USD");
+    let age = env.next_age();
+    let mut payload = encode_poke_data(age, E18);
+    payload[0] = 1;
+    let args = PokeArgs { payload: Some(payload), ..Default::default() };
+    assert_err(env.poke_with(&feed, args), "BadPayload");
+}
+
+#[test]
+fn poke_rejects_dirty_val_padding() {
+    let mut env = Env::bootstrapped();
+    let feed = env.create_feed("ETH/USD");
+    let age = env.next_age();
+    let mut payload = encode_poke_data(age, E18);
+    payload[33] = 1;
+    let args = PokeArgs { payload: Some(payload), ..Default::default() };
+    assert_err(env.poke_with(&feed, args), "BadPayload");
+}
+
+#[test]
+fn poke_rejects_oversized_proof_uri() {
+    let mut env = Env::bootstrapped();
+    let feed = env.create_feed("ETH/USD");
+    let age = env.next_age();
+    let uri = format!("ipfs://{}", "x".repeat(256)); // MAX_PROOF_URI is 256
+    let args = PokeArgs { proof_uri: Some(uri), ..PokeArgs::new(age, E18) };
+    assert_err(env.poke_with(&feed, args), "ProofUriTooLong");
+}
+
+#[test]
+fn poke_rejects_signature_count_mismatch() {
+    let mut env = Env::bootstrapped();
+    let feed = env.create_feed("ETH/USD");
+    let age = env.next_age();
+    let args = PokeArgs { sigs: Some(vec![]), ..PokeArgs::new(age, E18) };
+    assert_err(env.poke_with(&feed, args), "BarNotReached");
+}
+
+#[test]
+fn poke_rejects_invalid_signature() {
+    let mut env = Env::bootstrapped();
+    let feed = env.create_feed("ETH/USD");
+    let age = env.next_age();
+    // Signed for a *different* proof URI than the poked one.
+    let payload = encode_poke_data(age, E18);
+    let digest = digest_of(&feed.wat, &payload, "ipfs://signed");
+    let sigs = vec![env.validators[0].sign(&digest)];
+    let args = PokeArgs {
+        proof_uri: Some("ipfs://other".into()),
+        sigs: Some(sigs),
+        ..PokeArgs::new(age, E18)
+    };
+    assert_err(env.poke_with(&feed, args), "SignatureInvalid");
+}
+
+#[test]
+fn poke_rejects_direct_caller_that_is_not_the_verifier() {
+    let mut env = Env::bootstrapped();
+    let feed = env.create_feed("ETH/USD");
+    let age = env.next_age();
+    let ix = Instruction {
+        program_id: uscribe_val_consumer::ID,
+        accounts: anchor_lang::ToAccountMetas::to_account_metas(
+            &uscribe_val_consumer::accounts::Poke {
+                verifier: env.outsider.pubkey(),
+                store: feed.store,
+            },
+            None,
+        ),
+        data: uscribe_val_consumer::instruction::Poke {
+            args: consumer_interface::PokeArgs {
+                wat: feed.wat,
+                payload: encode_poke_data(age, E18),
+                proof_uri: "ipfs://direct".into(),
+            },
+        }
+        .data(),
+    };
+    let outsider = env.outsider.insecure_clone();
+    assert_err(env.send(ix, &[&outsider]), "NotVerifier");
+}
+
+// ── offboard / onboard ───────────────────────────────────────────────────────
+
+#[test]
+fn offboard() {
+    let mut env = Env::bootstrapped();
+    let feed = env.create_feed("BTC/USD");
+    let age = env.next_age();
+    env.poke(&feed, age, 60_000 * E18).unwrap();
+
+    let offboarder = env.offboarder.insecure_clone();
+    let meta = env.offboard_as(&offboarder, &feed, false).unwrap();
+
+    let s = env.store_of(&feed);
+    assert!(s.offboarded);
+    assert_eq!(s.val, 0);
+    assert_eq!(s.age, 0);
+    assert_eq!(s.proof_uri, "");
+
+    let ev: Offboarded = event_of(&meta);
+    assert_eq!(ev.store, feed.store);
+
+    let age = env.next_age();
+    assert_err(env.poke(&feed, age, E18), "FeedOffboarded");
+}
+
+#[test]
+fn onboard() {
+    let mut env = Env::bootstrapped();
+    let feed = env.create_feed("BTC/USD");
+    let offboarder = env.offboarder.insecure_clone();
+    env.offboard_as(&offboarder, &feed, false).unwrap();
+    env.offboard_as(&offboarder, &feed, true).unwrap();
+    assert!(!env.store_of(&feed).offboarded);
+
+    let (age, val) = (env.next_age(), 61_000 * E18);
+    env.poke(&feed, age, val).unwrap();
+    assert_eq!(env.store_of(&feed).val, val);
+}
+
+#[test]
+fn offboard_is_offboarder_gated() {
+    let mut env = Env::bootstrapped();
+    let feed = env.create_feed("BTC/USD");
+    let owner = env.factory_owner.insecure_clone();
+    let outsider = env.outsider.insecure_clone();
+    assert_err(env.offboard_as(&owner, &feed, false), "NotOffboarder");
+    assert_err(env.offboard_as(&outsider, &feed, false), "NotOffboarder");
+    assert_err(env.offboard_as(&owner, &feed, true), "NotOffboarder");
+}
+
+// ── roles ────────────────────────────────────────────────────────────────────
+
+#[test]
+fn set_owner() {
+    let mut env = Env::bootstrapped();
+    let next = Keypair::new();
+    env.svm.airdrop(&next.pubkey(), 1_000_000_000).unwrap();
+    let old = env.factory_owner.insecure_clone();
+
+    let set_owner = |env: &mut Env, to: &Keypair, as_: &Keypair| {
+        let ix = env.val_role_ix(
+            uscribe_val_consumer::instruction::SetOwner { new_owner: to.pubkey() }.data(),
+            as_.pubkey(),
+        );
+        env.send(ix, &[as_])
+    };
+
+    set_owner(&mut env, &next, &old).unwrap();
+    assert_err(set_owner(&mut env, &old, &old), "NotOwner");
+    set_owner(&mut env, &old, &next).unwrap();
+    let f: uscribe_val_consumer::Factory = env.fetch(&val_factory());
+    assert_eq!(f.owner, old.pubkey());
+}
+
+#[test]
+fn set_offboarder() {
+    let mut env = Env::bootstrapped();
+    let next = Keypair::new();
+    env.svm.airdrop(&next.pubkey(), 1_000_000_000).unwrap();
+    let old = env.offboarder.insecure_clone();
+
+    let set_offboarder = |env: &mut Env, to: &Keypair, as_: &Keypair| {
+        let ix = env.val_role_ix(
+            uscribe_val_consumer::instruction::SetOffboarder { new_offboarder: to.pubkey() }.data(),
+            as_.pubkey(),
+        );
+        env.send(ix, &[as_])
+    };
+
+    set_offboarder(&mut env, &next, &old).unwrap();
+    assert_err(set_offboarder(&mut env, &old, &old), "NotOffboarder");
+    set_offboarder(&mut env, &old, &next).unwrap();
+    let f: uscribe_val_consumer::Factory = env.fetch(&val_factory());
+    assert_eq!(f.offboarder, old.pubkey());
+}
+
+#[test]
+fn set_owner_is_owner_gated() {
+    let mut env = Env::bootstrapped();
+    let next = Keypair::new();
+    env.svm.airdrop(&next.pubkey(), 1_000_000_000).unwrap();
+    let old = env.factory_owner.insecure_clone();
+
+    let set_owner = |env: &mut Env, to: &Keypair, as_: &Keypair| {
+        let ix = env.val_role_ix(
+            uscribe_val_consumer::instruction::SetOwner { new_owner: to.pubkey() }.data(),
+            as_.pubkey(),
+        );
+        env.send(ix, &[as_])
+    };
+
+    // A non-owner cannot take the role; the owner can hand it over.
+    assert_err(set_owner(&mut env, &next, &next), "NotOwner");
+    set_owner(&mut env, &next, &old).unwrap();
+    assert_err(set_owner(&mut env, &old, &old), "NotOwner");
+}
+
+#[test]
+fn set_offboarder_is_offboarder_gated() {
+    let mut env = Env::bootstrapped();
+    let next = Keypair::new();
+    env.svm.airdrop(&next.pubkey(), 1_000_000_000).unwrap();
+    let old = env.offboarder.insecure_clone();
+
+    let set_offboarder = |env: &mut Env, to: &Keypair, as_: &Keypair| {
+        let ix = env.val_role_ix(
+            uscribe_val_consumer::instruction::SetOffboarder { new_offboarder: to.pubkey() }.data(),
+            as_.pubkey(),
+        );
+        env.send(ix, &[as_])
+    };
+
+    // A non-offboarder cannot take the role; the offboarder can hand it over.
+    assert_err(set_offboarder(&mut env, &next, &next), "NotOffboarder");
+    set_offboarder(&mut env, &next, &old).unwrap();
+    assert_err(set_offboarder(&mut env, &old, &old), "NotOffboarder");
+}
+
+
+
+// ── readers ──────────────────────────────────────────────────────────────────
+
+#[test]
+fn read_with_age() {
+    let mut env = Env::bootstrapped();
+    let feed = env.create_feed("ETH/USD");
+    let (age, val) = (env.next_age(), 3210 * E18);
+    env.poke(&feed, age, val).unwrap();
+
+    let ix = env.read_ix(feed.store, uscribe_val_consumer::instruction::ReadWithAge {}.data());
+    let meta = env.send(ix, &[]).unwrap();
+    assert_eq!(meta.return_data.program_id, uscribe_val_consumer::ID);
+    let va = ValueAge::deserialize(&mut meta.return_data.data.as_slice()).unwrap();
+    assert_eq!(va.val, val);
+    assert_eq!(va.age, age);
+}
+
+#[test]
+fn read_with_age_errors_on_feed_with_no_value() {
+    let mut env = Env::bootstrapped();
+    let feed = env.create_feed("FRESH/USD");
+    let ix = env.read_ix(feed.store, uscribe_val_consumer::instruction::ReadWithAge {}.data());
+    assert_err(env.send(ix, &[]), "NoValue");
+}
+
+
+#[test]
+fn wat() {
+    let mut env = Env::bootstrapped();
+    let feed = env.create_feed("ETH/USD");
+    let ix = env.read_ix(feed.store, uscribe_val_consumer::instruction::Wat {}.data());
+    let meta = env.send(ix, &[]).unwrap();
+    assert_eq!(meta.return_data.data, feed.wat);
+}
+
+#[test]
+fn name() {
+    let mut env = Env::bootstrapped();
+    let feed = env.create_feed("ETH/USD");
+    let ix = env.read_ix(feed.store, uscribe_val_consumer::instruction::Name {}.data());
+    let meta = env.send(ix, &[]).unwrap();
+    let name = String::deserialize(&mut meta.return_data.data.as_slice()).unwrap();
+    assert_eq!(name, "ETH/USD");
+}
+
+/// The digest concatenates `payload ‖ proofURI` without delimiters (see
+/// consumer-interface), so a relayer can re-split a signed message and the
+/// signatures still verify. The consumer's fixed 64-byte payload length is
+/// what makes that harmless — this pins it.
+#[test]
+fn poke_rejects_a_payload_uri_resplit_of_a_signed_message() {
+    let mut env = Env::bootstrapped();
+    let feed = env.create_feed("ETH/USD");
+    let age = env.next_age();
+    let payload = encode_poke_data(age, E18);
+    let proof_uri = "ipfs://proof";
+
+    // Sign the honest message, then move the URI's bytes into the payload:
+    // same digest, same valid signatures, longer payload.
+    let digest = digest_of(&feed.wat, &payload, proof_uri);
+    let sigs = vec![env.validators[0].sign(&digest)];
+    let mut shifted = payload.clone();
+    shifted.extend_from_slice(proof_uri.as_bytes());
+    assert_eq!(digest, digest_of(&feed.wat, &shifted, ""));
+
+    let args = PokeArgs {
+        payload: Some(shifted),
+        proof_uri: Some(String::new()),
+        sigs: Some(sigs),
+        ..PokeArgs::new(age, E18)
+    };
+    assert_err(env.poke_with(&feed, args), "BadPayload");
+}
+
+#[test]
+fn poke_accepts_a_maximum_length_proof_uri() {
+    let mut env = Env::bootstrapped();
+    let feed = env.create_feed("ETH/USD");
+    let age = env.next_age();
+    let uri = "i".repeat(128); // MAX_PROOF_URI
+    let args = PokeArgs { proof_uri: Some(uri.clone()), ..PokeArgs::new(age, E18) };
+    env.poke_with(&feed, args).unwrap();
+    assert_eq!(env.fetch::<uscribe_val_consumer::ValStore>(&feed.store).proof_uri, uri);
+}
+
+#[test]
+fn create_accepts_a_maximum_length_name() {
+    let mut env = Env::bootstrapped();
+    let owner = env.factory_owner.insecure_clone();
+    let name = "N".repeat(128); // MAX_NAME
+    env.create_feed_as(&owner, &name).unwrap();
+    let store: uscribe_val_consumer::ValStore = env.fetch(&val_store(0));
+    assert_eq!(store.name, name);
+    assert_eq!(store.wat, wat_of(&name));
+}

@@ -41,14 +41,13 @@ export function parseWat(data: Buffer): Buffer {
   return data.subarray(WAT_OFFSET, WAT_OFFSET + 32);
 }
 
-/** Follows the `(wat, index)` route to the active store and reads it — no program call. */
+/** Follows the route at `index` to the active store and reads it — no program call. */
 export async function readValAge(
   connection: Connection,
   routerId: PublicKey,
-  wat: Uint8Array,
   index: bigint | number
 ): Promise<ValueAge & { program: PublicKey; store: PublicKey }> {
-  const route = routePda(routerId, wat, index);
+  const route = routePda(routerId, index);
   const routeInfo = await connection.getAccountInfo(route);
   if (!routeInfo) throw new Error(`no route at ${route.toBase58()}`);
   const program = new PublicKey(

@@ -13,6 +13,7 @@ solana-program = "2"
 
 # Layout-pinning tests only; integrators never pull these.
 [dev-dependencies]
+proptest = "1"
 anchor-lang = "0.31.0"
 uscribe_val_router = { path = "../../programs/consumers/val/router", features = ["no-entrypoint"] }
 uscribe-val-consumer = { path = "../../programs/consumers/val", features = ["no-entrypoint"] }

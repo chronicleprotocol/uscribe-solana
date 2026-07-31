@@ -1,27 +1,29 @@
 # uscribe-solana
 
-A Solana (Anchor) port of uScribe. Solana has no contract inheritance (EVM's
-`Consumer is UScribe`), so the stack is small composable programs joined by
-CPI:
+A Solana (Anchor) port of uScribe.
+
+https://github.com/chronicleprotocol/uscribe
 
 | Program | Role | EVM analogue |
 |---|---|---|
 | `verifier` | The **poke entrypoint** and single global config (owner, validator set, `bar`): verifies signatures, emits the `proofURI`, CPIs the named consumer | `UScribe` |
-| `val-consumer` | Feed factory + example consumer: stores a `(val, age)` per feed, serves public reads | `Consumer is UScribe` |
-| `uscribe-val-router` | Route factory: `Route` PDAs point at the active consumer `(program, store)`; retargeting migrates every client atomically | `ChronicleRegistry` / proxy |
-| `consumer-interface` (crate) | Chronicle-message digest + the `poke` CPI ABI | shared consumer glue |
+| `val-consumer` | Feed factory + (val,age) consumer: stores a `(val, age)` per wat, serves public reads | `Consumer is UScribe` |
+| `uscribe-val-router` | Route factory: `Route` PDAs point at the active consumer `(program, store)`; retargeting migrates every client atomically | `UScribeRouter` |
+| `consumer-interface` (crate) | Chronicle-message digest + the `poke` CPI ABI | |
 | `sdk/val-reader` (crate) | Anchor-free reading SDK for integrators | `IReader` |
 
 ## Flow
 
 ```text
 deployer ── init_factory ──▶ val-consumer     (binds the verifier once, passed as accounts — no hardcoded ids)
-owner ──── create(name, wat) ──▶ val-consumer (mints a feed at ["val", wat, index]; wat = keccak256(name))
+owner ──── create(name) ──▶ val-consumer       (mints a feed at ["val", index]; wat = keccak256(name))
 
 validators ──sign (payload, proofURI) for wat off-chain──┐   payload = abi.encode(PokeData{uint48 age, uint128 val})
                                                          ▼
-anyone ── poke(consumer, wat, payload, proofURI, sigs) ──▶ verifier
-                                  ├─ verify sigs vs global validator set (bar required)
+anyone ── open_poke_scratch(digest) ──▶ verifier      (one atomic tx for small bars;
+       ── accumulate_poke_scratch(sigs) ──▶ verifier    each sig verified on arrival)
+       ── finalize_poke_scratch(wat, payload, proofURI) ──▶ verifier
+                                  ├─ require >= bar distinct verified signers
                                   ├─ emit UPoked { wat, proofURI }
                                   └─ CPI poke(wat, payload, proofURI) ──▶ val-consumer   (signed as config PDA)
                                         checks caller == stamped verifier, wat, age strictly increasing;
@@ -41,26 +43,25 @@ uscribe-solana/
 ├── sdk/
 │   └── val-reader/              # anchor-free reading SDK (direct + CPI reads)
 ├── docs/
-│   └── Deployment.md            # copy-paste deployment runbook
+│   ├── Deployment.md            # copy-paste deployment runbook
+│   └── Comparison.md            # vs Chainlink/Pyth + real integrator links
 └── programs/
     ├── verifier/                # global config + poke entrypoint
     └── consumers/
         └── val/                 # feed factory + (val, age) consumer
-            └── router/          # route factory: (wat, index) → active (program, store)
+            └── router/          # route factory: route index → active (program, store)
 ```
 
-## How it works
+## Internals
 
 - **The verifier is the trust root.** Its single `VerifierConfig` PDA
   (`["verifier"]`) holds the owner, the validator registry (256 slots indexed
   by `addr[0]`), and `bar`. `poke` reconstructs the Chronicle Signed Message
   **byte-identically to EVM uScribe** (`"\x19Chronicle Signed Message:\n32"`
   over `scheme ‖ wat ‖ payload ‖ proofURI`, `secp256k1_recover` for
-  `ecrecover`), then CPIs the consumer's `poke` **signed as the config PDA** —
-  that signature is the consumer's proof the data was verified.
-- **Consumers are factory-minted children.** `init_factory` binds a verifier
-  (passed as accounts, recorded in state — no compile-time program ids);
-  `create(name, wat)` mints a `ValStore` PDA at `["val", wat, index]` stamped
+  `ecrecover`), then CPIs the consumer's `poke` **signed as the config PDA**.
+- **Consumers are factory-minted children.** `init_factory` binds a verifier recorded in state.
+  `create(name)` mints a `ValStore` PDA at `["val", index]` stamped
   with that verifier. The counter allows many feeds per wat, and `Created`
   events + the counter make all feeds enumerable. A store account of the right
   type is provenance in itself: only `create` mints them.
@@ -69,34 +70,47 @@ uscribe-solana/
   uint128 val })`, requires `age` to strictly increase (age is inside the
   signed payload, so relayers can't forge it), and stores the 18-decimal
   `uint128 val` as-is.
+- **Poking is a scratch flow, at any bar.** A transaction carries only ~12
+  ECDSA signatures (65 bytes each against the 1232-byte cap), so signatures
+  accumulate into a scratch account instead of riding one instruction:
+  `open_poke_scratch(digest)` → `accumulate_poke_scratch(sigs)` batches (each
+  signature verified on arrival, distinct signers tracked in a bitmap) →
+  `finalize_poke_scratch(wat, payload, proofURI)`, which requires ≥ `bar`
+  verified signers, pokes the consumer, and refunds the scratch rent to its
+  opener (`close_poke_scratch` abandons one instead). **Solana instructions
+  batch atomically**, so a small-bar poke is still a single transaction —
+  open, accumulate and finalize as three instructions, the scratch created and
+  closed within it; only large bars need extra transactions for the
+  accumulate step. A scratch PDA is seeded by `(digest, opener)` and every
+  mutation needs the opener's signature, so concurrent relayers never collide
+  and nobody can squat or cancel another's accumulation. Scratches bind to a
+  registry `epoch` bumped by every `lift`/`drop`, so validator-set changes
+  strand in-flight accumulations. Tested to the maximum: all 256 registry
+  slots signing at `bar = 255`.
+- **Accumulated proofs are readable on their own.** `verify_poke_scratch` is a
+  permissionless, read-only check that succeeds when a scratch holds ≥ `bar`
+  verified signatures for its digest, returning that digest as return data —
+  so any program can CPI it to ask "did enough validators sign *this* message?"
+  without a poke. That's the pull-oracle primitive: a consumer computes the
+  digest of the data it was handed, CPIs the check, and compares.
 - **Routes make reads migration-proof.** The router mirrors the consumer
   factory (`init_factory`, owner-gated `create`, counter-seeded PDAs at
-  `["route", wat, index]`) but the two programs never call each other. A
+  `["route", index]`) but the two programs never call each other. A
   `Route` points at the active `(program, store)`; a data-model migration
   deploys the new consumer, mints its feeds, and one `set_target` flips every
   client atomically.
-- **Roles are split on purpose.** Each program has a single `owner` in its
-  config (with `set_owner`), deliberately separate from the program **upgrade
-  authority** — day-to-day rights vs code-deployment rights. Two further
-  roles: the factory's **offboarder** can `offboard`/`onboard` a feed (zeroes
-  `(val, age)`, blocks pokes), and the router's **retargeter** is the only key
-  that may flip a live route — minting is deployment, retargeting moves every
-  reader, so it belongs to the timelock. Bootstraps (`initialize`,
-  `init_factory`) require the upgrade authority, so they can't be front-run.
 
 ## Reading a feed
 
 Three ways, all public:
 
-1. **Zero-CPI (recommended on-chain)** — pass the route and store accounts,
+1. **Zero-CPI (recommended on-chain)**: pass the route and store accounts,
    parse both in-process via `sdk/val-reader`'s `read_feed_direct(route,
-   store, &wat)`. Anchor-free, all offsets hardcoded, layout drift caught by
-   the crate's tests. This is the pattern Chainlink v2 and Pyth integrators
-   use.
-2. **CPI** — `read_feed_cpi(...)`, or call the router's `read_with_age`
-   directly; it forwards to the routed consumer's getter and re-emits the
-   `ValueAge` return data. Errors `NoValue` if never poked.
-3. **Off-chain** — fetch and parse the accounts (`scripts/lib/read.ts`), or
+   store, &wat)`.
+2. **CPI**: call the router's `read_with_age` directly; it forwards to the 
+   routed consumer's getter and re-emits the `ValueAge` return data. 
+   Errors `NoValue` if never poked.
+3. **Off-chain**: fetch and parse the accounts (`scripts/lib/read.ts`), or
    `.simulate()` the getters.
 
 Every store opens with the **val/age prefix** — `wat [u8;32] ++ val u128 ++
@@ -113,14 +127,18 @@ validators sign can back a consumer. A new consumer type must:
 
 1. **Expose the poke ABI.** An instruction named `poke(wat, payload,
    proof_uri)` with `consumer_interface::POKE_DISCRIMINATOR` and account
-   layout `[verifier config PDA (signer), store, extras…]` — the verifier
-   forwards any extra accounts verbatim. The payload encoding is entirely the
-   consumer's concern (a struct, several values, a batch…); the verifier only
-   proves the validators signed those bytes for that wat.
+   layout `[verifier config PDA (signer), store, extras…]`, the verifier
+   forwards any extra accounts.
 2. **Enforce the trust checks.** Require the poke's signer to equal the
    verifier config **stamped on the store at creation**, check the wat, and
    enforce a replay rule fitting the data model (the val consumer: strictly
-   increasing `age`).
+   increasing `age`). **Pin your payload length.** The signed digest covers
+   `scheme ‖ wat ‖ payload ‖ proofURI` with **no length delimiters** (as on the
+   EVM), so a relayer can re-split bytes between `payload` and `proofURI` and
+   the signatures still verify. The val consumer is safe because it demands
+   exactly 64 bytes; a consumer taking variable-length payloads must
+   disambiguate itself, or shifted proofURI bytes could change the value it
+   reports.
 3. **Follow the factory pattern.** Counter-seeded store PDAs minted by an
    owner-gated `create`, verifier bound once at `init_factory` (gated on the
    upgrade authority), `Created` events for enumeration. Offboarding is
@@ -128,11 +146,8 @@ validators sign can back a consumer. A new consumer type must:
 4. **Serve reads both ways.** Getters via CPI return data, and a **documented
    fixed-offset prefix** so direct readers never depend on the full layout. A
    val/age-style consumer should reuse the existing prefix and
-   `read_with_age` ABI — then existing routes can retarget to it and
-   `sdk/val-reader` works unchanged. A genuinely different data model defines
-   its own prefix + getter ABI and its own reading SDK; routes still work as
-   pointers (they are data-model agnostic — only the router's `read_with_age`
-   forwarder assumes `ValueAge`).
+   `read_with_age` ABI; then existing routes can retarget to it and
+   `sdk/val-reader` works unchanged.
 
 `crates/consumer-interface` (digest + CPI helper) and `sdk/val-reader`
 (hardcoded offsets + layout-pinning tests against the program crates as
@@ -142,9 +157,7 @@ dev-dependencies) are the templates to copy.
 
 A **Squads v4 multisig** with its built-in `time_lock` is the Solana analogue
 of "Safe + Timelock". Its **vault PDA** holds the governance roles (verifier
-owner, offboarder, retargeter) **and the upgrade authority of every program**
-— on Solana, whoever can upgrade a program bypasses any in-program owner, so
-both must point at the same vault.
+owner, offboarder, retargeter) **and the upgrade authority of every program**.
 
 ## Build
 
@@ -155,36 +168,24 @@ Requires the Solana toolchain (`cargo-build-sbf`, Anza) and Anchor 0.31:
 cargo check --workspace    # host-only typecheck, no Solana toolchain needed
 ```
 
-`build.sh` builds each program in isolation (bounds peak memory) and targets
-SBPF v3 — plain `anchor build` emits v0 binaries that current validators
-refuse to deploy.
-
 ## Test
 
 ```bash
-./scripts/localnet.sh
+./scripts/test.sh          # program suite: LiteSVM + property tests (seconds)
+cargo test --workspace     # host-only crates: SDK parsers, digest/ABI properties
+./scripts/localnet.sh      # end-to-end on a real validator under Squads governance
 ```
 
-Builds everything, boots a validator with the **real Squads v4 program**
-cloned from mainnet (internet needed once), then exercises the whole system:
-bootstrap, a governed `lift`, feed + route creation, a real signed poke,
-direct/routed/zero-CPI reads, offboard/onboard, and a program upgrade through
-the timelocked multisig. Knobs (threshold, timelock, `bar`, feed, price) sit
-at the top of [scripts/e2e.ts](scripts/e2e.ts).
+Example tests cover every instruction and guard; **property tests** (proptest)
+cover the input *shapes* they fix by hand — the SDK's parsers must never panic
+on arbitrary account bytes, any `(age, val)` must survive the whole poke path,
+signature accumulation must count distinct signers however a relayer batches
+it, and malformed payloads must always be refused. The Chronicle Signed Message
+is additionally pinned by a **golden digest** cross-checked against an
+independent keccak implementation, so EVM compatibility cannot regress
+silently. Note `./scripts/test.sh` rebuilds the SBPF v0 artifacts LiteSVM
+needs; a bare `cargo test` reuses whatever is in `target/litesvm-deploy`.
 
 ## Deploy
 
-See [docs/Deployment.md](docs/Deployment.md) — copy-paste runbook from program
-keypairs to a governed devnet/mainnet deployment, plus day-2 operations
-(routes, ownership, upgrades).
-
-## Compute & transaction-size notes
-
-- Each `secp256k1_recover` costs ~25k CU — raise the limit via
-  `ComputeBudgetProgram::set_compute_unit_limit` for larger `bar`.
-- A poke carries `bar` × 65-byte signatures against the 1232-byte transaction
-  cap; very large bars need signature accumulation across transactions.
-- The poke CPI fixes account slots 0–1 (verifier config signer, store);
-  consumer-specific extras are forwarded as `remaining_accounts`.
-- Getter return data is capped at 1024 bytes; `ValueAge` is tiny, and direct
-  reads bypass the cap entirely.
+See [docs/Deployment.md](docs/Deployment.md).

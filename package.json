@@ -4,6 +4,7 @@
   "private": true,
   "description": "Localnet deploy + governance + poke + upgrade test harness for the uScribe Solana port",
   "scripts": {
+    "test": "./scripts/test.sh",
     "e2e": "ts-node scripts/e2e.ts",
     "init-stage": "ts-node scripts/init-stage.ts",
     "gov-set-owner": "ts-node scripts/gov-set-owner.ts",

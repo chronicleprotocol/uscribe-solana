@@ -48,7 +48,8 @@ export interface Validator {
   addr: Uint8Array;
 }
 
-function addressOf(priv: Uint8Array): Uint8Array {
+/** 20-byte EVM-style address of a private key's public key. */
+export function addressOf(priv: Uint8Array): Uint8Array {
   const pub = secp256k1.getPublicKey(priv, false); // 65 bytes: 0x04 || X || Y
   return keccak_256(pub.slice(1)).slice(12);
 }

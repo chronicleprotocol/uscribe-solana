@@ -11,6 +11,7 @@ import {
   signDigest,
   watOf,
 } from "./lib/chronicle";
+import { poke } from "./lib/poke";
 import { readValAge } from "./lib/read";
 import { createGovernance, governanceExecute } from "./lib/squads";
 import { upgradeInstruction, lastDeployedSlot } from "./lib/loader";
@@ -145,16 +146,16 @@ async function main() {
   console.log("\n[5] Creating feed instances...");
   const wat = watOf(FEED_NAME);
   const wat2 = watOf("BTC/USD");
-  const child = pda.valChild(valId, wat, 0);
-  const child2 = pda.valChild(valId, wat2, 1);
-  const route = pda.route(routerId, wat, 0);
+  const child = pda.valChild(valId, 0);
+  const child2 = pda.valChild(valId, 1);
+  const route = pda.route(routerId, 0);
 
-  for (const [name, feedWat, childPda] of [
-    [FEED_NAME, wat, child],
-    ["BTC/USD", wat2, child2],
+  for (const [name, childPda] of [
+    [FEED_NAME, child],
+    ["BTC/USD", child2],
   ] as const) {
     await env.val.methods
-      .create(name, Array.from(feedWat))
+      .create(name)
       .accountsPartial({
         factory: pda.factory(valId),
         child: childPda,
@@ -182,7 +183,7 @@ async function main() {
   const routeAcc: any = await (env.router.account as any).route.fetch(route);
   assert(
     routeAcc.program.equals(valId) && routeAcc.store.equals(child),
-    `route (wat, 0) minted by the router factory, targeting ${FEED_NAME}`
+    `route 0 minted by the router factory, targeting ${FEED_NAME}`
   );
 
   // ══ 6. Poke: sign the Chronicle message and drive the verifier ════════════
@@ -193,14 +194,16 @@ async function main() {
   const digest = chronicleSignedMessage(wat, payload, proofUri);
   const sigs = validators.map((v) => signDigest(digest, v.priv));
 
-  await env.verifier.methods
-    .poke(Array.from(wat), payload, proofUri, sigs)
-    .accountsPartial({
-      config: verifierConfig,
-      consumerProgram: valId,
-      consumerStore: child,
-    })
-    .rpc();
+  await poke(env, {
+    verifierId,
+    consumerProgram: valId,
+    consumerStore: child,
+    wat,
+    payload,
+    proofUri,
+    digest,
+    sigs,
+  });
 
   // Untyped IDL (generic `anchor.Program`), so account access is dynamic.
   const store: any = await (env.val.account as any).valStore.fetch(child);
@@ -217,7 +220,7 @@ async function main() {
 
   // ══ 7. Public reads: zero-CPI, direct getter, and through the router ══════
   console.log("\n[7] Reading the feed...");
-  const direct = await readValAge(connection, routerId, wat, 0);
+  const direct = await readValAge(connection, routerId, 0);
   assert(
     direct.val === expected && direct.age === age,
     "zero-CPI routed read (route → store prefix) matches the poke"
@@ -269,16 +272,21 @@ async function main() {
     "feed offboarded: val/age zeroed, marked un-pokable"
   );
 
+  const pokeSecond = () =>
+    poke(env, {
+      verifierId,
+      consumerProgram: valId,
+      consumerStore: child2,
+      wat: wat2,
+      payload: payload2,
+      proofUri,
+      digest: digest2,
+      sigs: sigs2,
+    });
+
   let pokeRejected = false;
   try {
-    await env.verifier.methods
-      .poke(Array.from(wat2), payload2, proofUri, sigs2)
-      .accountsPartial({
-        config: verifierConfig,
-        consumerProgram: valId,
-        consumerStore: child2,
-      })
-      .rpc();
+    await pokeSecond();
   } catch {
     pokeRejected = true;
   }
@@ -293,14 +301,7 @@ async function main() {
     })
     .signers([offboarder])
     .rpc();
-  await env.verifier.methods
-    .poke(Array.from(wat2), payload2, proofUri, sigs2)
-    .accountsPartial({
-      config: verifierConfig,
-      consumerProgram: valId,
-      consumerStore: child2,
-    })
-    .rpc();
+  await pokeSecond();
   const back: any = await (env.val.account as any).valStore.fetch(child2);
   assert(
     back.offboarded === false && BigInt(back.val.toString()) === PRICE * 10n ** 18n,

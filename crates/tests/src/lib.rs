@@ -1,0 +1,839 @@
+//! LiteSVM test harness: loads the compiled programs (run `./build.sh`
+//! first), fakes their upgradeable-loader accounts so the init instructions'
+//! upgrade-authority constraints hold, and provides EVM-style ECDSA signing
+//! plus instruction builders mirroring `scripts/lib`.
+
+use anchor_lang::prelude::Pubkey;
+use anchor_lang::solana_program::bpf_loader_upgradeable::{self, UpgradeableLoaderState};
+use anchor_lang::solana_program::keccak;
+use anchor_lang::{AnchorDeserialize, Discriminator, InstructionData, ToAccountMetas};
+use base64::Engine;
+use k256::ecdsa::{RecoveryId, SigningKey};
+use litesvm::types::{FailedTransactionMetadata, TransactionMetadata};
+use litesvm::LiteSVM;
+use solana_sdk::account::Account;
+use solana_sdk::compute_budget::ComputeBudgetInstruction;
+use solana_sdk::instruction::Instruction;
+use solana_sdk::signature::{Keypair, Signer};
+use solana_sdk::system_program;
+use solana_sdk::transaction::Transaction;
+
+use verifier::verify::EcdsaData;
+
+pub type TxResult = Result<TransactionMetadata, FailedTransactionMetadata>;
+
+pub const BAR: u8 = 1;
+pub const E18: u128 = 1_000_000_000_000_000_000;
+
+// ── ECDSA validators (EVM-style) ────────────────────────────────────────────
+
+pub struct Validator {
+    pub sk: SigningKey,
+    /// 20-byte EVM-style address: `keccak256(pubkey)[12..]`.
+    pub addr: [u8; 20],
+}
+
+fn address_of(sk: &SigningKey) -> [u8; 20] {
+    let pubkey = sk.verifying_key().to_encoded_point(false);
+    let hash = keccak::hash(&pubkey.as_bytes()[1..]).to_bytes();
+    hash[12..].try_into().unwrap()
+}
+
+fn random_validator() -> Validator {
+    let sk = SigningKey::random(&mut k256::elliptic_curve::rand_core::OsRng);
+    let addr = address_of(&sk);
+    Validator { sk, addr }
+}
+
+/// `count` validators with distinct `addr[0]` (the registry slot index).
+pub fn gen_validators(count: usize) -> Vec<Validator> {
+    let mut out: Vec<Validator> = vec![];
+    while out.len() < count {
+        let v = random_validator();
+        if out.iter().all(|o| o.addr[0] != v.addr[0]) {
+            out.push(v);
+        }
+    }
+    out
+}
+
+/// A validator whose `addr[0]` collides with `target`'s slot.
+pub fn colliding_validator(target: &Validator) -> Validator {
+    loop {
+        let v = random_validator();
+        if v.addr[0] == target.addr[0] && v.addr != target.addr {
+            return v;
+        }
+    }
+}
+
+impl Validator {
+    /// Signs a 32-byte digest raw, low-s, EVM `v = 27|28`.
+    pub fn sign(&self, digest: &[u8; 32]) -> EcdsaData {
+        let (mut sig, mut recid) = self.sk.sign_prehash_recoverable(digest).unwrap();
+        if let Some(low) = sig.normalize_s() {
+            sig = low;
+            recid = RecoveryId::from_byte(recid.to_byte() ^ 1).unwrap();
+        }
+        EcdsaData {
+            v: 27 + recid.to_byte(),
+            r: sig.r().to_bytes().into(),
+            s: sig.s().to_bytes().into(),
+        }
+    }
+}
+
+// ── message encoding (mirrors scripts/lib/chronicle.ts) ─────────────────────
+
+pub fn wat_of(name: &str) -> [u8; 32] {
+    keccak::hash(name.as_bytes()).to_bytes()
+}
+
+/// `abi.encode(PokeData { uint48 age, uint128 val })`: two left-padded words.
+pub fn encode_poke_data(age: u64, val: u128) -> Vec<u8> {
+    let mut out = vec![0u8; 64];
+    out[24..32].copy_from_slice(&age.to_be_bytes());
+    out[48..64].copy_from_slice(&val.to_be_bytes());
+    out
+}
+
+pub fn digest_of(wat: &[u8; 32], payload: &[u8], proof_uri: &str) -> [u8; 32] {
+    consumer_interface::chronicle_signed_message(
+        &consumer_interface::scheme_ecdsa(),
+        wat,
+        payload,
+        proof_uri,
+    )
+}
+
+// ── PDAs ─────────────────────────────────────────────────────────────────────
+
+pub fn verifier_config() -> Pubkey {
+    Pubkey::find_program_address(&[verifier::VerifierConfig::SEED], &verifier::ID).0
+}
+
+pub fn val_factory() -> Pubkey {
+    Pubkey::find_program_address(&[uscribe_val_consumer::Factory::SEED], &uscribe_val_consumer::ID).0
+}
+
+pub fn val_store(index: u64) -> Pubkey {
+    Pubkey::find_program_address(
+        &[uscribe_val_consumer::ValStore::SEED, &index.to_le_bytes()],
+        &uscribe_val_consumer::ID,
+    )
+    .0
+}
+
+pub fn router_factory() -> Pubkey {
+    Pubkey::find_program_address(&[uscribe_val_router::Factory::SEED], &uscribe_val_router::ID).0
+}
+
+pub fn route_pda(index: u64) -> Pubkey {
+    Pubkey::find_program_address(
+        &[uscribe_val_router::Route::SEED, &index.to_le_bytes()],
+        &uscribe_val_router::ID,
+    )
+    .0
+}
+
+pub fn poke_scratch_pda(digest: &[u8; 32], payer: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(
+        &[verifier::PokeScratch::SEED, digest, payer.as_ref()],
+        &verifier::ID,
+    )
+    .0
+}
+
+pub fn program_data_address(program_id: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(&[program_id.as_ref()], &bpf_loader_upgradeable::ID).0
+}
+
+// ── environment ──────────────────────────────────────────────────────────────
+
+pub struct Feed {
+    pub wat: [u8; 32],
+    pub index: u64,
+    pub store: Pubkey,
+}
+
+pub struct Env {
+    pub svm: LiteSVM,
+    /// Fee payer and every program's upgrade authority.
+    pub payer: Keypair,
+    pub verifier_owner: Keypair,
+    pub factory_owner: Keypair,
+    pub offboarder: Keypair,
+    pub retargeter: Keypair,
+    /// Funded key with no role — every auth-gate test's caller.
+    pub outsider: Keypair,
+    pub validators: Vec<Validator>,
+    /// Monotonic age source for pokes.
+    age: u64,
+}
+
+/// The test `.so` artifacts: SBPF **v0**, built by scripts/test.sh into their
+/// own directory — LiteSVM 0.6's runtime doesn't load the v3 ELFs that
+/// `build.sh` produces for validator deploys.
+fn so_bytes(name: &str) -> Vec<u8> {
+    let path = format!(
+        "{}/../../target/litesvm-deploy/{name}.so",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    std::fs::read(&path)
+        .unwrap_or_else(|e| panic!("missing {path} ({e}) — run ./scripts/test.sh (or `cargo build-sbf --arch v0 --sbf-out-dir target/litesvm-deploy` per program) first"))
+}
+
+/// Installs `so` at `program_id` as an upgradeable (loader-v3) program whose
+/// upgrade authority is `authority` — LiteSVM loads the ELF out of the
+/// ProgramData account, exactly like the real loader, so the init
+/// instructions' upgrade-authority constraints see genuine state.
+fn install_upgradeable(svm: &mut LiteSVM, program_id: Pubkey, so: &[u8], authority: Pubkey) {
+    // ProgramData first: setting the program account triggers the ELF load,
+    // which follows `programdata_address`.
+    let programdata_address = program_data_address(&program_id);
+    let mut data = bincode::serialize(&UpgradeableLoaderState::ProgramData {
+        slot: 0,
+        upgrade_authority_address: Some(authority),
+    })
+    .unwrap();
+    data.resize(UpgradeableLoaderState::size_of_programdata_metadata(), 0);
+    data.extend_from_slice(so);
+    svm.set_account(
+        programdata_address,
+        Account {
+            lamports: svm.minimum_balance_for_rent_exemption(data.len()),
+            data,
+            owner: bpf_loader_upgradeable::ID,
+            executable: false,
+            rent_epoch: 0,
+        },
+    )
+    .unwrap();
+
+    let program_state =
+        bincode::serialize(&UpgradeableLoaderState::Program { programdata_address }).unwrap();
+    svm.set_account(
+        program_id,
+        Account {
+            lamports: svm.minimum_balance_for_rent_exemption(program_state.len()),
+            data: program_state,
+            owner: bpf_loader_upgradeable::ID,
+            executable: true,
+            rent_epoch: 0,
+        },
+    )
+    .unwrap();
+}
+
+impl Env {
+    /// A fresh SVM with all three programs installed and every actor funded —
+    /// nothing initialized yet.
+    pub fn new() -> Self {
+        let mut svm = LiteSVM::new();
+        let payer = Keypair::new();
+
+        for (id, name) in [
+            (verifier::ID, "verifier"),
+            (uscribe_val_consumer::ID, "uscribe_val_consumer"),
+            (uscribe_val_router::ID, "uscribe_val_router"),
+        ] {
+            install_upgradeable(&mut svm, id, &so_bytes(name), payer.pubkey());
+        }
+
+        let mut env = Self {
+            svm,
+            payer,
+            verifier_owner: Keypair::new(),
+            factory_owner: Keypair::new(),
+            offboarder: Keypair::new(),
+            retargeter: Keypair::new(),
+            outsider: Keypair::new(),
+            validators: gen_validators(2),
+            age: 1_000_000,
+        };
+        env.fund_actors();
+        env
+    }
+
+    /// `new()` + all three programs initialized + validators lifted.
+    pub fn bootstrapped() -> Self {
+        let mut env = Self::new();
+        env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
+        env.init_val_factory(env.factory_owner.pubkey(), env.offboarder.pubkey())
+            .unwrap();
+        env.init_router_factory(env.factory_owner.pubkey(), env.retargeter.pubkey())
+            .unwrap();
+        let addrs: Vec<[u8; 20]> = env.validators.iter().map(|v| v.addr).collect();
+        env.lift(&addrs).unwrap();
+        env
+    }
+
+    pub fn fund_actors(&mut self) {
+        let keys: Vec<Pubkey> = [
+            &self.payer,
+            &self.verifier_owner,
+            &self.factory_owner,
+            &self.offboarder,
+            &self.retargeter,
+            &self.outsider,
+        ]
+        .iter()
+        .map(|k| k.pubkey())
+        .collect();
+        for key in keys {
+            self.svm.airdrop(&key, 100_000_000_000).unwrap();
+        }
+    }
+
+    pub fn next_age(&mut self) -> u64 {
+        self.age += 10;
+        self.age
+    }
+
+    /// Sends `ix` signed by `signers` (payer always pays and signs).
+    pub fn send(&mut self, ix: Instruction, signers: &[&Keypair]) -> TxResult {
+        self.send_ixs(&[ix], signers)
+    }
+
+    /// Sends `ixs` as one transaction signed by `signers` (payer always pays
+    /// and signs).
+    pub fn send_ixs(&mut self, ixs: &[Instruction], signers: &[&Keypair]) -> TxResult {
+        let mut all: Vec<&Keypair> = vec![&self.payer];
+        all.extend_from_slice(signers);
+        let tx = Transaction::new_signed_with_payer(
+            ixs,
+            Some(&self.payer.pubkey()),
+            &all,
+            self.svm.latest_blockhash(),
+        );
+        let res = self.svm.send_transaction(tx);
+        // A fresh blockhash per send, so identical retries aren't deduplicated.
+        self.svm.expire_blockhash();
+        res
+    }
+
+    pub fn account_data(&self, key: &Pubkey) -> Vec<u8> {
+        self.svm.get_account(key).expect("account missing").data
+    }
+
+    /// Deserializes an Anchor account (past its 8-byte discriminator).
+    pub fn fetch<T: AnchorDeserialize>(&self, key: &Pubkey) -> T {
+        T::deserialize(&mut &self.account_data(key)[8..]).unwrap()
+    }
+
+    // ── verifier instructions ────────────────────────────────────────────
+
+    pub fn init_verifier_ix(&self, owner: Pubkey, bar: u8, payer: Pubkey) -> Instruction {
+        Instruction {
+            program_id: verifier::ID,
+            accounts: verifier::accounts::Initialize {
+                config: verifier_config(),
+                payer,
+                program: verifier::ID,
+                program_data: program_data_address(&verifier::ID),
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+            data: verifier::instruction::Initialize { owner, bar }.data(),
+        }
+    }
+
+    pub fn init_verifier(&mut self, owner: Pubkey, bar: u8) -> TxResult {
+        let ix = self.init_verifier_ix(owner, bar, self.payer.pubkey());
+        self.send(ix, &[])
+    }
+
+    fn owner_gated(&mut self, authority: &Keypair, data: Vec<u8>) -> TxResult {
+        let ix = Instruction {
+            program_id: verifier::ID,
+            accounts: verifier::accounts::Owner {
+                config: verifier_config(),
+                authority: authority.pubkey(),
+            }
+            .to_account_metas(None),
+            data,
+        };
+        let a = authority.insecure_clone();
+        self.send(ix, &[&a])
+    }
+
+    pub fn lift_as(&mut self, authority: &Keypair, validators: &[[u8; 20]]) -> TxResult {
+        let data = verifier::instruction::Lift { validators: validators.to_vec() }.data();
+        self.owner_gated(authority, data)
+    }
+
+    pub fn lift(&mut self, validators: &[[u8; 20]]) -> TxResult {
+        let owner = self.verifier_owner.insecure_clone();
+        self.lift_as(&owner, validators)
+    }
+
+    pub fn drop_as(&mut self, authority: &Keypair, ids: Vec<u8>) -> TxResult {
+        let data = verifier::instruction::Drop { ids }.data();
+        self.owner_gated(authority, data)
+    }
+
+    pub fn set_bar_as(&mut self, authority: &Keypair, bar: u8) -> TxResult {
+        let data = verifier::instruction::SetBar { bar }.data();
+        self.owner_gated(authority, data)
+    }
+
+    pub fn set_bar(&mut self, bar: u8) -> TxResult {
+        let owner = self.verifier_owner.insecure_clone();
+        self.set_bar_as(&owner, bar)
+    }
+
+    pub fn set_verifier_owner_as(&mut self, authority: &Keypair, new_owner: Pubkey) -> TxResult {
+        let data = verifier::instruction::SetOwner { new_owner }.data();
+        self.owner_gated(authority, data)
+    }
+
+    /// The verifier config, deserialized off the zero-copy layout.
+    pub fn verifier_cfg(&self) -> VerifierCfg {
+        let data = self.account_data(&verifier_config());
+        let body = &data[8..];
+        let mut validators = [[0u8; 20]; 256];
+        for (i, v) in validators.iter_mut().enumerate() {
+            v.copy_from_slice(&body[i * 20..(i + 1) * 20]);
+        }
+        VerifierCfg {
+            validators,
+            owner: Pubkey::try_from(&body[5120..5152]).unwrap(),
+            bar: body[5152],
+        }
+    }
+
+    // ── scratch accumulation ─────────────────────────────────────────────
+
+    /// Opens a scratch owned by `opener` (the PDA is seeded by it).
+    pub fn open_poke_scratch_as(&mut self, digest: [u8; 32], opener: &Keypair) -> TxResult {
+        let ix = Instruction {
+            program_id: verifier::ID,
+            accounts: verifier::accounts::OpenPokeScratch {
+                config: verifier_config(),
+                scratch: poke_scratch_pda(&digest, &opener.pubkey()),
+                payer: opener.pubkey(),
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+            data: verifier::instruction::OpenPokeScratch { digest }.data(),
+        };
+        let o = opener.insecure_clone();
+        self.send(ix, &[&o])
+    }
+
+    pub fn open_poke_scratch(&mut self, digest: [u8; 32]) -> TxResult {
+        let payer = self.payer.insecure_clone();
+        self.open_poke_scratch_as(digest, &payer)
+    }
+
+    /// Accumulates a signature batch into `opener`'s scratch; bundles a
+    /// compute-budget bump since each signature costs ~25k CU to verify.
+    pub fn accumulate_poke_scratch_as(
+        &mut self,
+        digest: [u8; 32],
+        sigs: Vec<EcdsaData>,
+        opener: &Keypair,
+    ) -> TxResult {
+        let cu = ComputeBudgetInstruction::set_compute_unit_limit(1_400_000);
+        let ix = Instruction {
+            program_id: verifier::ID,
+            accounts: verifier::accounts::AccumulatePokeScratch {
+                config: verifier_config(),
+                scratch: poke_scratch_pda(&digest, &opener.pubkey()),
+                payer: opener.pubkey(),
+            }
+            .to_account_metas(None),
+            data: verifier::instruction::AccumulatePokeScratch { sigs }.data(),
+        };
+        let o = opener.insecure_clone();
+        self.send_ixs(&[cu, ix], &[&o])
+    }
+
+    pub fn accumulate_poke_scratch(&mut self, digest: [u8; 32], sigs: Vec<EcdsaData>) -> TxResult {
+        let payer = self.payer.insecure_clone();
+        self.accumulate_poke_scratch_as(digest, sigs, &payer)
+    }
+
+    /// Read-only proof check: succeeds when the scratch holds >= bar signers.
+    pub fn verify_poke_scratch(&mut self, digest: [u8; 32], opener: &Pubkey) -> TxResult {
+        let ix = Instruction {
+            program_id: verifier::ID,
+            accounts: verifier::accounts::VerifyPokeScratch {
+                config: verifier_config(),
+                scratch: poke_scratch_pda(&digest, opener),
+            }
+            .to_account_metas(None),
+            data: verifier::instruction::VerifyPokeScratch {}.data(),
+        };
+        self.send(ix, &[])
+    }
+
+    pub fn finalize_poke_scratch_as(
+        &mut self,
+        store: Pubkey,
+        wat: [u8; 32],
+        payload: Vec<u8>,
+        proof_uri: String,
+        opener: &Keypair,
+    ) -> TxResult {
+        let digest = digest_of(&wat, &payload, &proof_uri);
+        let ix = Instruction {
+            program_id: verifier::ID,
+            accounts: verifier::accounts::FinalizePokeScratch {
+                config: verifier_config(),
+                scratch: poke_scratch_pda(&digest, &opener.pubkey()),
+                payer: opener.pubkey(),
+                consumer_program: uscribe_val_consumer::ID,
+                consumer_store: store,
+            }
+            .to_account_metas(None),
+            data: verifier::instruction::FinalizePokeScratch { wat, payload, proof_uri }.data(),
+        };
+        let o = opener.insecure_clone();
+        self.send(ix, &[&o])
+    }
+
+    pub fn finalize_poke_scratch(
+        &mut self,
+        store: Pubkey,
+        wat: [u8; 32],
+        payload: Vec<u8>,
+        proof_uri: String,
+    ) -> TxResult {
+        let payer = self.payer.insecure_clone();
+        self.finalize_poke_scratch_as(store, wat, payload, proof_uri, &payer)
+    }
+
+    pub fn close_poke_scratch_as(&mut self, digest: [u8; 32], payer: &Keypair) -> TxResult {
+        let ix = Instruction {
+            program_id: verifier::ID,
+            accounts: verifier::accounts::ClosePokeScratch {
+                scratch: poke_scratch_pda(&digest, &payer.pubkey()),
+                payer: payer.pubkey(),
+            }
+            .to_account_metas(None),
+            data: verifier::instruction::ClosePokeScratch {}.data(),
+        };
+        let p = payer.insecure_clone();
+        self.send(ix, &[&p])
+    }
+
+    // ── val consumer instructions ────────────────────────────────────────
+
+    pub fn init_val_factory_ix(&self, owner: Pubkey, offboarder: Pubkey, payer: Pubkey) -> Instruction {
+        Instruction {
+            program_id: uscribe_val_consumer::ID,
+            accounts: uscribe_val_consumer::accounts::InitFactory {
+                factory: val_factory(),
+                verifier_program: verifier::ID,
+                verifier_config: verifier_config(),
+                payer,
+                program: uscribe_val_consumer::ID,
+                program_data: program_data_address(&uscribe_val_consumer::ID),
+                verifier_program_data: program_data_address(&verifier::ID),
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+            data: uscribe_val_consumer::instruction::InitFactory { owner, offboarder }.data(),
+        }
+    }
+
+    pub fn init_val_factory(&mut self, owner: Pubkey, offboarder: Pubkey) -> TxResult {
+        let ix = self.init_val_factory_ix(owner, offboarder, self.payer.pubkey());
+        self.send(ix, &[])
+    }
+
+    pub fn val_factory_count(&self) -> u64 {
+        self.fetch::<uscribe_val_consumer::Factory>(&val_factory()).count
+    }
+
+    pub fn create_feed_as(&mut self, authority: &Keypair, name: &str) -> TxResult {
+        let index = self.val_factory_count();
+        let ix = Instruction {
+            program_id: uscribe_val_consumer::ID,
+            accounts: uscribe_val_consumer::accounts::Create {
+                factory: val_factory(),
+                child: val_store(index),
+                authority: authority.pubkey(),
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+            data: uscribe_val_consumer::instruction::Create { name: name.to_string() }.data(),
+        };
+        let a = authority.insecure_clone();
+        self.send(ix, &[&a])
+    }
+
+    pub fn create_feed(&mut self, name: &str) -> Feed {
+        let wat = wat_of(name);
+        let index = self.val_factory_count();
+        let owner = self.factory_owner.insecure_clone();
+        self.create_feed_as(&owner, name).unwrap();
+        Feed { wat, index, store: val_store(index) }
+    }
+
+    pub fn store_of(&self, feed: &Feed) -> uscribe_val_consumer::ValStore {
+        self.fetch(&feed.store)
+    }
+
+    /// Drives `verifier.poke` with a validly signed message by default.
+    pub fn poke(&mut self, feed: &Feed, age: u64, val: u128) -> TxResult {
+        self.poke_with(feed, PokeArgs::new(age, val))
+    }
+
+    /// Pokes in **one transaction**: open + accumulate + finalize batched as
+    /// three instructions, which is how small bars (~11 signatures) are poked
+    /// in production. Larger bars split the accumulate step across
+    /// transactions (see `accumulate_poke_scratch`).
+    pub fn poke_with(&mut self, feed: &Feed, args: PokeArgs) -> TxResult {
+        let wat = args.wat.unwrap_or(feed.wat);
+        let payload = args.payload.unwrap_or_else(|| encode_poke_data(args.age, args.val));
+        let proof_uri = args.proof_uri.unwrap_or_else(|| "ipfs://proof".to_string());
+        let signed_digest = digest_of(&wat, &payload, &proof_uri);
+        let sigs = args.sigs.unwrap_or_else(|| {
+            self.validators[..BAR as usize].iter().map(|v| v.sign(&signed_digest)).collect()
+        });
+        let payer = self.payer.pubkey();
+        let scratch = poke_scratch_pda(&signed_digest, &payer);
+
+        let cu = ComputeBudgetInstruction::set_compute_unit_limit(1_400_000);
+        let open = Instruction {
+            program_id: verifier::ID,
+            accounts: verifier::accounts::OpenPokeScratch {
+                config: verifier_config(),
+                scratch,
+                payer,
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+            data: verifier::instruction::OpenPokeScratch { digest: signed_digest }.data(),
+        };
+        let accumulate = Instruction {
+            program_id: verifier::ID,
+            accounts: verifier::accounts::AccumulatePokeScratch {
+                config: verifier_config(),
+                scratch,
+                payer,
+            }
+            .to_account_metas(None),
+            data: verifier::instruction::AccumulatePokeScratch { sigs }.data(),
+        };
+        let finalize = Instruction {
+            program_id: verifier::ID,
+            accounts: verifier::accounts::FinalizePokeScratch {
+                config: verifier_config(),
+                scratch,
+                payer,
+                consumer_program: uscribe_val_consumer::ID,
+                consumer_store: args.store.unwrap_or(feed.store),
+            }
+            .to_account_metas(None),
+            data: verifier::instruction::FinalizePokeScratch { wat, payload, proof_uri }.data(),
+        };
+        self.send_ixs(&[cu, open, accumulate, finalize], &[])
+    }
+
+    pub fn offboard_as(&mut self, authority: &Keypair, feed: &Feed, onboard: bool) -> TxResult {
+        let accounts = uscribe_val_consumer::accounts::Offboard {
+            factory: val_factory(),
+            store: feed.store,
+            authority: authority.pubkey(),
+        }
+        .to_account_metas(None);
+        let data = if onboard {
+            uscribe_val_consumer::instruction::Onboard {}.data()
+        } else {
+            uscribe_val_consumer::instruction::Offboard {}.data()
+        };
+        let ix = Instruction { program_id: uscribe_val_consumer::ID, accounts, data };
+        let a = authority.insecure_clone();
+        self.send(ix, &[&a])
+    }
+
+    pub fn val_role_ix(&self, data: Vec<u8>, authority: Pubkey) -> Instruction {
+        Instruction {
+            program_id: uscribe_val_consumer::ID,
+            accounts: uscribe_val_consumer::accounts::SetOwner {
+                factory: val_factory(),
+                authority,
+            }
+            .to_account_metas(None),
+            data,
+        }
+    }
+
+    /// A reader instruction (`wat` / `name` / `read_with_age`) on `store`.
+    pub fn read_ix(&self, store: Pubkey, data: Vec<u8>) -> Instruction {
+        Instruction {
+            program_id: uscribe_val_consumer::ID,
+            accounts: uscribe_val_consumer::accounts::Read { store }.to_account_metas(None),
+            data,
+        }
+    }
+
+    // ── router instructions ──────────────────────────────────────────────
+
+    pub fn init_router_factory_ix(&self, owner: Pubkey, retargeter: Pubkey, payer: Pubkey) -> Instruction {
+        Instruction {
+            program_id: uscribe_val_router::ID,
+            accounts: uscribe_val_router::accounts::InitFactory {
+                factory: router_factory(),
+                payer,
+                program: uscribe_val_router::ID,
+                program_data: program_data_address(&uscribe_val_router::ID),
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+            data: uscribe_val_router::instruction::InitFactory { owner, retargeter }.data(),
+        }
+    }
+
+    pub fn init_router_factory(&mut self, owner: Pubkey, retargeter: Pubkey) -> TxResult {
+        let ix = self.init_router_factory_ix(owner, retargeter, self.payer.pubkey());
+        self.send(ix, &[])
+    }
+
+    pub fn router_factory_count(&self) -> u64 {
+        self.fetch::<uscribe_val_router::Factory>(&router_factory()).count
+    }
+
+    pub fn create_route_as(
+        &mut self,
+        authority: &Keypair,
+        wat: [u8; 32],
+        target_program: Pubkey,
+        target_store: Pubkey,
+    ) -> TxResult {
+        let index = self.router_factory_count();
+        let ix = Instruction {
+            program_id: uscribe_val_router::ID,
+            accounts: uscribe_val_router::accounts::Create {
+                factory: router_factory(),
+                route: route_pda(index),
+                target_program,
+                target_store,
+                authority: authority.pubkey(),
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+            data: uscribe_val_router::instruction::Create { wat }.data(),
+        };
+        let a = authority.insecure_clone();
+        self.send(ix, &[&a])
+    }
+
+    pub fn create_route(&mut self, feed: &Feed) -> Pubkey {
+        let index = self.router_factory_count();
+        let owner = self.factory_owner.insecure_clone();
+        self.create_route_as(&owner, feed.wat, uscribe_val_consumer::ID, feed.store)
+            .unwrap();
+        route_pda(index)
+    }
+
+    pub fn set_target_as(
+        &mut self,
+        authority: &Keypair,
+        route: Pubkey,
+        target_store: Pubkey,
+    ) -> TxResult {
+        let ix = Instruction {
+            program_id: uscribe_val_router::ID,
+            accounts: uscribe_val_router::accounts::SetTarget {
+                factory: router_factory(),
+                route,
+                target_program: uscribe_val_consumer::ID,
+                target_store,
+                authority: authority.pubkey(),
+            }
+            .to_account_metas(None),
+            data: uscribe_val_router::instruction::SetTarget {}.data(),
+        };
+        let a = authority.insecure_clone();
+        self.send(ix, &[&a])
+    }
+
+    pub fn router_role_ix(&self, data: Vec<u8>, authority: Pubkey) -> Instruction {
+        Instruction {
+            program_id: uscribe_val_router::ID,
+            accounts: uscribe_val_router::accounts::SetOwner {
+                factory: router_factory(),
+                authority,
+            }
+            .to_account_metas(None),
+            data,
+        }
+    }
+
+    pub fn router_read_ix(&self, route: Pubkey, store: Pubkey) -> Instruction {
+        Instruction {
+            program_id: uscribe_val_router::ID,
+            accounts: uscribe_val_router::accounts::ReadWithAge {
+                route,
+                consumer_program: uscribe_val_consumer::ID,
+                store,
+            }
+            .to_account_metas(None),
+            data: uscribe_val_router::instruction::ReadWithAge {}.data(),
+        }
+    }
+}
+
+/// Plain-struct mirror of the zero-copy `VerifierConfig`.
+pub struct VerifierCfg {
+    pub validators: [[u8; 20]; 256],
+    pub owner: Pubkey,
+    pub bar: u8,
+}
+
+/// Overrides for `poke_with`; unset fields get valid defaults.
+#[derive(Default)]
+pub struct PokeArgs {
+    pub age: u64,
+    pub val: u128,
+    pub wat: Option<[u8; 32]>,
+    pub payload: Option<Vec<u8>>,
+    pub proof_uri: Option<String>,
+    pub sigs: Option<Vec<EcdsaData>>,
+    pub store: Option<Pubkey>,
+}
+
+impl PokeArgs {
+    pub fn new(age: u64, val: u128) -> Self {
+        Self { age, val, ..Default::default() }
+    }
+}
+
+// ── assertions & event parsing ───────────────────────────────────────────────
+
+/// Demands the transaction failed with `code`: an Anchor error name
+/// (`"StaleMessage"`, `"ConstraintOwner"`) or any distinctive log substring
+/// (`"already in use"`).
+#[track_caller]
+pub fn assert_err(res: TxResult, code: &str) {
+    match res {
+        Ok(meta) => panic!("expected error \"{code}\", but the call succeeded:\n{:#?}", meta.logs),
+        Err(fail) => {
+            let text = format!("{:?}\n{}", fail.err, fail.meta.logs.join("\n"));
+            assert!(text.contains(code), "expected error \"{code}\", got:\n{text}");
+        }
+    }
+}
+
+/// Parses all `T` events out of a transaction's logs.
+pub fn events_of<T: Discriminator + AnchorDeserialize>(meta: &TransactionMetadata) -> Vec<T> {
+    meta.logs
+        .iter()
+        .filter_map(|l| l.strip_prefix("Program data: "))
+        .filter_map(|b64| base64::engine::general_purpose::STANDARD.decode(b64).ok())
+        .filter(|data| data.len() >= 8 && data[..8] == T::DISCRIMINATOR[..])
+        .map(|data| T::deserialize(&mut &data[8..]).unwrap())
+        .collect()
+}
+
+/// The single `T` event in the transaction, or panics.
+#[track_caller]
+pub fn event_of<T: Discriminator + AnchorDeserialize>(meta: &TransactionMetadata) -> T {
+    let mut events = events_of::<T>(meta);
+    assert_eq!(events.len(), 1, "expected exactly one event of this type");
+    events.pop().unwrap()
+}

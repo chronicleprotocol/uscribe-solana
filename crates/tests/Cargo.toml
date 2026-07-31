@@ -1,0 +1,25 @@
+[package]
+name = "uscribe-tests"
+version = "0.1.0"
+description = "LiteSVM program test suite (run `./build.sh` first — tests load target/deploy/*.so)"
+edition = "2021"
+publish = false
+
+[lib]
+name = "uscribe_tests"
+
+[dependencies]
+anchor-lang = "0.31.0"
+bincode = "1"
+base64 = "0.22"
+k256 = { version = "0.13", features = ["ecdsa"] }
+litesvm = "0.6"
+solana-sdk = "2"
+
+verifier = { path = "../../programs/verifier", features = ["no-entrypoint"] }
+uscribe-val-consumer = { path = "../../programs/consumers/val", features = ["no-entrypoint"] }
+uscribe_val_router = { path = "../../programs/consumers/val/router", features = ["no-entrypoint"] }
+consumer-interface = { path = "../consumer-interface" }
+
+[dev-dependencies]
+proptest = "1"

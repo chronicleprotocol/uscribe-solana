@@ -9,7 +9,7 @@
  *   MULTISIG_ADDRESS  required: the Squads multisig account
  *   FEED              required: feed name, eg ETH/USD (wat = keccak256(name))
  *   STORE             required: the target ValStore address (base58)
- *   ROUTE_INDEX       retarget the existing route at (wat, index); omit to
+ *   ROUTE_INDEX       retarget the existing route at this index; omit to
  *                     mint a new route at the router factory's counter
  *
  * Run: MULTISIG_ADDRESS=… FEED=ETH/USD STORE=… npm run gov-route
@@ -42,7 +42,7 @@ async function main() {
   const index = indexEnv !== undefined ? BigInt(indexEnv) : BigInt(cfg.count.toString());
   const exists = indexEnv !== undefined;
 
-  const route = pda.route(routerId, wat, index);
+  const route = pda.route(routerId, index);
   console.log(`RPC:      ${RPC_URL}`);
   console.log(`feed:     ${feed} (route index ${index})`);
   console.log(`route:    ${route.toBase58()}`);

@@ -1,11 +1,9 @@
 # Deployment
 
-How to deploy the tuple of programs that comprise a uScribe Solana deployment:
+Deployment instructions for the tuple of programs that comprise a uScribe Solana deployment:
 `verifier`, `uscribe_val_consumer` (feed factory), `uscribe_val_router` (route
 factory), plus the Squads v4 multisig that governs them.
 
-Everything below is copy-paste; the only judgment calls are the environment
-variables.
 
 ## Table of Contents
 
@@ -24,8 +22,7 @@ variables.
 - Solana CLI / Agave with `cargo-build-sbf` (install via
   [Anza](https://docs.anza.xyz/cli/install)), Anchor **0.31**, node + yarn.
 - A funded **deployer keypair**. Deploying three programs costs rent
-  proportional to the binaries (~0.3 MB each → roughly 2.5 SOL each for
-  ProgramData); the bootstrap steps are comparatively free.
+  proportional to the binaries.
 
 ```bash
 yarn install
@@ -58,7 +55,7 @@ anchor keys sync   # rewrites each declare_id! from the keypairs
 ```
 
 > Guard these keypair files until deployment is done (afterwards the id can no
-> longer be hijacked — the program exists and only the upgrade authority can
+> longer be hijacked, the program exists and only the upgrade authority can
 > change it). Skip this section entirely to redeploy the existing identities.
 
 ## 2. Build
@@ -143,7 +140,7 @@ Resulting role matrix:
 ## 5. Feeds and routes
 
 Create a feed (a `ValStore` child): the factory owner calls the consumer's
-`create(name, wat)` with `wat = keccak256(name)` — see the create step in
+`create(name)` with `wat = keccak256(name)` — see the create step in
 [scripts/e2e.ts](../scripts/e2e.ts) for the exact account list. The `Created`
 event (and the printed address) names the new store.
 
