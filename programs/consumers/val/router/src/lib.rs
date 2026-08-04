@@ -1,8 +1,8 @@
 #![allow(deprecated)] // anchor-lang 0.31 #[program] macro uses AccountInfo::realloc
 
 use anchor_lang::prelude::*;
-use anchor_lang::solana_program::instruction::{AccountMeta, Instruction};
-use anchor_lang::solana_program::program::{get_return_data, invoke, set_return_data};
+use solana_program::instruction::{AccountMeta, Instruction};
+use solana_program::program::{get_return_data, invoke, set_return_data};
 use anchor_lang::Discriminator;
 
 declare_id!("Djgn79LQEdmzH5hXfUtzacw62kJGrJn6c4sGC4R2SNSr");
@@ -14,9 +14,9 @@ declare_id!("Djgn79LQEdmzH5hXfUtzacw62kJGrJn6c4sGC4R2SNSr");
 /// `["route", index]`. Note that a Router does not require that 
 /// the consumer it points to have the same `wat` value.
 /// 
-///  Roles: 
-///     - `owner`      - mints routes 
-///     - `retargeter` - can change a live route's target.
+/// Roles:
+///     - `owner` - governs the factory: repoints live routes to a different
+///                 consumer.
 ///
 /// author Chronicle Labs, Inc
 /// security-contact security@chroniclelabs.org
@@ -29,14 +29,12 @@ pub mod uscribe_val_router {
 
     /// Bootstraps the route factory.
     /// Only callable by this program's upgrade authority.
-    pub fn init_factory(ctx: Context<InitFactory>, owner: Pubkey, retargeter: Pubkey) -> Result<()> {
+    pub fn init_factory(ctx: Context<InitFactory>, owner: Pubkey) -> Result<()> {
         let f = &mut ctx.accounts.factory;
         f.owner = owner;
-        f.retargeter = retargeter;
         f.count = 0;
         f.bump = ctx.bumps.factory;
         emit!(OwnerUpdated { old_owner: Pubkey::default(), new_owner: owner });
-        emit!(RetargeterUpdated { old_retargeter: Pubkey::default(), new_retargeter: retargeter });
         Ok(())
     }
 
@@ -54,22 +52,15 @@ pub mod uscribe_val_router {
         Ok(())
     }
 
-    /// Hands the retargeter role to a new key. Only callable by the retargeter.
-    /// 
-    /// `new_retargeter`: The new factory retargeter.
-    pub fn set_retargeter(ctx: Context<SetRetargeter>, new_retargeter: Pubkey) -> Result<()> {
-        let f = &mut ctx.accounts.factory;
-        emit!(RetargeterUpdated { old_retargeter: f.retargeter, new_retargeter });
-        f.retargeter = new_retargeter;
-        Ok(())
-    }
-
     //------------------------------------------------------------------------------
     // Router Management
 
     /// Mints the next route (seeded by the factory counter; many routes per
-    /// wat are possible), pointing at the target consumer `(program, store)`.
-    /// Only callable by the owner.
+    /// wat are possible), pointing at the consumer `(program, store)`.
+    ///
+    /// Permissionless; the signer only pays rent. The index comes from the
+    /// factory counter *at execution*, so callers must read it from the
+    /// `Created` event rather than predicting it.
     /// 
     /// `wat`: The feed identifier (keccak256(name)) to route.
     pub fn create(ctx: Context<Create>, wat: [u8; 32]) -> Result<()> {
@@ -78,8 +69,8 @@ pub mod uscribe_val_router {
 
         let route = &mut ctx.accounts.route;
         route.wat = wat;
-        route.program = ctx.accounts.target_program.key();
-        route.store = ctx.accounts.target_store.key();
+        route.program = ctx.accounts.consumer_program.key();
+        route.store = ctx.accounts.consumer_store.key();
         route.index = index;
         route.bump = ctx.bumps.route;
         emit!(Created {
@@ -92,13 +83,13 @@ pub mod uscribe_val_router {
         Ok(())
     }
 
-    /// Retargets an existing route, only callable by the retargeter.
-    // TODO rename set consumer
-    pub fn set_target(ctx: Context<SetTarget>) -> Result<()> {
+    /// Points an existing route at a different consumer, moving every reader
+    /// of that route at once. Only callable by the owner.
+    pub fn set_consumer(ctx: Context<SetConsumer>) -> Result<()> {
         let route = &mut ctx.accounts.route;
-        route.program = ctx.accounts.target_program.key();
-        route.store = ctx.accounts.target_store.key();
-        emit!(RouteChanged {
+        route.program = ctx.accounts.consumer_program.key();
+        route.store = ctx.accounts.consumer_store.key();
+        emit!(ConsumerUpdated {
             wat: route.wat,
             program: route.program,
             store: route.store,
@@ -148,8 +139,6 @@ pub mod uscribe_val_router {
 pub struct Factory {
     /// Creates routers (`create`).
     pub owner: Pubkey,
-    /// May update router targets (`set_target`).
-    pub retargeter: Pubkey,
     /// Route factory counter (used for route PDA seed).
     pub count: u64,
     pub bump: u8,
@@ -219,7 +208,7 @@ pub struct Create<'info> {
     /// The next route, seeded by the factory counter.
     #[account(
         init,
-        payer = authority,
+        payer = payer,
         space = 8 + Route::INIT_SPACE,
         seeds = [Route::SEED, &factory.count.to_le_bytes()],
         bump,
@@ -227,51 +216,41 @@ pub struct Create<'info> {
     pub route: Account<'info, Route>,
 
     /// The consumer program to route to.
-    /// CHECK: constrained `executable`; further pinned by owning `target_store`.
+    /// CHECK: constrained `executable`; further pinned by owning `consumer_store`.
     #[account(executable)]
-    pub target_program: UncheckedAccount<'info>,
-    /// The store to route to. Required to be **owned by `target_program`**.
+    pub consumer_program: UncheckedAccount<'info>,
+    /// The store to route to. Required to be **owned by `consumer_program`**.
     /// CHECK: validated by the `owner` constraint.
-    #[account(owner = target_program.key())]
-    pub target_store: UncheckedAccount<'info>,
+    #[account(owner = consumer_program.key())]
+    pub consumer_store: UncheckedAccount<'info>,
 
-    /// The owner (also pays the route's rent).
-    /// CHECK: constrained to be the factory's owner.
-    #[account(mut, constraint = authority.key() == factory.owner @ RouterError::NotOwner)]
-    pub authority: Signer<'info>,
+    /// Pays the route's rent. Unconstrained: minting is permissionless.
+    #[account(mut)]
+    pub payer: Signer<'info>,
     pub system_program: Program<'info, System>,
 }
 
 #[derive(Accounts)]
-pub struct SetRetargeter<'info> {
-    #[account(mut, seeds = [Factory::SEED], bump = factory.bump)]
-    pub factory: Account<'info, Factory>,
-    #[account(constraint = authority.key() == factory.retargeter @ RouterError::NotRetargeter)]
-    pub authority: Signer<'info>,
-}
-
-#[derive(Accounts)]
-pub struct SetTarget<'info> {
+pub struct SetConsumer<'info> {
     #[account(seeds = [Factory::SEED], bump = factory.bump)]
     pub factory: Account<'info, Factory>,
     #[account(mut, seeds = [Route::SEED, &route.index.to_le_bytes()], bump = route.bump)]
     pub route: Account<'info, Route>,
 
-    /// CHECK: constrained `executable`; further pinned by owning `target_store`.
+    /// CHECK: constrained `executable`; further pinned by owning `consumer_store`.
     #[account(executable)]
-    pub target_program: UncheckedAccount<'info>,
+    pub consumer_program: UncheckedAccount<'info>,
     /// CHECK: validated by the `owner` constraint.
-    #[account(owner = target_program.key())]
-    pub target_store: UncheckedAccount<'info>,
+    #[account(owner = consumer_program.key())]
+    pub consumer_store: UncheckedAccount<'info>,
 
-    // The retargeter.
-    // CHECK: constrained to be the factory's retargeter.
-    #[account(constraint = authority.key() == factory.retargeter @ RouterError::NotRetargeter)]
+    /// CHECK: constrained to be the factory's owner.
+    #[account(constraint = authority.key() == factory.owner @ RouterError::NotOwner)]
     pub authority: Signer<'info>,
 }
 
 /// Account order (route, consumer_program, store) is ABI: the val-reader
-/// SDK's `read_feed_cpi` builds this instruction by hand, so the order must be maintained.
+/// SDK's `read_via_cpi` builds this instruction by hand, so the order must be maintained.
 #[derive(Accounts)]
 pub struct ReadWithAge<'info> {
     #[account(seeds = [Route::SEED, &route.index.to_le_bytes()], bump = route.bump)]
@@ -295,12 +274,6 @@ pub struct OwnerUpdated {
 }
 
 #[event]
-pub struct RetargeterUpdated {
-    pub old_retargeter: Pubkey,
-    pub new_retargeter: Pubkey,
-}
-
-#[event]
 pub struct Created {
     pub wat: [u8; 32],
     pub program: Pubkey,
@@ -310,8 +283,7 @@ pub struct Created {
 }
 
 #[event]
-// TODO rename consumerUpdated
-pub struct RouteChanged {
+pub struct ConsumerUpdated {
     pub wat: [u8; 32],
     pub program: Pubkey,
     pub store: Pubkey,
@@ -326,6 +298,4 @@ pub enum RouterError {
     NoReturnData,
     #[msg("Caller is not the router owner")]
     NotOwner,
-    #[msg("Caller is not the retargeter")]
-    NotRetargeter,
 }

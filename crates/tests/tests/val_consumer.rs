@@ -30,9 +30,9 @@ fn create() {
 #[test]
 fn create_emits_created() {
     let mut env = Env::bootstrapped();
-    let owner = env.factory_owner.insecure_clone();
+    let anyone = env.outsider.insecure_clone();
     let wat = wat_of("ETH/USD");
-    let meta = env.create_feed_as(&owner, "ETH/USD").unwrap();
+    let meta = env.create_feed_as(&anyone, "ETH/USD").unwrap();
     let ev: Created = event_of(&meta);
     assert_eq!(ev.wat, wat);
     assert_eq!(ev.name, "ETH/USD");
@@ -51,23 +51,16 @@ fn create_increments_factory_counter() {
 #[test]
 fn create_rejects_empty_name() {
     let mut env = Env::bootstrapped();
-    let owner = env.factory_owner.insecure_clone();
-    assert_err(env.create_feed_as(&owner, ""), "BadName");
+    let anyone = env.outsider.insecure_clone();
+    assert_err(env.create_feed_as(&anyone, ""), "BadName");
 }
 
 #[test]
 fn create_rejects_oversized_name() {
     let mut env = Env::bootstrapped();
-    let owner = env.factory_owner.insecure_clone();
+    let anyone = env.outsider.insecure_clone();
     let name = "X".repeat(129); // MAX_NAME is 128
-    assert_err(env.create_feed_as(&owner, &name), "BadName");
-}
-
-#[test]
-fn create_is_owner_gated() {
-    let mut env = Env::bootstrapped();
-    let outsider = env.outsider.insecure_clone();
-    assert_err(env.create_feed_as(&outsider, "ETH/USD"), "NotOwner");
+    assert_err(env.create_feed_as(&anyone, &name), "BadName");
 }
 
 // ── poke ─────────────────────────────────────────────────────────────────────
@@ -223,8 +216,8 @@ fn offboard() {
     let age = env.next_age();
     env.poke(&feed, age, 60_000 * E18).unwrap();
 
-    let offboarder = env.offboarder.insecure_clone();
-    let meta = env.offboard_as(&offboarder, &feed, false).unwrap();
+    let owner = env.factory_owner.insecure_clone();
+    let meta = env.offboard_as(&owner, &feed, false).unwrap();
 
     let s = env.store_of(&feed);
     assert!(s.offboarded);
@@ -243,9 +236,9 @@ fn offboard() {
 fn onboard() {
     let mut env = Env::bootstrapped();
     let feed = env.create_feed("BTC/USD");
-    let offboarder = env.offboarder.insecure_clone();
-    env.offboard_as(&offboarder, &feed, false).unwrap();
-    env.offboard_as(&offboarder, &feed, true).unwrap();
+    let owner = env.factory_owner.insecure_clone();
+    env.offboard_as(&owner, &feed, false).unwrap();
+    env.offboard_as(&owner, &feed, true).unwrap();
     assert!(!env.store_of(&feed).offboarded);
 
     let (age, val) = (env.next_age(), 61_000 * E18);
@@ -253,15 +246,28 @@ fn onboard() {
     assert_eq!(env.store_of(&feed).val, val);
 }
 
+/// Retirement is the owner's power alone.
 #[test]
-fn offboard_is_offboarder_gated() {
+fn offboard_is_owner_gated() {
     let mut env = Env::bootstrapped();
     let feed = env.create_feed("BTC/USD");
-    let owner = env.factory_owner.insecure_clone();
     let outsider = env.outsider.insecure_clone();
-    assert_err(env.offboard_as(&owner, &feed, false), "NotOffboarder");
-    assert_err(env.offboard_as(&outsider, &feed, false), "NotOffboarder");
-    assert_err(env.offboard_as(&owner, &feed, true), "NotOffboarder");
+    assert_err(env.offboard_as(&outsider, &feed, false), "NotOwner");
+    assert_err(env.offboard_as(&outsider, &feed, true), "NotOwner");
+}
+
+/// Anyone may mint a feed — but it is inert until the validator set signs for
+/// its `wat`, so creating one grants no power to publish a price.
+#[test]
+fn create_is_permissionless_but_the_feed_is_inert() {
+    let mut env = Env::bootstrapped();
+    let stranger = env.outsider.insecure_clone();
+    env.create_feed_as(&stranger, "ETH/USD").unwrap();
+
+    let store: uscribe_val_consumer::ValStore = env.fetch(&val_store(0));
+    assert_eq!(store.val, 0, "a fresh feed holds nothing");
+    assert_eq!(store.age, 0);
+    assert!(!store.offboarded);
 }
 
 // ── roles ────────────────────────────────────────────────────────────────────
@@ -289,28 +295,6 @@ fn set_owner() {
 }
 
 #[test]
-fn set_offboarder() {
-    let mut env = Env::bootstrapped();
-    let next = Keypair::new();
-    env.svm.airdrop(&next.pubkey(), 1_000_000_000).unwrap();
-    let old = env.offboarder.insecure_clone();
-
-    let set_offboarder = |env: &mut Env, to: &Keypair, as_: &Keypair| {
-        let ix = env.val_role_ix(
-            uscribe_val_consumer::instruction::SetOffboarder { new_offboarder: to.pubkey() }.data(),
-            as_.pubkey(),
-        );
-        env.send(ix, &[as_])
-    };
-
-    set_offboarder(&mut env, &next, &old).unwrap();
-    assert_err(set_offboarder(&mut env, &old, &old), "NotOffboarder");
-    set_offboarder(&mut env, &old, &next).unwrap();
-    let f: uscribe_val_consumer::Factory = env.fetch(&val_factory());
-    assert_eq!(f.offboarder, old.pubkey());
-}
-
-#[test]
 fn set_owner_is_owner_gated() {
     let mut env = Env::bootstrapped();
     let next = Keypair::new();
@@ -329,27 +313,6 @@ fn set_owner_is_owner_gated() {
     assert_err(set_owner(&mut env, &next, &next), "NotOwner");
     set_owner(&mut env, &next, &old).unwrap();
     assert_err(set_owner(&mut env, &old, &old), "NotOwner");
-}
-
-#[test]
-fn set_offboarder_is_offboarder_gated() {
-    let mut env = Env::bootstrapped();
-    let next = Keypair::new();
-    env.svm.airdrop(&next.pubkey(), 1_000_000_000).unwrap();
-    let old = env.offboarder.insecure_clone();
-
-    let set_offboarder = |env: &mut Env, to: &Keypair, as_: &Keypair| {
-        let ix = env.val_role_ix(
-            uscribe_val_consumer::instruction::SetOffboarder { new_offboarder: to.pubkey() }.data(),
-            as_.pubkey(),
-        );
-        env.send(ix, &[as_])
-    };
-
-    // A non-offboarder cannot take the role; the offboarder can hand it over.
-    assert_err(set_offboarder(&mut env, &next, &next), "NotOffboarder");
-    set_offboarder(&mut env, &next, &old).unwrap();
-    assert_err(set_offboarder(&mut env, &old, &old), "NotOffboarder");
 }
 
 
@@ -442,9 +405,9 @@ fn poke_accepts_a_maximum_length_proof_uri() {
 #[test]
 fn create_accepts_a_maximum_length_name() {
     let mut env = Env::bootstrapped();
-    let owner = env.factory_owner.insecure_clone();
+    let anyone = env.outsider.insecure_clone();
     let name = "N".repeat(128); // MAX_NAME
-    env.create_feed_as(&owner, &name).unwrap();
+    env.create_feed_as(&anyone, &name).unwrap();
     let store: uscribe_val_consumer::ValStore = env.fetch(&val_store(0));
     assert_eq!(store.name, name);
     assert_eq!(store.wat, wat_of(&name));

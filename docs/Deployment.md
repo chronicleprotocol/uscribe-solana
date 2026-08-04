@@ -24,14 +24,14 @@ factory), and the Squads v4 multisigs.
 ## Prerequisites
 
 - Solana CLI / Agave with `cargo-build-sbf` ([Anza](https://docs.anza.xyz/cli/install)),
-  Anchor **0.31**, and a Rust toolchain.
+  Anchor **1.1.2**, and a Rust toolchain.
 - A funded **deployer keypair**. Deploying three programs costs rent
   proportional to the binaries.
 - The member pubkeys for each multisig.
 
 ## Environment
 
-Read by every `uscribe-ops` command (raw `solana` commands take `-u` / `-k`):
+Read by every deployment command (raw `solana` commands take `-u` / `-k`):
 
 ```bash
 export RPC_URL="https://api.devnet.solana.com"
@@ -57,15 +57,16 @@ anchor keys sync   # rewrites each declare_id! from the keypairs
 
 ## 2. Build
 
-`build.sh` builds each program in isolation (bounds memory) and emits SBPF
+`cargo xtask build` builds each program in isolation (bounds memory) and emits SBPF
 **v3** — a plain `anchor build` produces v0 binaries current validators refuse
 to deploy.
 
 ```bash
-./build.sh                              # → target/deploy/*.so
-cargo build -p uscribe-ops --release    # the deployment tool
-alias ops="$PWD/target/release/uscribe-ops"
+cargo xtask build   # → target/deploy/*.so
 ```
+
+Every command below is `cargo xtask …`, run from the repo — the same entry
+point as the development tasks, so there is no separate tool to build.
 
 ## 3. Deploy the multisigs
 
@@ -75,13 +76,13 @@ are separate multisigs with separate members.
 
 ```bash
 # production: 3-of-5 with a 24h timelock
-ops deploy-multisig \
+cargo xtask deploy-multisig \
   --members <KEY1>,<KEY2>,<KEY3>,<KEY4>,<KEY5> \
   --threshold 3 \
   --time-lock 86400
 
 # stage: 1-of-2, no timelock — fast iteration
-ops deploy-multisig --members <KEY1>,<KEY2> --threshold 1 --time-lock 0
+cargo xtask deploy-multisig --members <KEY1>,<KEY2> --threshold 1 --time-lock 0
 ```
 
 Each prints:
@@ -97,10 +98,17 @@ Record all three. **The vault is what you hand ownership to**; the multisig
 address is what you open in the [Squads app](https://app.squads.so). Fund the
 vault with a little SOL — it pays rent inside any transaction it later executes.
 
-> Roles are deliberately split, so decide up front which key gets which: the
-> **owner** creates feeds/routes, the **offboarder** retires feeds, and the
-> **retargeter** flips live routes. Production should point the sensitive ones
-> (verifier owner, offboarder, retargeter) at the governance vault.
+> Every program has exactly one role, `owner`, and all three should be the
+> governance vault:
+>
+> - **verifier owner** — the validator set and `bar`
+> - **consumer owner** — retires and revives feeds
+> - **router owner** — repoints live routes
+>
+> Minting feeds and routes is **permissionless**: anyone may create one and pay
+> its rent. That is safe because a new feed is inert — publishing a price needs
+> `bar` validator signatures over its `wat` — and an existing route can only be
+> repointed by the owner.
 
 ## 4. Deploy the programs
 
@@ -120,8 +128,8 @@ Creates the global config and lifts the validator set. `initialize` is gated on
 the deployer being the program's upgrade authority, so it cannot be front-run.
 
 ```bash
-ops init-verifier --bar 13 --validators 0xabc…,0xdef…
-# or:  ops init-verifier --bar 13 --validators-file validators.json
+cargo xtask init-verifier --bar 13 --validators 0xabc…,0xdef…
+# or:  cargo xtask init-verifier --bar 13 --validators-file validators.json
 ```
 
 `--bar` is how many distinct validator signatures a poke needs. Validator
@@ -137,20 +145,20 @@ Binds the feed factory to the verifier deployed above — the verifier is passed
 as *accounts*, so no id is compiled into the program.
 
 ```bash
-ops init-consumer --offboarder <GOV_VAULT_ADDRESS>
+cargo xtask init-consumer
 ```
 
-The offboarder can retire a feed (zero its value and stop pokes) and is a
-separate role from the owner, so point it at governance.
+The owner starts as the deployer; step 8 hands it to governance. Creating feeds
+needs no role at all.
 
 ## 7. Initialize the router factory
 
 ```bash
-ops init-router --retargeter <GOV_VAULT_ADDRESS>
+cargo xtask init-router
 ```
 
-The retargeter is the only key that can flip a live route to a different
-consumer — that moves every reader at once, so it belongs to governance.
+Repointing a live route moves every reader at once, so it stays with the owner.
+Creating a route needs no role.
 
 ## 8. Hand over ownership
 
@@ -158,14 +166,14 @@ Signed by the *current* owner (the deployer), so run it before handing the
 upgrade authority over.
 
 ```bash
-ops set-owner --program verifier --new-owner <GOV_VAULT_ADDRESS>
-ops set-owner --program consumer --new-owner <DEV_VAULT_OR_OPS_KEY>
-ops set-owner --program router   --new-owner <DEV_VAULT_OR_OPS_KEY>
+cargo xtask set-owner --program verifier --new-owner <GOV_VAULT_ADDRESS>
+cargo xtask set-owner --program consumer --new-owner <GOV_VAULT_ADDRESS>
+cargo xtask set-owner --program router   --new-owner <GOV_VAULT_ADDRESS>
 ```
 
-The verifier owner controls the validator set and `bar`, so it should be
-governance. The factory owners only mint feeds and routes — a day-to-day ops
-key or a lighter-weight multisig is reasonable there.
+All three owner roles carry real power — the validator set and `bar` on the
+verifier, retirement on the consumer, repointing on the router — so all three
+belong to governance. Nothing routine depends on them: minting stays open.
 
 ## 9. Hand over the upgrade authorities
 
@@ -188,7 +196,7 @@ upgrade authority must be at least as trusted as the owner roles.
 ## 10. Verify
 
 ```bash
-ops status
+cargo xtask status
 ```
 
 Prints each program's deployment state and upgrade authority, plus every role
@@ -196,8 +204,7 @@ holder and the current `bar`. Check that:
 
 - every upgrade authority is the governance vault,
 - the verifier owner is the governance vault, and `bar` is what you intended,
-- the offboarder and retargeter are the governance vault,
-- the factory owners are the keys you meant.
+- both factory owners are the governance vault.
 
 ## After deployment
 
@@ -207,20 +214,20 @@ transaction, so it is deliberately not scripted here:
 
 | Action | Instruction | Role |
 |---|---|---|
-| Create a feed | `uscribe_val_consumer::create(name)` | factory owner |
-| Create a route | `uscribe_val_router::create(wat)` | router owner |
-| Point a route elsewhere | `uscribe_val_router::set_target` | retargeter |
-| Retire / restore a feed | `uscribe_val_consumer::offboard` / `onboard` | offboarder |
+| Mint a feed | `uscribe_val_consumer::create(name)` | anyone (pays rent) |
+| Mint a route | `uscribe_val_router::create(wat)` | anyone (pays rent) |
+| Point a route elsewhere | `uscribe_val_router::set_consumer` | router owner |
+| Retire / restore a feed | `uscribe_val_consumer::offboard` / `onboard` | consumer owner |
 | Change the validator set | `verifier::lift` / `drop` / `set_bar` | verifier owner |
-| Rotate a role | `set_owner` / `set_offboarder` / `set_retargeter` | that role |
+| Rotate the owner | `set_owner` | owner |
 | Upgrade a program | BPF loader `Upgrade` | upgrade authority |
 
 Reading a deployed feed needs no tooling at all — follow the route to its store
-and parse the val/age prefix (`sdk/val-reader`, or `ops read --route-index N`
+and parse the val/age prefix (`sdk/val-reader`, or `cargo xtask read --route-index N`
 for a quick check).
 
 ## Local rehearsal
 
-`./scripts/localnet.sh` boots a validator with Squads v4 cloned from mainnet,
+`cargo xtask localnet` boots a validator with Squads v4 cloned from mainnet,
 deploys all three programs, and runs the end-to-end smoke test (feed, poke,
 read, offboard/onboard). Use it to rehearse before touching devnet or mainnet.

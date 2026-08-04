@@ -20,7 +20,8 @@ custom-heap = []
 custom-panic = []
 
 [dependencies]
-anchor-lang = "0.31.0"
+anchor-lang = "1.1.2"
+solana-program = "3"
 bytemuck = { version = "1", features = ["derive"] }
 consumer-interface = { path = "../../crates/consumer-interface" }
 

@@ -1,21 +1,22 @@
-//! LiteSVM test harness: loads the compiled programs (run `./build.sh`
+//! LiteSVM test harness: loads the compiled programs (run `cargo xtask test`,
 //! first), fakes their upgradeable-loader accounts so the init instructions'
 //! upgrade-authority constraints hold, and provides EVM-style ECDSA signing
-//! plus instruction builders mirroring `scripts/lib`.
+//! plus EVM-style ECDSA signing and instruction builders.
 
 use anchor_lang::prelude::Pubkey;
-use anchor_lang::solana_program::bpf_loader_upgradeable::{self, UpgradeableLoaderState};
-use anchor_lang::solana_program::keccak;
+use solana_loader_v3_interface::state::UpgradeableLoaderState;
+use solana_sdk_ids::bpf_loader_upgradeable;
+use solana_program::keccak;
 use anchor_lang::{AnchorDeserialize, Discriminator, InstructionData, ToAccountMetas};
 use base64::Engine;
 use k256::ecdsa::{RecoveryId, SigningKey};
 use litesvm::types::{FailedTransactionMetadata, TransactionMetadata};
 use litesvm::LiteSVM;
 use solana_sdk::account::Account;
-use solana_sdk::compute_budget::ComputeBudgetInstruction;
+use solana_compute_budget_interface::ComputeBudgetInstruction;
 use solana_sdk::instruction::Instruction;
 use solana_sdk::signature::{Keypair, Signer};
-use solana_sdk::system_program;
+use solana_sdk_ids::system_program;
 use solana_sdk::transaction::Transaction;
 
 use verifier::verify::EcdsaData;
@@ -162,8 +163,6 @@ pub struct Env {
     pub payer: Keypair,
     pub verifier_owner: Keypair,
     pub factory_owner: Keypair,
-    pub offboarder: Keypair,
-    pub retargeter: Keypair,
     /// Funded key with no role — every auth-gate test's caller.
     pub outsider: Keypair,
     pub validators: Vec<Validator>,
@@ -171,16 +170,16 @@ pub struct Env {
     age: u64,
 }
 
-/// The test `.so` artifacts: SBPF **v0**, built by scripts/test.sh into their
-/// own directory — LiteSVM 0.6's runtime doesn't load the v3 ELFs that
-/// `build.sh` produces for validator deploys.
+/// The test `.so` artifacts: SBPF **v0**, built by `cargo xtask build --arch v0`
+/// into their own directory — LiteSVM does not load the v3 ELFs that
+/// `cargo xtask build` produces for validator deploys.
 fn so_bytes(name: &str) -> Vec<u8> {
     let path = format!(
         "{}/../../target/litesvm-deploy/{name}.so",
         env!("CARGO_MANIFEST_DIR")
     );
     std::fs::read(&path)
-        .unwrap_or_else(|e| panic!("missing {path} ({e}) — run ./scripts/test.sh (or `cargo build-sbf --arch v0 --sbf-out-dir target/litesvm-deploy` per program) first"))
+        .unwrap_or_else(|e| panic!("missing {path} ({e}) — run `cargo xtask build --arch v0` first"))
 }
 
 /// Installs `so` at `program_id` as an upgradeable (loader-v3) program whose
@@ -193,7 +192,9 @@ fn install_upgradeable(svm: &mut LiteSVM, program_id: Pubkey, so: &[u8], authori
     let programdata_address = program_data_address(&program_id);
     let mut data = bincode::serialize(&UpgradeableLoaderState::ProgramData {
         slot: 0,
-        upgrade_authority_address: Some(authority),
+        // Anchor's `Pubkey` is `solana-address`; the loader interface still
+        // uses `solana-pubkey` 2.x. Same 32 bytes, different type.
+        upgrade_authority_address: Some(authority.to_bytes().into()),
     })
     .unwrap();
     data.resize(UpgradeableLoaderState::size_of_programdata_metadata(), 0);
@@ -211,7 +212,10 @@ fn install_upgradeable(svm: &mut LiteSVM, program_id: Pubkey, so: &[u8], authori
     .unwrap();
 
     let program_state =
-        bincode::serialize(&UpgradeableLoaderState::Program { programdata_address }).unwrap();
+        bincode::serialize(&UpgradeableLoaderState::Program {
+            programdata_address: programdata_address.to_bytes().into(),
+        })
+        .unwrap();
     svm.set_account(
         program_id,
         Account {
@@ -245,8 +249,6 @@ impl Env {
             payer,
             verifier_owner: Keypair::new(),
             factory_owner: Keypair::new(),
-            offboarder: Keypair::new(),
-            retargeter: Keypair::new(),
             outsider: Keypair::new(),
             validators: gen_validators(2),
             age: 1_000_000,
@@ -259,9 +261,9 @@ impl Env {
     pub fn bootstrapped() -> Self {
         let mut env = Self::new();
         env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
-        env.init_val_factory(env.factory_owner.pubkey(), env.offboarder.pubkey())
+        env.init_val_factory(env.factory_owner.pubkey())
             .unwrap();
-        env.init_router_factory(env.factory_owner.pubkey(), env.retargeter.pubkey())
+        env.init_router_factory(env.factory_owner.pubkey())
             .unwrap();
         let addrs: Vec<[u8; 20]> = env.validators.iter().map(|v| v.addr).collect();
         env.lift(&addrs).unwrap();
@@ -273,8 +275,6 @@ impl Env {
             &self.payer,
             &self.verifier_owner,
             &self.factory_owner,
-            &self.offboarder,
-            &self.retargeter,
             &self.outsider,
         ]
         .iter()
@@ -346,7 +346,7 @@ impl Env {
     fn owner_gated(&mut self, authority: &Keypair, data: Vec<u8>) -> TxResult {
         let ix = Instruction {
             program_id: verifier::ID,
-            accounts: verifier::accounts::Owner {
+            accounts: verifier::accounts::OwnerOnly {
                 config: verifier_config(),
                 authority: authority.pubkey(),
             }
@@ -521,7 +521,7 @@ impl Env {
 
     // ── val consumer instructions ────────────────────────────────────────
 
-    pub fn init_val_factory_ix(&self, owner: Pubkey, offboarder: Pubkey, payer: Pubkey) -> Instruction {
+    pub fn init_val_factory_ix(&self, owner: Pubkey, payer: Pubkey) -> Instruction {
         Instruction {
             program_id: uscribe_val_consumer::ID,
             accounts: uscribe_val_consumer::accounts::InitFactory {
@@ -535,12 +535,12 @@ impl Env {
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
-            data: uscribe_val_consumer::instruction::InitFactory { owner, offboarder }.data(),
+            data: uscribe_val_consumer::instruction::InitFactory { owner }.data(),
         }
     }
 
-    pub fn init_val_factory(&mut self, owner: Pubkey, offboarder: Pubkey) -> TxResult {
-        let ix = self.init_val_factory_ix(owner, offboarder, self.payer.pubkey());
+    pub fn init_val_factory(&mut self, owner: Pubkey) -> TxResult {
+        let ix = self.init_val_factory_ix(owner, self.payer.pubkey());
         self.send(ix, &[])
     }
 
@@ -555,7 +555,7 @@ impl Env {
             accounts: uscribe_val_consumer::accounts::Create {
                 factory: val_factory(),
                 child: val_store(index),
-                authority: authority.pubkey(),
+                payer: authority.pubkey(),
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
@@ -565,11 +565,12 @@ impl Env {
         self.send(ix, &[&a])
     }
 
+    /// Minting is permissionless; the payer just funds the rent.
     pub fn create_feed(&mut self, name: &str) -> Feed {
         let wat = wat_of(name);
         let index = self.val_factory_count();
-        let owner = self.factory_owner.insecure_clone();
-        self.create_feed_as(&owner, name).unwrap();
+        let payer = self.payer.insecure_clone();
+        self.create_feed_as(&payer, name).unwrap();
         Feed { wat, index, store: val_store(index) }
     }
 
@@ -674,7 +675,7 @@ impl Env {
 
     // ── router instructions ──────────────────────────────────────────────
 
-    pub fn init_router_factory_ix(&self, owner: Pubkey, retargeter: Pubkey, payer: Pubkey) -> Instruction {
+    pub fn init_router_factory_ix(&self, owner: Pubkey, payer: Pubkey) -> Instruction {
         Instruction {
             program_id: uscribe_val_router::ID,
             accounts: uscribe_val_router::accounts::InitFactory {
@@ -685,12 +686,12 @@ impl Env {
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
-            data: uscribe_val_router::instruction::InitFactory { owner, retargeter }.data(),
+            data: uscribe_val_router::instruction::InitFactory { owner }.data(),
         }
     }
 
-    pub fn init_router_factory(&mut self, owner: Pubkey, retargeter: Pubkey) -> TxResult {
-        let ix = self.init_router_factory_ix(owner, retargeter, self.payer.pubkey());
+    pub fn init_router_factory(&mut self, owner: Pubkey) -> TxResult {
+        let ix = self.init_router_factory_ix(owner, self.payer.pubkey());
         self.send(ix, &[])
     }
 
@@ -702,8 +703,8 @@ impl Env {
         &mut self,
         authority: &Keypair,
         wat: [u8; 32],
-        target_program: Pubkey,
-        target_store: Pubkey,
+        consumer_program: Pubkey,
+        consumer_store: Pubkey,
     ) -> TxResult {
         let index = self.router_factory_count();
         let ix = Instruction {
@@ -711,9 +712,9 @@ impl Env {
             accounts: uscribe_val_router::accounts::Create {
                 factory: router_factory(),
                 route: route_pda(index),
-                target_program,
-                target_store,
-                authority: authority.pubkey(),
+                consumer_program,
+                consumer_store,
+                payer: authority.pubkey(),
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
@@ -723,31 +724,32 @@ impl Env {
         self.send(ix, &[&a])
     }
 
+    /// Minting is permissionless; the payer just funds the rent.
     pub fn create_route(&mut self, feed: &Feed) -> Pubkey {
         let index = self.router_factory_count();
-        let owner = self.factory_owner.insecure_clone();
-        self.create_route_as(&owner, feed.wat, uscribe_val_consumer::ID, feed.store)
+        let payer = self.payer.insecure_clone();
+        self.create_route_as(&payer, feed.wat, uscribe_val_consumer::ID, feed.store)
             .unwrap();
         route_pda(index)
     }
 
-    pub fn set_target_as(
+    pub fn set_consumer_as(
         &mut self,
         authority: &Keypair,
         route: Pubkey,
-        target_store: Pubkey,
+        consumer_store: Pubkey,
     ) -> TxResult {
         let ix = Instruction {
             program_id: uscribe_val_router::ID,
-            accounts: uscribe_val_router::accounts::SetTarget {
+            accounts: uscribe_val_router::accounts::SetConsumer {
                 factory: router_factory(),
                 route,
-                target_program: uscribe_val_consumer::ID,
-                target_store,
+                consumer_program: uscribe_val_consumer::ID,
+                consumer_store,
                 authority: authority.pubkey(),
             }
             .to_account_metas(None),
-            data: uscribe_val_router::instruction::SetTarget {}.data(),
+            data: uscribe_val_router::instruction::SetConsumer {}.data(),
         };
         let a = authority.insecure_clone();
         self.send(ix, &[&a])

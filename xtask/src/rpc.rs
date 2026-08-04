@@ -3,8 +3,8 @@
 
 use anyhow::{anyhow, bail, Context, Result};
 use solana_client::rpc_client::RpcClient;
-use solana_sdk::commitment_config::CommitmentConfig;
-use solana_sdk::compute_budget::ComputeBudgetInstruction;
+use solana_commitment_config::CommitmentConfig;
+use solana_compute_budget_interface::ComputeBudgetInstruction;
 use solana_sdk::instruction::Instruction;
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::{Keypair, Signer};
@@ -69,15 +69,29 @@ impl Rpc {
         self.client.get_account(key).is_ok()
     }
 
+    /// Airdrops `sol`, retrying while the faucet warms up.
+    ///
+    /// `solana-test-validator` serves RPC before its faucet is ready, so the
+    /// first requests after startup can fail with a rate-limit error even on a
+    /// brand-new local cluster.
     pub fn airdrop(&self, key: &Pubkey, sol: f64) -> Result<()> {
         let lamports = (sol * 1_000_000_000.0) as u64;
-        let sig = self.client.request_airdrop(key, lamports)?;
-        loop {
-            if self.client.confirm_transaction(&sig)? {
-                return Ok(());
+        let mut last = None;
+        for attempt in 0..10 {
+            match self.client.request_airdrop(key, lamports) {
+                Ok(sig) => {
+                    while !self.client.confirm_transaction(&sig)? {
+                        std::thread::sleep(std::time::Duration::from_millis(200));
+                    }
+                    return Ok(());
+                }
+                Err(e) => {
+                    last = Some(e);
+                    std::thread::sleep(std::time::Duration::from_millis(500 * (attempt + 1)));
+                }
             }
-            std::thread::sleep(std::time::Duration::from_millis(200));
         }
+        Err(anyhow!("airdrop to {key} failed after 10 attempts: {}", last.unwrap()))
     }
 
     /// Deserializes an Anchor account, skipping its 8-byte discriminator.
@@ -94,7 +108,7 @@ impl Rpc {
 pub fn load_keypair(path: &str) -> Result<Keypair> {
     let raw = std::fs::read_to_string(path).with_context(|| format!("reading keypair {path}"))?;
     let bytes: Vec<u8> = serde_json::from_str(&raw)?;
-    Keypair::from_bytes(&bytes).map_err(|e| anyhow!("parsing keypair {path}: {e}"))
+    Keypair::try_from(&bytes[..]).map_err(|e| anyhow!("parsing keypair {path}: {e}"))
 }
 
 /// The default CLI wallet, `~/.config/solana/id.json` unless overridden.
@@ -115,7 +129,7 @@ pub fn program_id(name: &str) -> Result<Pubkey> {
 pub fn program_data_address(program: &Pubkey) -> Pubkey {
     Pubkey::find_program_address(
         &[program.as_ref()],
-        &solana_sdk::bpf_loader_upgradeable::ID,
+        &solana_sdk_ids::bpf_loader_upgradeable::ID,
     )
     .0
 }

@@ -1,7 +1,7 @@
 #![allow(deprecated)] // anchor-lang 0.31 #[program] macro uses AccountInfo::realloc
 
 use anchor_lang::prelude::*;
-use anchor_lang::solana_program::program::set_return_data;
+use solana_program::program::set_return_data;
 
 use consumer_interface::{ chronicle_signed_message, cpi_poke, scheme_ecdsa, PokeArgs };
 
@@ -70,7 +70,7 @@ pub mod verifier {
     /// 
     /// `new_owner`: The new address with the authority to lift/drop
     ///  validators and change `bar`.
-    pub fn set_owner(ctx: Context<Owner>, new_owner: Pubkey) -> Result<()> {
+    pub fn set_owner(ctx: Context<OwnerOnly>, new_owner: Pubkey) -> Result<()> {
         let mut cfg = ctx.accounts.config.load_mut()?;
         // Only emit if the owner value has changed (idempotent).
         if cfg.owner != new_owner {
@@ -87,7 +87,7 @@ pub mod verifier {
     /// 
     /// `validators`: The ethereum addresses of the validators to lift. Each address is
     ///  indexed by its first byte, which is used as the validator id.
-    pub fn lift(ctx: Context<Owner>, validators: Vec<[u8; 20]>) -> Result<()> {
+    pub fn lift(ctx: Context<OwnerOnly>, validators: Vec<[u8; 20]>) -> Result<()> {
         let mut cfg = ctx.accounts.config.load_mut()?;
         let mut changed = false;
         for addr in validators {
@@ -113,7 +113,7 @@ pub mod verifier {
     /// 
     /// `ids`: The ids of the validators to drop, which are the first bytes
     ///  of their ethereum addresses.
-    pub fn drop(ctx: Context<Owner>, ids: Vec<u8>) -> Result<()> {
+    pub fn drop(ctx: Context<OwnerOnly>, ids: Vec<u8>) -> Result<()> {
         let mut cfg = ctx.accounts.config.load_mut()?;
         let mut changed = false;
         for id in ids {
@@ -135,7 +135,7 @@ pub mod verifier {
     /// Updates `bar`. Only callable by the owner.
     /// 
     /// `bar`: The number of distinct validators required to verify a message.
-    pub fn set_bar(ctx: Context<Owner>, bar: u8) -> Result<()> {
+    pub fn set_bar(ctx: Context<OwnerOnly>, bar: u8) -> Result<()> {
         require!(bar != 0, VerifierError::InvalidBar);
         let mut cfg = ctx.accounts.config.load_mut()?;
         // Only emit if the bar value has changed (idempotent).
@@ -231,7 +231,7 @@ pub mod verifier {
     /// `payload`: The payload of the message to poke, opaque to the verifier.
     /// `proof_uri`: The URI of the proof to poke, opaque to the verifier.
     pub fn finalize_poke_scratch<'info>(
-        ctx: Context<'_, '_, '_, 'info, FinalizePokeScratch<'info>>,
+        ctx: Context<'info, FinalizePokeScratch<'info>>,
         wat: [u8; 32],
         payload: Vec<u8>,
         proof_uri: String
@@ -364,7 +364,12 @@ pub struct Initialize<'info> {
 
 /// Owner gate shared by config-mutating instructions.
 #[derive(Accounts)]
-pub struct Owner<'info> {
+/// Owner-gated context, shared by every instruction only the owner may call.
+///
+/// Deliberately *not* named `Owner`: that would shadow the prelude's `Owner`
+/// trait in the type namespace and break `anchor idl build`, whose codegen
+/// emits an unqualified `<T>::owner()`.
+pub struct OwnerOnly<'info> {
     #[account(mut, seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
     pub config: AccountLoader<'info, VerifierConfig>,
     #[account(constraint = authority.key() == config.load()?.owner @ VerifierError::NotOwner)]

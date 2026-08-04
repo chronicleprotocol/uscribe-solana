@@ -98,8 +98,8 @@ proptest! {
         let mut env = Env::new();
         env.validators = gen_validators(8);
         env.init_verifier(env.verifier_owner.pubkey(), bar).unwrap();
-        env.init_val_factory(env.factory_owner.pubkey(), env.offboarder.pubkey()).unwrap();
-        env.init_router_factory(env.factory_owner.pubkey(), env.retargeter.pubkey()).unwrap();
+        env.init_val_factory(env.factory_owner.pubkey()).unwrap();
+        env.init_router_factory(env.factory_owner.pubkey()).unwrap();
         let addrs: Vec<[u8; 20]> = env.validators.iter().map(|v| v.addr).collect();
         env.lift(&addrs).unwrap();
 

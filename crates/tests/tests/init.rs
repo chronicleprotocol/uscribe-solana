@@ -44,7 +44,6 @@ fn val_init_factory_rejects_config_not_owned_by_verifier() {
     env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
     let mut ix = env.init_val_factory_ix(
         env.factory_owner.pubkey(),
-        env.offboarder.pubkey(),
         env.payer.pubkey(),
     );
     // Account 2 is `verifier_config`; the outsider's account is system-owned.
@@ -58,7 +57,6 @@ fn val_init_factory_rejects_non_executable_verifier_program() {
     env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
     let mut ix = env.init_val_factory_ix(
         env.factory_owner.pubkey(),
-        env.offboarder.pubkey(),
         env.payer.pubkey(),
     );
     // Account 1 is `verifier_program`.
@@ -72,7 +70,6 @@ fn val_init_factory_rejects_non_upgrade_authority_payer() {
     env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
     let ix = env.init_val_factory_ix(
         env.factory_owner.pubkey(),
-        env.offboarder.pubkey(),
         env.outsider.pubkey(),
     );
     let outsider = env.outsider.insecure_clone();
@@ -83,11 +80,10 @@ fn val_init_factory_rejects_non_upgrade_authority_payer() {
 fn val_init_factory_binds_verifier_and_roles() {
     let mut env = Env::new();
     env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
-    env.init_val_factory(env.factory_owner.pubkey(), env.offboarder.pubkey())
+    env.init_val_factory(env.factory_owner.pubkey())
         .unwrap();
     let f: uscribe_val_consumer::Factory = env.fetch(&val_factory());
     assert_eq!(f.owner, env.factory_owner.pubkey());
-    assert_eq!(f.offboarder, env.offboarder.pubkey());
     assert_eq!(f.verifier_program, verifier::ID);
     assert_eq!(f.verifier_config, verifier_config());
     assert_eq!(f.count, 0);
@@ -97,10 +93,10 @@ fn val_init_factory_binds_verifier_and_roles() {
 fn val_init_factory_cannot_run_twice() {
     let mut env = Env::new();
     env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
-    env.init_val_factory(env.factory_owner.pubkey(), env.offboarder.pubkey())
+    env.init_val_factory(env.factory_owner.pubkey())
         .unwrap();
     assert_err(
-        env.init_val_factory(env.factory_owner.pubkey(), env.offboarder.pubkey()),
+        env.init_val_factory(env.factory_owner.pubkey()),
         "already in use",
     );
 }
@@ -112,7 +108,6 @@ fn router_init_factory_rejects_non_upgrade_authority_payer() {
     let mut env = Env::new();
     let ix = env.init_router_factory_ix(
         env.factory_owner.pubkey(),
-        env.retargeter.pubkey(),
         env.outsider.pubkey(),
     );
     let outsider = env.outsider.insecure_clone();
@@ -122,21 +117,20 @@ fn router_init_factory_rejects_non_upgrade_authority_payer() {
 #[test]
 fn router_init_factory_records_roles() {
     let mut env = Env::new();
-    env.init_router_factory(env.factory_owner.pubkey(), env.retargeter.pubkey())
+    env.init_router_factory(env.factory_owner.pubkey())
         .unwrap();
     let f: uscribe_val_router::Factory = env.fetch(&router_factory());
     assert_eq!(f.owner, env.factory_owner.pubkey());
-    assert_eq!(f.retargeter, env.retargeter.pubkey());
     assert_eq!(f.count, 0);
 }
 
 #[test]
 fn router_init_factory_cannot_run_twice() {
     let mut env = Env::new();
-    env.init_router_factory(env.factory_owner.pubkey(), env.retargeter.pubkey())
+    env.init_router_factory(env.factory_owner.pubkey())
         .unwrap();
     assert_err(
-        env.init_router_factory(env.factory_owner.pubkey(), env.retargeter.pubkey()),
+        env.init_router_factory(env.factory_owner.pubkey()),
         "already in use",
     );
 }

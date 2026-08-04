@@ -1,4 +1,4 @@
 target/
+*.log
 .test-ledger/
-.test-ledger.log
 .anchor/

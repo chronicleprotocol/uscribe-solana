@@ -7,9 +7,9 @@
 //!   verifier drives pokes with.
 
 use anchor_lang::prelude::*;
-use anchor_lang::solana_program::instruction::{AccountMeta, Instruction};
-use anchor_lang::solana_program::keccak;
-use anchor_lang::solana_program::program::invoke_signed;
+use solana_program::instruction::{AccountMeta, Instruction};
+use solana_program::keccak;
+use solana_program::program::invoke_signed;
 
 /// Anchor discriminator for a consumer's `poke(wat, payload, proof_uri)`
 /// instruction: `sha256("global:poke")[..8]`.
@@ -92,7 +92,7 @@ pub fn chronicle_signed_message(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use anchor_lang::solana_program::hash::hash;
+    use solana_program::hash::hash;
 
     #[test]
     fn poke_discriminator_matches_anchor_preimage() {

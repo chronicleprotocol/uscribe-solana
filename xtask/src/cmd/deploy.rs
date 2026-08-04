@@ -1,5 +1,5 @@
-//! Deployment steps, one command each — the order the runbook walks through.
-//!
+//! Deployment steps
+//! 
 //! Everything here is a *deployment* action: create a multisig, initialize a
 //! program, hand its owner role over. Ongoing management (retargeting routes,
 //! rotating roles later, upgrading programs) is done through Squads' own
@@ -14,7 +14,7 @@ use clap::Args;
 use solana_sdk::instruction::Instruction;
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::{Keypair, Signer};
-use solana_sdk::system_program;
+use solana_sdk_ids::system_program;
 use std::str::FromStr;
 
 use super::{ok, Programs};
@@ -189,7 +189,7 @@ pub fn verifier(rpc: &Rpc, payer: &Keypair, args: VerifierArgs) -> Result<()> {
     rpc.send(
         &[Instruction {
             program_id: programs.verifier,
-            accounts: verifier::accounts::Owner { config, authority: payer.pubkey() }
+            accounts: verifier::accounts::OwnerOnly { config, authority: payer.pubkey() }
                 .to_account_metas(None),
             data: verifier::instruction::Lift { validators: validators.clone() }.data(),
         }],
@@ -203,16 +203,9 @@ pub fn verifier(rpc: &Rpc, payer: &Keypair, args: VerifierArgs) -> Result<()> {
 
 // ── 3. the consumer factory ─────────────────────────────────────────────────
 
-#[derive(Args)]
-pub struct ConsumerArgs {
-    /// May retire feeds — deliberately a different key from the owner.
-    #[arg(long, env = "OFFBOARDER")]
-    offboarder: String,
-}
-
 /// `init_factory`, binding the consumer to the deployed verifier. Owner starts
 /// as the deployer; hand it over with `set-owner`.
-pub fn consumer(rpc: &Rpc, payer: &Keypair, args: ConsumerArgs) -> Result<()> {
+pub fn consumer(rpc: &Rpc, payer: &Keypair) -> Result<()> {
     let programs = Programs::load()?;
     let factory = chain::val_factory(&programs.val);
     if rpc.exists(&factory) {
@@ -237,30 +230,22 @@ pub fn consumer(rpc: &Rpc, payer: &Keypair, args: ConsumerArgs) -> Result<()> {
             .to_account_metas(None),
             data: uscribe_val_consumer::instruction::InitFactory {
                 owner: payer.pubkey(),
-                offboarder: Pubkey::from_str(&args.offboarder)?,
             }
             .data(),
         }],
         payer,
         &[],
     )?;
-    ok("val.init_factory (owner = deployer, offboarder as given)");
+    ok("val.init_factory (owner = deployer; minting is permissionless)");
     println!("  factory   {factory}");
     Ok(())
 }
 
 // ── 4. the router factory ───────────────────────────────────────────────────
 
-#[derive(Args)]
-pub struct RouterArgs {
-    /// May flip live routes — deliberately a different key from the owner.
-    #[arg(long, env = "RETARGETER")]
-    retargeter: String,
-}
-
 /// `init_factory` for the route factory. Owner starts as the deployer; hand it
 /// over with `set-owner`.
-pub fn router(rpc: &Rpc, payer: &Keypair, args: RouterArgs) -> Result<()> {
+pub fn router(rpc: &Rpc, payer: &Keypair) -> Result<()> {
     let programs = Programs::load()?;
     let factory = chain::router_factory(&programs.router);
     if rpc.exists(&factory) {
@@ -282,14 +267,13 @@ pub fn router(rpc: &Rpc, payer: &Keypair, args: RouterArgs) -> Result<()> {
             .to_account_metas(None),
             data: uscribe_val_router::instruction::InitFactory {
                 owner: payer.pubkey(),
-                retargeter: Pubkey::from_str(&args.retargeter)?,
             }
             .data(),
         }],
         payer,
         &[],
     )?;
-    ok("router.init_factory (owner = deployer, retargeter as given)");
+    ok("router.init_factory (owner = deployer; minting is permissionless)");
     println!("  factory   {factory}");
     Ok(())
 }
@@ -316,7 +300,7 @@ pub fn set_owner(rpc: &Rpc, payer: &Keypair, args: SetOwnerArgs) -> Result<()> {
     let ix = match args.program.as_str() {
         "verifier" => Instruction {
             program_id: programs.verifier,
-            accounts: verifier::accounts::Owner {
+            accounts: verifier::accounts::OwnerOnly {
                 config: chain::verifier_config(&programs.verifier),
                 authority: payer.pubkey(),
             }
@@ -384,7 +368,6 @@ pub fn status(rpc: &Rpc) -> Result<()> {
     if rpc.exists(&factory) {
         let f: uscribe_val_consumer::Factory = rpc.fetch(&factory)?;
         println!("  consumer owner      {}", f.owner);
-        println!("  consumer offboarder {}", f.offboarder);
         println!("  feeds created       {}", f.count);
     } else {
         println!("  consumer factory    not initialized");
@@ -394,7 +377,6 @@ pub fn status(rpc: &Rpc) -> Result<()> {
     if rpc.exists(&router_factory) {
         let f: uscribe_val_router::Factory = rpc.fetch(&router_factory)?;
         println!("  router owner        {}", f.owner);
-        println!("  router retargeter   {}", f.retargeter);
         println!("  routes created      {}", f.count);
     } else {
         println!("  router factory      not initialized");

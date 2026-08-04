@@ -1,6 +1,6 @@
 //! Verifier Tests
 
-use anchor_lang::solana_program::keccak;
+use solana_program::keccak;
 use solana_sdk::signature::{Keypair, Signer};
 use uscribe_tests::*;
 
@@ -184,7 +184,7 @@ fn verify_rejects_signature_over_different_message() {
 
 #[test]
 fn verify_rejects_signature_has_invalid_recovery_id() {
-    let mut env = Env::bootstrapped();
+    let env = Env::bootstrapped();
     let d = digest("some chronicle message");
     for v in [26u8, 29] {
         let mut sig = env.validators[0].sign(&d);

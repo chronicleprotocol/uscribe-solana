@@ -1,7 +1,7 @@
 [package]
 name = "uscribe-tests"
 version = "0.1.0"
-description = "LiteSVM program test suite (run `./build.sh` first — tests load target/deploy/*.so)"
+description = "LiteSVM program test suite (run `cargo xtask test`, which builds the v0 artifacts first)"
 edition = "2021"
 publish = false
 
@@ -9,12 +9,17 @@ publish = false
 name = "uscribe_tests"
 
 [dependencies]
-anchor-lang = "0.31.0"
+anchor-lang = "1.1.2"
+solana-commitment-config = "3"
+solana-compute-budget-interface = "3"
+solana-sdk-ids = "3"
+solana-loader-v3-interface = { version = "3", features = ["bincode"] }
+solana-program = "3"
 bincode = "1"
 base64 = "0.22"
 k256 = { version = "0.13", features = ["ecdsa"] }
-litesvm = "0.6"
-solana-sdk = "2"
+litesvm = "0.13"
+solana-sdk = "3"
 
 verifier = { path = "../../programs/verifier", features = ["no-entrypoint"] }
 uscribe-val-consumer = { path = "../../programs/consumers/val", features = ["no-entrypoint"] }

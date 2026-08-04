@@ -24,8 +24,8 @@ fn poke_scratch_with_256_signatures_at_max_bar() {
     env.validators = gen_validators(256);
 
     env.init_verifier(env.verifier_owner.pubkey(), 255).unwrap();
-    env.init_val_factory(env.factory_owner.pubkey(), env.offboarder.pubkey()).unwrap();
-    env.init_router_factory(env.factory_owner.pubkey(), env.retargeter.pubkey()).unwrap();
+    env.init_val_factory(env.factory_owner.pubkey()).unwrap();
+    env.init_router_factory(env.factory_owner.pubkey()).unwrap();
 
     // Lift all 256 validators in transaction-sized batches.
     let addrs: Vec<[u8; 20]> = env.validators.iter().map(|v| v.addr).collect();

@@ -2,14 +2,14 @@
 //! counterparts of what the programs and the test harness already do, aimed
 //! at a live cluster.
 
-use anchor_lang::solana_program::keccak;
+use solana_program::keccak;
 use anchor_lang::{InstructionData, ToAccountMetas};
 use anyhow::Result;
 use k256::ecdsa::{RecoveryId, SigningKey};
 use solana_sdk::instruction::Instruction;
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::{Keypair, Signer};
-use solana_sdk::system_program;
+use solana_sdk_ids::system_program;
 use verifier::verify::EcdsaData;
 
 use crate::rpc::Rpc;

@@ -8,14 +8,14 @@
 //! 2.x stack, so the one instruction we need is mirrored from the official SDK:
 //! an Anchor discriminator (`sha256("global:<name>")[..8]`) plus Borsh args.
 
-use anchor_lang::solana_program::hash::hash;
+use solana_program::hash::hash;
 use anyhow::{bail, Result};
 use solana_sdk::instruction::{AccountMeta, Instruction};
 use solana_sdk::pubkey::Pubkey;
-use solana_sdk::system_program;
+use solana_sdk_ids::system_program;
 
 /// Squads v4 — the same address on mainnet, devnet and the local validator
-/// (localnet.sh clones it from mainnet).
+/// (`cargo xtask localnet` clones it from mainnet).
 pub const SQUADS_PROGRAM_ID: Pubkey =
     solana_sdk::pubkey!("SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf");
 
@@ -107,7 +107,7 @@ pub fn multisig_create_v2(
 mod tests {
     use super::*;
 
-    /// The program-config PDA is a protocol constant — `scripts/localnet.sh`
+    /// The program-config PDA is a protocol constant — `cargo xtask localnet`
     /// hardcodes it to avoid needing a client just to start a validator, so
     /// pin the derivation against that value.
     #[test]

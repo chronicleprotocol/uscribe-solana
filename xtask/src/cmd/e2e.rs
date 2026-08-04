@@ -13,8 +13,8 @@ use anyhow::{bail, Result};
 use clap::Args as ClapArgs;
 use solana_sdk::instruction::Instruction;
 use solana_sdk::signature::{Keypair, Signer};
-use solana_sdk::system_program;
-use uscribe_val_reader::{parse_route, read_val_age};
+use solana_sdk_ids::system_program;
+use uscribe_val_reader::parse;
 
 use super::{ok, Programs};
 use crate::chain;
@@ -49,9 +49,9 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     println!("  uscribe_val_router    {}", programs.router);
 
     let owner = Keypair::new();
-    let offboarder = Keypair::new();
-    let retargeter = Keypair::new();
-    for key in [&owner, &offboarder, &retargeter] {
+    // Minting is permissionless, so a key with no role at all mints below.
+    let anyone = Keypair::new();
+    for key in [&owner, &anyone] {
         rpc.airdrop(&key.pubkey(), 5.0)?;
     }
 
@@ -95,14 +95,13 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
             .to_account_metas(None),
             data: uscribe_val_consumer::instruction::InitFactory {
                 owner: owner.pubkey(),
-                offboarder: offboarder.pubkey(),
             }
             .data(),
         }],
         deployer,
         &[],
     )?;
-    ok("val.init_factory (owner + offboarder are distinct roles)");
+    ok("val.init_factory (owner governs; minting is permissionless)");
 
     rpc.send(
         &[Instruction {
@@ -117,14 +116,13 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
             .to_account_metas(None),
             data: uscribe_val_router::instruction::InitFactory {
                 owner: owner.pubkey(),
-                retargeter: retargeter.pubkey(),
             }
             .data(),
         }],
         deployer,
         &[],
     )?;
-    ok("router.init_factory (owner + retargeter are distinct roles)");
+    ok("router.init_factory (owner governs; minting is permissionless)");
 
     // ══ 2. lift a validator ═════════════════════════════════════════════════
     println!("\n[2] Lifting a validator…");
@@ -132,7 +130,7 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     rpc.send(
         &[Instruction {
             program_id: programs.verifier,
-            accounts: verifier::accounts::Owner {
+            accounts: verifier::accounts::OwnerOnly {
                 config: verifier_config,
                 authority: deployer.pubkey(),
             }
@@ -162,16 +160,16 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
                 accounts: uscribe_val_consumer::accounts::Create {
                     factory: chain::val_factory(&programs.val),
                     child,
-                    authority: owner.pubkey(),
+                    payer: anyone.pubkey(),
                     system_program: system_program::ID,
                 }
                 .to_account_metas(None),
                 data: uscribe_val_consumer::instruction::Create { name: name.to_string() }.data(),
             }],
-            &owner,
+            &anyone,
             &[],
         )?;
-        ok(&format!("feed \"{name}\" created at {child}"));
+        ok(&format!("feed \"{name}\" minted by a roleless key at {child}"));
     }
 
     rpc.send(
@@ -180,15 +178,15 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
             accounts: uscribe_val_router::accounts::Create {
                 factory: chain::router_factory(&programs.router),
                 route,
-                target_program: programs.val,
-                target_store: store,
-                authority: owner.pubkey(),
+                consumer_program: programs.val,
+                consumer_store: store,
+                payer: anyone.pubkey(),
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
             data: uscribe_val_router::instruction::Create { wat }.data(),
         }],
-        &owner,
+        &anyone,
         &[],
     )?;
     let route_account: uscribe_val_router::Route = rpc.fetch(&route)?;
@@ -234,9 +232,9 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     println!("\n[5] Reading the feed…");
     let route_data = rpc.account_data(&route)?;
     let parsed =
-        parse_route(&route_data, &programs.router).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        parse::route(&route_data, &programs.router).map_err(|e| anyhow::anyhow!("{e:?}"))?;
     let store_account = rpc.client.get_account(&parsed.store)?;
-    let value = read_val_age(&store_account.data, &store_account.owner, &parsed.program)
+    let value = parse::store(&store_account.data, &store_account.owner, &parsed.program)
         .map_err(|e| anyhow::anyhow!("{e:?}"))?;
     check!(
         value.val == expected_val && value.age == age,
@@ -255,7 +253,7 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
         accounts: uscribe_val_consumer::accounts::Offboard {
             factory: chain::val_factory(&programs.val),
             store: store2,
-            authority: offboarder.pubkey(),
+            authority: owner.pubkey(),
         }
         .to_account_metas(None),
         data: if onboard {
@@ -265,11 +263,11 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
         },
     };
 
-    rpc.send(&[role_ix(false)], &offboarder, &[])?;
+    rpc.send(&[role_ix(false)], &owner, &[])?;
     let off: uscribe_val_consumer::ValStore = rpc.fetch(&store2)?;
     check!(
         off.offboarded && off.val == 0 && off.age == 0,
-        "feed offboarded: val/age zeroed, marked un-pokable"
+        "owner offboarded the feed: val/age zeroed, marked un-pokable"
     );
 
     let poke_second = |sigs: Vec<verifier::verify::EcdsaData>| {
@@ -290,7 +288,7 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
         "poking an offboarded feed is rejected"
     );
 
-    rpc.send(&[role_ix(true)], &offboarder, &[])?;
+    rpc.send(&[role_ix(true)], &owner, &[])?;
     poke_second(sigs2)?;
     let back: uscribe_val_consumer::ValStore = rpc.fetch(&store2)?;
     check!(

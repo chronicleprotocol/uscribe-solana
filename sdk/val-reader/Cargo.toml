@@ -9,11 +9,12 @@ crate-type = ["lib"]
 name = "uscribe_val_reader"
 
 [dependencies]
-solana-program = "2"
+solana-program = "3"
 
 # Layout-pinning tests only; integrators never pull these.
 [dev-dependencies]
+borsh = "1"
 proptest = "1"
-anchor-lang = "0.31.0"
+anchor-lang = "1.1.2"
 uscribe_val_router = { path = "../../programs/consumers/val/router", features = ["no-entrypoint"] }
 uscribe-val-consumer = { path = "../../programs/consumers/val", features = ["no-entrypoint"] }

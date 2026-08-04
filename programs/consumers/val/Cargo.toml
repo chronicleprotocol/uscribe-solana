@@ -20,7 +20,9 @@ custom-heap = []
 custom-panic = []
 
 [dependencies]
-anchor-lang = "0.31.0"
+anchor-lang = "1.1.2"
+solana-sdk-ids = "3"
+solana-program = "3"
 consumer-interface = { path = "../../../crates/consumer-interface" }
 
 [lints.rust]

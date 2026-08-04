@@ -7,7 +7,7 @@ A sanity-check of this design against the incumbent Solana oracles; how they wri
 | | uScribe (this repo) | Chainlink Data Feeds | Pyth (pull) | Chainlink Data Streams |
 |---|---|---|---|---|
 | Update model | anyone relays a validator-signed message; the verifier checks sigs on-chain, CPIs the consumer | push: OCR2 DON writes feed accounts on deviation/heartbeat | pull: anyone posts a Wormhole-signed update, receiver program verifies | pull: fetch signed report off-chain, `verify` CPI on-chain |
-| Trust verified on-chain? | yes — `secp256k1_recover` vs the validator registry, `bar` threshold | no — trusts the writer key the DON controls | yes — Wormhole guardian signatures | yes — DON signatures, `> f` threshold |
+| Trust verified on-chain? | yes — `secp256k1_recover` vs the validator registry, `bar` threshold | yes — OCR2 `transmit` verifies exactly f+1 DON sigs on-chain; the store below trusts the aggregator PDA | yes — Wormhole guardian signatures | yes — DON signatures, `> f` threshold |
 | Feed identity | route PDA `["route", index]`, stable across data-model migrations | feed account address (no proxy layer on Solana) | 32-byte feed id, `PriceUpdateV2` account chosen by the consumer | 32-byte feed id inside the report |
 | Value type | `val u128`, 18-decimal fixed | `answer i128` × `10^decimals` (`decimals u8`, typically 8) | `price i64` + `exponent i32` + confidence `conf u64` | 18-decimal int values (`benchmark_price`, `bid`, `ask`) |
 | Timestamp | `age u64` unix s, validator-signed, strictly increasing | `timestamp u32` unix s + `slot u64` | `publish_time i64` | `valid_from_timestamp` / `expires_at` |
@@ -17,9 +17,11 @@ A sanity-check of this design against the incumbent Solana oracles; how they wri
 
 Architecturally the closest Chainlink relative to uScribe is **Data Streams**
 (signed reports verified on-chain), not the push feeds — and notably that is
-the flavor production money picked on Solana (see Kamino below). The push-feed
-comparison mostly highlights the difference: their consumers trust a writer
-key; ours re-verify validator signatures on every poke.
+the flavor production money picked on Solana (see Kamino below). Push feeds do
+verify f+1 DON signatures on-chain too (in OCR2 `transmit`), but only an
+allowlisted transmitter may submit, and the report hash is SHA-256 (not
+EVM-compatible); ours is permissionless relay with an EVM-identical keccak
+digest.
 
 ## Consumer interface
 
@@ -27,14 +29,14 @@ key; ours re-verify validator signatures on every poke.
 |---|---|---|---|
 | Read style | zero-CPI direct parse (or CPI getter) | zero-CPI direct parse (v1 was CPI, since abandoned) | zero-CPI: Anchor-deserialize `PriceUpdateV2` |
 | Accounts per read | 2 (route + store) | 1 (feed) | 1 (price update) |
-| SDK call | [`read_feed_direct(route, store, &wat)`](../sdk/val-reader/src/lib.rs) | [`v2::read_feed_v2(data, owner)`](https://github.com/smartcontractkit/chainlink-solana/blob/develop/sdk/chainlink-solana/src/lib.rs) → `.latest_round_data()` | [`get_price_no_older_than(...)`](https://github.com/pyth-network/pyth-crosschain/blob/main/target_chains/solana/pyth_solana_receiver_sdk/src/price_update.rs) |
+| SDK call | [`read(route, store, &wat)`](../sdk/val-reader/src/lib.rs) | [`v2::read_feed_v2(data, owner)`](https://github.com/smartcontractkit/chainlink-solana/blob/develop/sdk/chainlink-solana/src/lib.rs) → `.latest_round_data()` | [`get_price_no_older_than(...)`](https://github.com/pyth-network/pyth-crosschain/blob/main/target_chains/solana/pyth_solana_receiver_sdk/src/price_update.rs) |
 | Layout contract | val/age prefix (`wat ++ val u128 ++ age u64`), survives migrations | full `Transmissions` layout (crate-private, "don't parse yourself") | full `PriceUpdateV2` layout via SDK |
 | Return | `ValueAge { val: u128, age: u64 }` | `Round { round_id: u32, slot: u64, timestamp: u32, answer: i128 }` | `Price { price: i64, conf: u64, exponent: i32, publish_time: i64 }` |
 | History | latest only | ring buffer, `round_data(round_id)` | latest posted update per account |
 
 The ecosystem convention is **zero-CPI direct account reads** — Chainlink
 moved off its CPI interface for exactly this reason (compute cost, account
-plumbing), and Pyth never had one. Our `read_feed_direct` matches the
+plumbing), and Pyth never had one. Our `read` matches the
 convention; the extra route account is the price of migration-proof identity,
 which neither incumbent offers on Solana.
 
@@ -82,7 +84,7 @@ a governance write to that config plus a new enum arm.
 ## What this validates (and implies) for our design
 
 1. **Zero-CPI direct reads are the right call.** Both incumbents converged on
-   it; our val/age prefix + `read_feed_direct` matches, and the
+   it; our val/age prefix + `read` matches, and the
    prefix-not-layout contract means we survive migrations where their parsers
    would break.
 2. **Reader-side staleness is standard.** Every protocol above enforces its
@@ -90,7 +92,7 @@ a governance write to that config plus a new enum arm.
    their checks consume. No need for enforcement on our side.
 3. **The integration target is one enum arm.** A uScribe integration lands as
    `OracleSource::Chronicle` in a Drift/MarginFi/klend-style adapter: two
-   accounts, `read_feed_direct`, feed the returned `age` into their existing
+   accounts, `read`, feed the returned `age` into their existing
    staleness check. A worked example PR against one of these adapters is the
    most persuasive adoption artifact we could produce.
 4. **Verify-on-chain is where the market went.** Kamino chose Chainlink's

@@ -1,6 +1,6 @@
 use anchor_lang::prelude::*;
-use anchor_lang::solana_program::keccak;
-use anchor_lang::solana_program::secp256k1_recover::secp256k1_recover;
+use solana_program::keccak;
+use solana_program::secp256k1_recover::secp256k1_recover;
 
 use crate::{ VerifierConfig, VerifierError };
 

@@ -1,5 +1,5 @@
 {
-  "_comment": "MOCK validators for local testing only \u2014 NOT real keys. secp256k1 (EVM) keypairs; slot = address[0] (verifier index). Consumed by scripts/mock_validators.py.",
+  "_comment": "MOCK validators for local testing only \u2014 NOT real keys. secp256k1 (EVM) keypairs; slot = address[0] (the verifier's registry index, so no two may share a first byte). Usable directly as `uscribe-ops init-verifier --validators-file fixtures/mock_validators.json`.",
   "validators": [
     {
       "slot": 186,
