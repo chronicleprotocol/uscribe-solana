@@ -2,11 +2,11 @@
 #
 # End-to-end local harness: build + deploy all programs onto a fresh local
 # validator (with Squads v4 cloned from mainnet), wire governance, and run the
-# poke / read / upgrade tests in scripts/e2e.ts.
+# poke / read / upgrade tests (`uscribe-ops e2e`).
 #
 # Usage:  ./scripts/localnet.sh
-# Requires: solana 1.18+/Agave, anchor 0.31, node/yarn, and internet access once
-#           (to clone the Squads v4 program from mainnet-beta).
+# Requires: solana/Agave, anchor 0.31 (for the IDLs), a Rust toolchain, and
+#           internet access once (to clone the Squads v4 program from mainnet).
 
 set -euo pipefail
 
@@ -29,9 +29,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo ">> [0/6] installing node deps"
-yarn install --silent
-
 echo ">> [1/6] syncing program ids to deploy keypairs + building"
 # Cap cargo parallelism: a whole-workspace `anchor build` (lto="fat", codegen-units=1
 # across 3 programs at once) exhausts RAM on modest machines. We instead build each
@@ -48,9 +45,11 @@ done
 
 nice -n 10 "$REPO/build.sh"      # the deployable per-program .so
 
-echo ">> [2/6] resolving Squads program-config PDA"
-PROGRAM_CONFIG="$(node -e 'console.log(require("@sqds/multisig").getProgramConfigPda({})[0].toBase58())')"
-echo "   squads program-config: $PROGRAM_CONFIG"
+echo ">> [2/6] building the ops binary"
+cargo build -p uscribe-ops --release
+OPS="$REPO/target/release/uscribe-ops"
+# Squads' program-config PDA is a protocol constant: ["multisig","program_config"].
+PROGRAM_CONFIG="BSTq9w3kZwNwpBXJEvTZz2G9ZTNyKBvoSeXMvwb4cNZr"
 
 echo ">> [3/6] starting local validator (cloning Squads v4 from mainnet)"
 rm -rf "$LEDGER"
@@ -82,6 +81,6 @@ for NAME in verifier uscribe_val_consumer uscribe_val_router; do
 done
 
 echo ">> [5/6] running e2e (governance + poke + upgrade)"
-yarn e2e
+"$OPS" e2e
 
 echo ">> [6/6] done"

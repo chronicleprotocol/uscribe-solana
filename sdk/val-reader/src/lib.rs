@@ -58,7 +58,7 @@ pub const AGE_OFFSET: usize = 56;
 /// Minimum length of a conforming store account.
 pub const PREFIX_END: usize = 64;
 
-/// A route — the active consumer `(program, store)` for a `(wat, index)`.
+/// A route, the active consumer `(program, store)` for a `(wat, index)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Route {
     pub wat: [u8; 32],

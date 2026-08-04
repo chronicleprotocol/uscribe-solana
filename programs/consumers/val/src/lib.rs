@@ -19,7 +19,9 @@ declare_id!("3nnkzydQABD7cWKiqzT4t1cRJTzJrY2SMyi3Vjjbc73h");
 ///     - `offboarder` - consumer offboarder, governs retirement of consumers.
 ///
 /// After validating a poke the verifier CPIs `poke` on a child, signed as its
-/// config PDA; the child checks caller == verifier and wat == expected.
+/// config PDA; the child checks caller == verifier and wat == expected. All pokes
+/// must have monotonically increasing age, and the child stores the latest
+/// `(val, age)` and proof URI.
 /// Reads are public getters.
 ///
 /// author Chronicle Labs, Inc
@@ -35,8 +37,9 @@ pub mod uscribe_val_consumer {
     ///
     /// The verifier is supplied as **accounts, not a hardcoded id**; both keys
     /// are recorded and added to every consumer.
-    /// The factory's owner governs the creation of new consumers.
-    /// The factory's offboarder governs the retirement of consumers.
+    ///
+    /// `owner`: The factory owner, governs creation of new consumers.
+    /// `offboarder`: The factory offboarder, governs retirement of consumers.
     pub fn init_factory(
         ctx: Context<InitFactory>,
         owner: Pubkey,
@@ -58,6 +61,8 @@ pub mod uscribe_val_consumer {
     // Role Management
 
     /// Hands the factory to a new owner. Only callable by the owner.
+    ///
+    /// `new_owner`: The new factory owner.
     pub fn set_owner(ctx: Context<SetOwner>, new_owner: Pubkey) -> Result<()> {
         let f = &mut ctx.accounts.factory;
         emit!(OwnerUpdated { old_owner: f.owner, new_owner });
@@ -66,6 +71,8 @@ pub mod uscribe_val_consumer {
     }
 
     /// Hands the offboard role to a new key. Only callable by the offboarder.
+    ///
+    /// `new_offboarder`: The new factory offboarder.
     pub fn set_offboarder(ctx: Context<SetOffboarder>, new_offboarder: Pubkey) -> Result<()> {
         let f: &mut Account<'_, Factory> = &mut ctx.accounts.factory;
         emit!(OffboarderUpdated { old_offboarder: f.offboarder, new_offboarder });
@@ -108,12 +115,16 @@ pub mod uscribe_val_consumer {
     /// Mints a new child feed named `name` at `["val", index]`, the factory
     /// counter makes many feeds per wat possible. `wat = keccak256(name)``.
     /// Only callable by the factory owner.
+    ///
+    /// `name`: The human-readable feed name, max 128 bytes. The
+    ///         `wat` is derived as `keccak256(name)`.
     pub fn create(ctx: Context<Create>, name: String) -> Result<()> {
         require!(!name.is_empty() && name.len() <= MAX_NAME, ValError::BadName);
         let wat = keccak::hash(name.as_bytes()).to_bytes();
         let verifier_program = ctx.accounts.factory.verifier_program;
         let verifier_config = ctx.accounts.factory.verifier_config;
         let index = ctx.accounts.factory.count;
+
         // Increment the factory counter for the next child.
         ctx.accounts.factory.count = index.checked_add(1).unwrap();
 
@@ -141,12 +152,14 @@ pub mod uscribe_val_consumer {
     }
 
     //------------------------------------------------------------------------------
-    // Poke 
+    // Poke
 
     /// Handles a verified poke forwarded by the verifier. The signed `payload`
     /// is uScribe's `abi.encode(PokeData { uint48 age, uint128 val })`; two
     /// left-padded 32-byte words. `val` is stored as-is (an 18-decimal
     /// `u128`, [`ValStore::DECIMALS`]); `age` must be strictly increasing.
+    ///
+    /// `args`: The poke arguments, including the `wat`, `payload`, and `proof_uri`.
     pub fn poke(ctx: Context<Poke>, args: PokeArgs) -> Result<()> {
         // Borsh encodes a struct as its fields back-to-back, so taking the
         // shared `PokeArgs` is byte-identical to separate arguments.

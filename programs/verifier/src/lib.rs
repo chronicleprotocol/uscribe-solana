@@ -14,7 +14,7 @@ declare_id!("Dnq2YmsdACNnCgyXgVtgwaDvgffTt68sgEKVue2XsgPY");
 /// # Verifier: global config + poke entrypoint (uscribe)
 ///
 /// The global verifier config holds the validator set and signature
-/// threshold (`bar`). Poking is performed via a scratch flow
+/// threshold (`bar`). Poking is performed via a temporary PDA flow
 /// allowing a single poke to be performed over several transactions.
 /// Finalizing a poke emits the `proof_uri` and CPIs the consumer,
 /// signed as the config PDA; the payload is opaque to the verifier.
@@ -23,6 +23,18 @@ declare_id!("Dnq2YmsdACNnCgyXgVtgwaDvgffTt68sgEKVue2XsgPY");
 /// to a consumer using a signed CPI. The `consumer_interface` crate
 /// defines the `poke` interface and the `chronicle_signed_message`
 /// digest scheme.
+/// 
+/// Consumers MUST implement application specific logic to prevent
+/// replayability issues. uScribe only verifies that the respective
+/// validators attested to the payload at some point in time, ie
+/// uScribe performs a stateless signature verification.
+///
+/// Note that this requires the payload to contain sufficient data for
+/// the consumer logic to protect against replayability issues.
+///
+/// Protections against replayability issues MAY be including a nonce
+/// in the payload or only accepting payloads with strictly
+/// monotonically increasing timestamps.
 ///
 /// Roles:
 ///     - `owner` - governs the validator set and `bar`.
@@ -39,9 +51,8 @@ pub mod verifier {
     /// Bootstraps the config with its owner. Only callable by the program
     /// upgrade authority.
     ///
-    /// `bar` is required at init: verification demands exactly `bar`
-    /// signatures, so a zero bar would verify any message with an empty
-    /// signature list.
+    /// `owner`: The address with the authority to lift/drop validators and change `bar`.
+    /// `bar`: The number of distinct validators required to verify a message.
     pub fn initialize(ctx: Context<Initialize>, owner: Pubkey, bar: u8) -> Result<()> {
         require!(bar != 0, VerifierError::InvalidBar);
         let mut cfg = ctx.accounts.config.load_init()?;
@@ -56,6 +67,9 @@ pub mod verifier {
     // Role Management
 
     /// Hands the config to a new owner. Only callable by the owner.
+    /// 
+    /// `new_owner`: The new address with the authority to lift/drop
+    ///  validators and change `bar`.
     pub fn set_owner(ctx: Context<Owner>, new_owner: Pubkey) -> Result<()> {
         let mut cfg = ctx.accounts.config.load_mut()?;
         // Only emit if the owner value has changed (idempotent).
@@ -70,6 +84,9 @@ pub mod verifier {
     // Validator Management
 
     /// Lifts validators into the registry. Only callable by the owner.
+    /// 
+    /// `validators`: The ethereum addresses of the validators to lift. Each address is
+    ///  indexed by its first byte, which is used as the validator id.
     pub fn lift(ctx: Context<Owner>, validators: Vec<[u8; 20]>) -> Result<()> {
         let mut cfg = ctx.accounts.config.load_mut()?;
         let mut changed = false;
@@ -93,6 +110,9 @@ pub mod verifier {
     }
 
     /// Drops validators by id. Only callable by the owner.
+    /// 
+    /// `ids`: The ids of the validators to drop, which are the first bytes
+    ///  of their ethereum addresses.
     pub fn drop(ctx: Context<Owner>, ids: Vec<u8>) -> Result<()> {
         let mut cfg = ctx.accounts.config.load_mut()?;
         let mut changed = false;
@@ -113,6 +133,8 @@ pub mod verifier {
     }
 
     /// Updates `bar`. Only callable by the owner.
+    /// 
+    /// `bar`: The number of distinct validators required to verify a message.
     pub fn set_bar(ctx: Context<Owner>, bar: u8) -> Result<()> {
         require!(bar != 0, VerifierError::InvalidBar);
         let mut cfg = ctx.accounts.config.load_mut()?;
@@ -149,6 +171,8 @@ pub mod verifier {
     /// seeded by `(digest, payer)`, so scratches never collide and only the
     /// opener can accumulate into, finalize, or close theirs. The payer funds
     /// the rent and is refunded when it closes.
+    /// 
+    /// `digest`: The digest to accumulate signatures for.
     pub fn open_poke_scratch(ctx: Context<OpenPokeScratch>, digest: [u8; 32]) -> Result<()> {
         let cfg = ctx.accounts.config.load()?;
         let scratch = &mut ctx.accounts.scratch;
@@ -162,8 +186,9 @@ pub mod verifier {
     }
 
     /// Verifies `sigs` against the scratch's digest and records their signers.
-    /// Only callable by the scratch's opener. ~12 signatures fit per
-    /// transaction; raise the compute budget for more than ~7 (25k CU each).
+    /// Only callable by the scratch's opener. 
+    /// 
+    /// `sigs`: The ECDSA signatures to verify and accumulate.
     pub fn accumulate_poke_scratch(
         ctx: Context<AccumulatePokeScratch>,
         sigs: Vec<EcdsaData>
@@ -201,18 +226,23 @@ pub mod verifier {
     /// and CPIs `poke` on the named consumer.
     /// Only callable by the scratch's opener; the scratch is closed and its rent
     /// refunded to them.
+    /// 
+    /// `wat`: The wat of the message to poke, (should match the receiving consumers configured wat)
+    /// `payload`: The payload of the message to poke, opaque to the verifier.
+    /// `proof_uri`: The URI of the proof to poke, opaque to the verifier.
     pub fn finalize_poke_scratch<'info>(
         ctx: Context<'_, '_, '_, 'info, FinalizePokeScratch<'info>>,
         wat: [u8; 32],
         payload: Vec<u8>,
         proof_uri: String
     ) -> Result<()> {
+        // Compute the digest of the message to poke.
         let digest = chronicle_signed_message(&scheme_ecdsa(), &wat, &payload, &proof_uri);
 
         let bump = {
             let cfg = ctx.accounts.config.load()?;
             let scratch = &ctx.accounts.scratch;
-            // The scratch must be for this exact message and current registry.
+            // The scratch must be for this exact message and current registry configuration.
             require!(scratch.digest == digest, VerifierError::ScratchDigestMismatch);
             require!(scratch.epoch == cfg.epoch(), VerifierError::StaleScratch);
             require!((scratch.count as usize) >= (cfg.bar as usize), VerifierError::BarNotReached);
@@ -225,7 +255,8 @@ pub mod verifier {
             consumer_program: ctx.accounts.consumer_program.key(),
             consumer_store: ctx.accounts.consumer_store.key(),
         });
-
+        
+        // Poke the consumer with the verified message, signed by the config PDA.
         let seeds: &[&[u8]] = &[VerifierConfig::SEED, &[bump]];
         cpi_poke(
             ctx.accounts.consumer_program.to_account_info(),
@@ -243,6 +274,7 @@ pub mod verifier {
     pub fn close_poke_scratch(_ctx: Context<ClosePokeScratch>) -> Result<()> {
         Ok(())
     }
+
 }
 
 //------------------------------------------------------------------------------
@@ -400,7 +432,7 @@ pub struct FinalizePokeScratch<'info> {
     pub consumer_store: UncheckedAccount<'info>,
 }
 
-/// Read-only proof check — permissionless, so any program can CPI it. The
+/// Read-only proof check, permissionless, so any program can CPI it. The
 /// scratch self-validates against its stored `(digest, payer)`.
 #[derive(Accounts)]
 pub struct VerifyPokeScratch<'info> {

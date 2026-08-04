@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 #
-# Stand up a full local deployment and regenerate the chronicles configs for
-# local/solana-local:
+# Stand up a full local deployment, following docs/Deployment.md:
 #
 #   build .so → start validator (Squads cloned from mainnet) → deploy the three
-#   programs → run scripts/init-local.ts (two multisigs, ETH/USD feed + route,
-#   ownership handover, upgrade-authority transfer, write chronicles JSON) →
-#   fund the governance vault so `chro-sol gov hc` passes.
+#   programs → create GOV + DEV multisigs → initialize verifier/consumer/router
+#   → hand the owner roles and upgrade authorities over → fund the gov vault.
+#
+# Feeds, routes and chronicles configs are NOT created here: those are
+# governance actions, done through Squads (see docs/Deployment.md).
 #
 # The validator is left RUNNING in the foreground (ctrl-c to stop). Run
 # chro-sol from another terminal:
@@ -15,7 +16,7 @@
 # Usage:  ./scripts/localnet-init.sh              # full run
 #         SKIP_BUILD=1 ./scripts/localnet-init.sh # reuse existing target/deploy/*.so
 #
-# Requires: solana 4.x/Agave, anchor 0.31, node/yarn, and internet (once) to
+# Requires: solana 4.x/Agave, anchor 0.31, a Rust toolchain, and internet (once) to
 # clone Squads v4 from mainnet-beta.
 
 set -euo pipefail
@@ -40,7 +41,6 @@ cleanup() {
 trap cleanup EXIT
 
 echo ">> [0/5] node deps"
-yarn install --silent
 
 if [[ -z "${SKIP_BUILD:-}" ]]; then
   echo ">> [1/5] building program .so (SBPF v3)"
@@ -55,7 +55,8 @@ else
 fi
 
 echo ">> [2/5] starting validator (cloning Squads v4 from mainnet)"
-PROGRAM_CONFIG="$(node -e 'console.log(require("@sqds/multisig").getProgramConfigPda({})[0].toBase58())')"
+# Squads' program-config PDA is a protocol constant: ["multisig","program_config"].
+PROGRAM_CONFIG="BSTq9w3kZwNwpBXJEvTZz2G9ZTNyKBvoSeXMvwb4cNZr"
 rm -rf "$LEDGER"
 solana-test-validator --reset --ledger "$LEDGER" \
   --url "$MAINNET" \
@@ -79,25 +80,46 @@ for NAME in verifier uscribe_val_consumer uscribe_val_router; do
   solana program deploy "target/deploy/$NAME.so" --program-id "target/deploy/$NAME-keypair.json" >/dev/null
 done
 
-echo ">> [4/5] bootstrap + chronicles (init-local.ts)"
-RPC_URL="$RPC" OUT_DIR="$CHRONICLES/solana/local/solana-local" \
-  npx ts-node scripts/init-local.ts
+echo ">> [4/5] bootstrapping (docs/Deployment.md steps 3-9)"
+cargo build -p uscribe-ops --release
+OPS="$REPO/target/release/uscribe-ops"
+export RPC_URL="$RPC"
+DEPLOYER="$(solana address)"
 
-# Cosmetic (lets `gov hc` pass); never let a hiccup here tear down the instance.
-echo ">> [5/5] funding the governance vault (so gov hc passes)"
-if GOV_JSON="$CHRONICLES/solana/local/solana-local/ChronicleGovernance_Multisig.json" \
-   GOV_VAULT="$(OUT="$CHRONICLES/solana/local/solana-local/ChronicleGovernance_Multisig.json" node -e 'console.log(JSON.parse(require("fs").readFileSync(process.env.OUT)).IMultisig.vault)' 2>/dev/null)" \
-   && [[ -n "${GOV_VAULT:-}" ]] && solana airdrop 1 "$GOV_VAULT" >/dev/null 2>&1; then
-  echo "   gov vault $GOV_VAULT funded (1 SOL)"
-else
-  echo "   (skipped — fund the gov vault manually if you want gov hc to pass)"
-fi
+# 1-of-1 multisigs with no timelock — fine locally. GOV holds the sensitive
+# roles and every upgrade authority; DEV holds the creation roles.
+vault_of() { awk '/^  vault/ {print $2}'; }
+GOV_VAULT="$("$OPS" deploy-multisig --members "$DEPLOYER" --threshold 1 --time-lock 0 | vault_of)"
+DEV_VAULT="$("$OPS" deploy-multisig --members "$DEPLOYER" --threshold 1 --time-lock 0 | vault_of)"
+echo "   GOV vault $GOV_VAULT"
+echo "   DEV vault $DEV_VAULT"
+
+"$OPS" init-verifier --bar "${BAR:-1}" ${VALIDATORS:+--validators "$VALIDATORS"} \
+  ${VALIDATORS_FILE:+--validators-file "$VALIDATORS_FILE"}
+"$OPS" init-consumer --offboarder "$GOV_VAULT"
+"$OPS" init-router   --retargeter "$GOV_VAULT"
+
+"$OPS" set-owner --program consumer --new-owner "$DEV_VAULT"
+"$OPS" set-owner --program router   --new-owner "$DEV_VAULT"
+"$OPS" set-owner --program verifier --new-owner "$GOV_VAULT"
+
+for NAME in verifier uscribe_val_consumer uscribe_val_router; do
+  ID="$(solana address -k "target/deploy/$NAME-keypair.json")"
+  solana program set-upgrade-authority "$ID" --new-upgrade-authority "$GOV_VAULT" \
+    --skip-new-upgrade-authority-signer-check >/dev/null
+done
+echo "   upgrade authorities -> GOV vault"
+
+echo ">> [5/5] funding the governance vault"
+solana airdrop 1 "$GOV_VAULT" >/dev/null 2>&1 && echo "   gov vault funded (1 SOL)" \
+  || echo "   (airdrop skipped — fund $GOV_VAULT manually if needed)"
+
+"$OPS" status
 
 echo
 echo ">> local instance is up (RPC $RPC). Validator running in foreground."
-echo "   In another terminal:"
-echo "     chro-sol sanity local --chronicles $CHRONICLES"
-echo "     chro-sol cc     local --chronicles $CHRONICLES"
-echo "     chro-sol gov hc local --chronicles $CHRONICLES"
+echo "   Feeds/routes are governance actions — create them through Squads"
+echo "   (multisig members: $(solana address)), see docs/Deployment.md."
+echo "   GOV vault: $GOV_VAULT   DEV vault: $DEV_VAULT"
 echo "   ctrl-c here to stop the validator."
 wait "$VALIDATOR_PID"

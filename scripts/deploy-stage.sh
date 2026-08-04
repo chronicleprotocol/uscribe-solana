@@ -2,7 +2,7 @@
 #
 # Completely refresh the STAGE (devnet) uScribe deployment after the rewrite:
 # build + deploy all three programs to devnet under FRESH program IDs, then run
-# init-stage.ts to wire the two-multisig governance model, lift the mock-API
+# uscribe-ops to wire the governance model, lift the mock-API
 # validators, create the ETH/USD feed + route, and write the chronicles configs
 # to ../chronicles/solana/stage/solana-devnet.
 #
@@ -27,9 +27,9 @@
 #   FRESH_IDS         1 (default) generate new program keypairs; 0 reuse existing
 #   MIN_SOL           required deployer balance, default 6
 #   BAR / DEVS / THRESHOLD / TIME_LOCK / FEED_NAME / VALIDATORS_FILE
-#                     forwarded to init-stage.ts (see its header)
+#                     forwarded to uscribe-ops (see docs/Deployment.md)
 #
-# Requires: solana (Agave) + anchor 0.31 + node/yarn, and a funded devnet
+# Requires: solana (Agave) + anchor 0.31 + a Rust toolchain, and a funded devnet
 # deployer. Devnet's faucet caps ~2 SOL/request — top up with several requests
 # or https://faucet.solana.com before running.
 
@@ -58,7 +58,7 @@ awk -v b="$BAL" -v m="$MIN_SOL" 'BEGIN{ if (b+0 < m+0) exit 1 }' || {
   echo "   deployer balance too low; fund it (https://faucet.solana.com) and retry"
   exit 1
 }
-yarn install --silent
+cargo build -p uscribe-ops --release
 
 echo ">> [1/5] program ids"
 if [[ "$FRESH_IDS" == "1" ]]; then
@@ -96,7 +96,9 @@ done
 
 echo ">> [4/5] initialise + write chronicles configs"
 RPC_URL="$RPC_URL" DEPLOYER_KEYPAIR="$DEPLOYER_KEYPAIR" \
-  npx ts-node scripts/init-stage.ts
+  "$REPO/target/release/uscribe-ops" init-verifier --bar "${BAR:-1}"
+  "$REPO/target/release/uscribe-ops" init-consumer --offboarder "$GOV_VAULT"
+  "$REPO/target/release/uscribe-ops" init-router   --retargeter "$GOV_VAULT"
 
 echo ">> [5/5] done."
 echo "     chronicles configs written to ../chronicles/solana/stage/solana-devnet"

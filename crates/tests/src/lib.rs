@@ -83,7 +83,7 @@ impl Validator {
     }
 }
 
-// ── message encoding (mirrors scripts/lib/chronicle.ts) ─────────────────────
+// ── message encoding (mirrors the EVM uScribe wire format) ──────────────────
 
 pub fn wat_of(name: &str) -> [u8; 32] {
     keccak::hash(name.as_bytes()).to_bytes()
@@ -503,6 +503,7 @@ impl Env {
         let payer = self.payer.insecure_clone();
         self.finalize_poke_scratch_as(store, wat, payload, proof_uri, &payer)
     }
+
 
     pub fn close_poke_scratch_as(&mut self, digest: [u8; 32], payer: &Keypair) -> TxResult {
         let ix = Instruction {

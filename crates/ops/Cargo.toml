@@ -1,0 +1,25 @@
+[package]
+name = "uscribe-ops"
+version = "0.1.0"
+description = "Deployment, governance and end-to-end tooling for the uScribe Solana programs"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "uscribe-ops"
+path = "src/main.rs"
+
+[dependencies]
+anchor-lang = "0.31.0"
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }
+k256 = { version = "0.13", features = ["ecdsa"] }
+serde_json = "1"
+solana-client = "2"
+solana-sdk = "2"
+
+consumer-interface = { path = "../consumer-interface" }
+verifier = { path = "../../programs/verifier", features = ["no-entrypoint"] }
+uscribe-val-consumer = { path = "../../programs/consumers/val", features = ["no-entrypoint"] }
+uscribe_val_router = { path = "../../programs/consumers/val/router", features = ["no-entrypoint"] }
+uscribe-val-reader = { path = "../../sdk/val-reader" }

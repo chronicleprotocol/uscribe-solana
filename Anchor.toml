@@ -19,7 +19,5 @@ wallet = "~/.config/solana/id.json"
 [workspace]
 members = ["programs/verifier", "programs/consumers/val", "programs/consumers/val/router"]
 
-# The program test suite is Rust/LiteSVM — run ./scripts/test.sh (no
-# validator needed); `anchor test` is not the entry point.
 [scripts]
 test = "cargo test --workspace"

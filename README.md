@@ -1,5 +1,17 @@
 # uscribe-solana
 
+- [_] Review The contracts and comments
+  - [x] Verifier
+  - [x] Consumer
+  - [_] Router
+- [x] Review the SDK
+- [_] Review the tests
+- [x] Review the consumer interface crate
+- [_] Review the deployment scripts
+- [_] Write a proper readme
+- [_] Write a proper design doc
+- [_] Clean up comparison doc
+
 A Solana (Anchor) port of uScribe.
 
 https://github.com/chronicleprotocol/uscribe
@@ -42,6 +54,7 @@ uscribe-solana/
 │   └── consumer-interface/      # Chronicle-message helpers + poke CPI ABI
 ├── sdk/
 │   └── val-reader/              # anchor-free reading SDK (direct + CPI reads)
+├── crates/ops/                  # deployment, governance + e2e CLI (uscribe-ops)
 ├── docs/
 │   ├── Deployment.md            # copy-paste deployment runbook
 │   └── Comparison.md            # vs Chainlink/Pyth + real integrator links
@@ -110,8 +123,8 @@ Three ways, all public:
 2. **CPI**: call the router's `read_with_age` directly; it forwards to the 
    routed consumer's getter and re-emits the `ValueAge` return data. 
    Errors `NoValue` if never poked.
-3. **Off-chain**: fetch and parse the accounts (`scripts/lib/read.ts`), or
-   `.simulate()` the getters.
+3. **Off-chain**: fetch and parse the accounts — `sdk/val-reader`'s
+   `parse_route` + `read_val_age`, or `uscribe-ops read --route-index N`.
 
 Every store opens with the **val/age prefix** — `wat [u8;32] ++ val u128 ++
 age u64`, little-endian, right after the 8-byte discriminator — and `Route` is
@@ -176,15 +189,27 @@ cargo test --workspace     # host-only crates: SDK parsers, digest/ABI propertie
 ./scripts/localnet.sh      # end-to-end on a real validator under Squads governance
 ```
 
-Example tests cover every instruction and guard; **property tests** (proptest)
-cover the input *shapes* they fix by hand — the SDK's parsers must never panic
-on arbitrary account bytes, any `(age, val)` must survive the whole poke path,
-signature accumulation must count distinct signers however a relayer batches
-it, and malformed payloads must always be refused. The Chronicle Signed Message
-is additionally pinned by a **golden digest** cross-checked against an
-independent keccak implementation, so EVM compatibility cannot regress
-silently. Note `./scripts/test.sh` rebuilds the SBPF v0 artifacts LiteSVM
-needs; a bare `cargo test` reuses whatever is in `target/litesvm-deploy`.
+The repo is **Rust end to end** — no Node toolchain. Deployment lives in
+`crates/ops` (binary `uscribe-ops`) and covers exactly the bring-up steps:
+
+```bash
+ops deploy-multisig --members <K1>,<K2> --threshold 1 --time-lock 0
+ops init-verifier --bar 13 --validators 0x…,0x…
+ops init-consumer --offboarder <VAULT>
+ops init-router   --retargeter <VAULT>
+ops set-owner --program verifier --new-owner <VAULT>
+ops status                       # what's deployed, who holds every role
+```
+
+Everything after deployment — creating feeds and routes, retargeting,
+offboarding, rotating roles, upgrading programs — is a governance action
+executed through [Squads](https://app.squads.so) against the vault, so it has
+no code here. [docs/Deployment.md](docs/Deployment.md) is the runbook.
+
+Instructions are built straight from the program crates, so an ABI change is a
+compile error rather than a runtime surprise. `crates/ops/src/squads.rs` mirrors
+one Squads instruction (multisig creation) because the official Rust SDK pins
+Solana 1.x, which can't coexist with this workspace's 2.x stack.
 
 ## Deploy
 

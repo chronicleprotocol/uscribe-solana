@@ -11,8 +11,8 @@ declare_id!("Djgn79LQEdmzH5hXfUtzacw62kJGrJn6c4sGC4R2SNSr");
 ///
 /// Mirrors the val-consumer factory: `init_factory` bootstraps a
 /// [`Factory`], `create` mints `Route` PDAs off its counter, seeded
-/// `["route", index]` — more than one route per wat is fine, the wat is
-/// data, not identity.
+/// `["route", index]`. Note that a Router does not require that 
+/// the consumer it points to have the same `wat` value.
 /// 
 ///  Roles: 
 ///     - `owner`      - mints routes 
@@ -45,6 +45,8 @@ pub mod uscribe_val_router {
 
 
     /// Hands the owner role to a new key. Only callable by the owner.
+    /// 
+    /// `new_owner`: The new factory owner.
     pub fn set_owner(ctx: Context<SetOwner>, new_owner: Pubkey) -> Result<()> {
         let f = &mut ctx.accounts.factory;
         emit!(OwnerUpdated { old_owner: f.owner, new_owner });
@@ -53,6 +55,8 @@ pub mod uscribe_val_router {
     }
 
     /// Hands the retargeter role to a new key. Only callable by the retargeter.
+    /// 
+    /// `new_retargeter`: The new factory retargeter.
     pub fn set_retargeter(ctx: Context<SetRetargeter>, new_retargeter: Pubkey) -> Result<()> {
         let f = &mut ctx.accounts.factory;
         emit!(RetargeterUpdated { old_retargeter: f.retargeter, new_retargeter });
@@ -66,6 +70,8 @@ pub mod uscribe_val_router {
     /// Mints the next route (seeded by the factory counter; many routes per
     /// wat are possible), pointing at the target consumer `(program, store)`.
     /// Only callable by the owner.
+    /// 
+    /// `wat`: The feed identifier (keccak256(name)) to route.
     pub fn create(ctx: Context<Create>, wat: [u8; 32]) -> Result<()> {
         let index = ctx.accounts.factory.count;
         ctx.accounts.factory.count = index.checked_add(1).unwrap();
