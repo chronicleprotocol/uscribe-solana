@@ -1,6 +1,4 @@
-//! PDAs, the Chronicle Signed Message, and the poke flow — the Rust
-//! counterparts of what the programs and the test harness already do, aimed
-//! at a live cluster.
+//! PDAs, the Chronicle Signed Message, and the poke flow.
 
 use solana_program::keccak;
 use anchor_lang::{InstructionData, ToAccountMetas};

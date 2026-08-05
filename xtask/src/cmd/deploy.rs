@@ -1,9 +1,4 @@
 //! Deployment steps
-//! 
-//! Everything here is a *deployment* action: create a multisig, initialize a
-//! program, hand its owner role over. Ongoing management (retargeting routes,
-//! rotating roles later, upgrading programs) is done through Squads' own
-//! tooling against the vault, so it deliberately has no code here.
 //!
 //! Each command is idempotent where it can be: initializing twice is refused
 //! by the programs themselves, and `set-owner` is a no-op if already set.

@@ -1,12 +1,6 @@
 //! Smoke test against a running validator: initialize the three programs,
 //! mint a feed and a route, poke it with a real Chronicle Signed Message,
 //! read it back both ways, and exercise offboard/onboard.
-//!
-//! The LiteSVM suite covers program logic exhaustively; this proves the parts
-//! it cannot — a real cluster, real transaction size limits, and the
-//! multi-instruction poke exactly as a relayer sends it. Governance is not
-//! involved: roles here are plain keypairs, since the programs only ever
-//! compare the signer to a stored owner.
 
 use anchor_lang::{InstructionData, ToAccountMetas};
 use anyhow::{bail, Result};

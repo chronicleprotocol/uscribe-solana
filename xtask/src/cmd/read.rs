@@ -1,5 +1,4 @@
-//! Reads a feed the way an off-chain integrator does: follow the route to the
-//! active store and parse the val/age prefix — no program call.
+//! Reads a feed
 
 use anyhow::{bail, Result};
 use clap::Args as ClapArgs;

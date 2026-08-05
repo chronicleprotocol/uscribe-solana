@@ -1,18 +1,15 @@
-//! Everything you run against this repo: building the programs, running the
-//! tests, and deploying.
+//! Scripts for building, testing and deploying the uscribe-solana programs.
 //!
-//! Invoked through the alias in `.cargo/config.toml`, so no separate binary to
-//! install:
+//! Invoked through the alias in `.cargo/config.toml`.
 //!
 //! ```text
 //! # development
-//! cargo xtask build            # SBPF v3 -> target/deploy (what validators accept)
-//! cargo xtask build --arch v0  # SBPF v0 -> target/litesvm-deploy (what LiteSVM loads)
-//! cargo xtask test             # v0 artifacts, then the whole test suite
+//! cargo xtask build            # SBPF v3 -> target/deploy
+//! cargo xtask test             # build, then the whole suite against those artifacts
 //! cargo xtask idl              # IDLs, which also type-check the idl-build path
 //! cargo xtask localnet         # throwaway validator + deploy + end-to-end
 //!
-//! # deployment — see docs/Deployment.md for the order
+//! # deployment
 //! cargo xtask deploy-multisig --members <K1>,<K2> --threshold 1 --time-lock 0
 //! cargo xtask init-verifier --bar 13 --validators 0x…,0x…
 //! cargo xtask init-consumer
@@ -20,11 +17,7 @@
 //! cargo xtask set-owner --program verifier --new-owner <VAULT>
 //! cargo xtask status
 //! ```
-//!
-//! Deployment covers bring-up only. Everything after it — creating feeds and
-//! routes, retargeting, rotating roles, upgrading programs — is a governance
-//! action executed through Squads against the vault, so it has no code here.
-
+//! 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
@@ -52,14 +45,11 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     // ── development ─────────────────────────────────────────────────────────
-    /// Build the programs' SBPF artifacts.
-    Build {
-        #[arg(long, value_enum, default_value_t = dev::Arch::V3)]
-        arch: dev::Arch,
-    },
-    /// Build v0 artifacts, then run the whole test suite against them.
+    /// Build the programs' SBPF artifacts into `target/deploy`.
+    Build,
+    /// Build, then run the whole suite against the built artifacts.
     Test {
-        /// Reuse whatever is already in target/litesvm-deploy.
+        /// Reuse whatever is already in target/deploy.
         #[arg(long)]
         skip_build: bool,
     },
@@ -98,7 +88,7 @@ fn main() -> Result<()> {
 
     // Development commands touch no cluster, so they must not require a wallet.
     match cli.command {
-        Command::Build { arch } => return dev::build(&repo, arch),
+        Command::Build => return dev::build(&repo),
         Command::Test { skip_build } => return dev::test(&repo, skip_build),
         Command::Idl => return dev::idl(&repo),
         Command::Localnet { skip_build } => return dev::localnet(&repo, skip_build),
@@ -117,9 +107,7 @@ fn main() -> Result<()> {
         Command::Status => cmd::deploy::status(&rpc),
         Command::E2e(args) => cmd::e2e::run(&rpc, &payer, args),
         Command::Read(args) => cmd::read::run(&rpc, args),
-        // Handled above; listed so a new development command cannot be
-        // forgotten here.
-        Command::Build { .. } | Command::Test { .. } | Command::Idl | Command::Localnet { .. } => {
+        Command::Build | Command::Test { .. } | Command::Idl | Command::Localnet { .. } => {
             unreachable!("development commands return early")
         }
     }

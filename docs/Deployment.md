@@ -1,13 +1,11 @@
 # Deployment
 
-How to stand up a uScribe Solana deployment: the `verifier`, the
-`uscribe_val_consumer` (feed factory), the `uscribe_val_router` (route
-factory), and the Squads v4 multisigs.
+This document describes the initial deployment of the programs defined in this repo.
 
 ## Table of Contents
 
 - [Prerequisites](#prerequisites)
-- [Environment](#environment)
+- [Environment Variables](#environment-variables)
 - [1. Program identities](#1-program-identities)
 - [2. Build](#2-build)
 - [3. Deploy the multisigs](#3-deploy-the-multisigs)
@@ -18,25 +16,22 @@ factory), and the Squads v4 multisigs.
 - [8. Hand over ownership](#8-hand-over-ownership)
 - [9. Hand over the upgrade authorities](#9-hand-over-the-upgrade-authorities)
 - [10. Verify](#10-verify)
-- [After deployment](#after-deployment)
 - [Local rehearsal](#local-rehearsal)
 
 ## Prerequisites
 
 - Solana CLI / Agave with `cargo-build-sbf` ([Anza](https://docs.anza.xyz/cli/install)),
   Anchor **1.1.2**, and a Rust toolchain.
-- A funded **deployer keypair**. Deploying three programs costs rent
-  proportional to the binaries.
+- A funded **deployer keypair**.
 - The member pubkeys for each multisig.
 
-## Environment
+## Environment Variables
 
-Read by every deployment command (raw `solana` commands take `-u` / `-k`):
-
-```bash
-export RPC_URL="https://api.devnet.solana.com"
-export DEPLOYER_KEYPAIR="$HOME/.config/solana/id.json"
-```
+- `RPC_URL`: The rpc url of a solana node
+- `DEPLOYER_KEYPAIR`: A funded keypair used to pay rent on the deployed programs.
+- `VALIDATORS`: Comma seperated list of ethereum addresses of the validators used to sign poke messages. 
+- `BAR`: Threshold number of required signers for poke updates.
+- `SIGNERS`: Set of signer addresses comma seperated that should own the squads multisig.
 
 ## 1. Program identities
 
@@ -57,22 +52,14 @@ anchor keys sync   # rewrites each declare_id! from the keypairs
 
 ## 2. Build
 
-`cargo xtask build` builds each program in isolation (bounds memory) and emits SBPF
-**v3** — a plain `anchor build` produces v0 binaries current validators refuse
-to deploy.
-
 ```bash
 cargo xtask build   # → target/deploy/*.so
 ```
 
-Every command below is `cargo xtask …`, run from the repo — the same entry
-point as the development tasks, so there is no separate tool to build.
-
 ## 3. Deploy the multisigs
 
 Governance is a Squads v4 multisig; its **vault** (index 0) is the address that
-ends up owning everything. Create one per environment — production and stage
-are separate multisigs with separate members.
+should own the verifier.
 
 ```bash
 # production: 3-of-5 with a 24h timelock
@@ -85,30 +72,16 @@ cargo xtask deploy-multisig \
 cargo xtask deploy-multisig --members <KEY1>,<KEY2> --threshold 1 --time-lock 0
 ```
 
-Each prints:
+Will Print:
 
 ```
   ✓ multisig created (3-of-5, timelock 86400s)
   multisig  <MULTISIG_ADDRESS>
-  vault     <VAULT_ADDRESS>   <- use this as owner / upgrade authority
+  vault     <VAULT_ADDRESS>
   createKey <CREATE_KEY>
 ```
 
-Record all three. **The vault is what you hand ownership to**; the multisig
-address is what you open in the [Squads app](https://app.squads.so). Fund the
-vault with a little SOL — it pays rent inside any transaction it later executes.
-
-> Every program has exactly one role, `owner`, and all three should be the
-> governance vault:
->
-> - **verifier owner** — the validator set and `bar`
-> - **consumer owner** — retires and revives feeds
-> - **router owner** — repoints live routes
->
-> Minting feeds and routes is **permissionless**: anyone may create one and pay
-> its rent. That is safe because a new feed is inert — publishing a price needs
-> `bar` validator signatures over its `wat` — and an existing route can only be
-> repointed by the owner.
+Export the vault address as `GOV_VAULT_ADDRESS`
 
 ## 4. Deploy the programs
 
@@ -120,36 +93,24 @@ for NAME in verifier uscribe_val_consumer uscribe_val_router; do
 done
 ```
 
-The deployer is the upgrade authority for now; step 9 moves it to the vault.
-
 ## 5. Initialize the verifier
 
 Creates the global config and lifts the validator set. `initialize` is gated on
 the deployer being the program's upgrade authority, so it cannot be front-run.
 
 ```bash
-cargo xtask init-verifier --bar 13 --validators 0xabc…,0xdef…
-# or:  cargo xtask init-verifier --bar 13 --validators-file validators.json
+cargo xtask init-verifier --bar $BAR --validators $VALIDATORS
 ```
-
-`--bar` is how many distinct validator signatures a poke needs. Validator
-addresses are EVM-style 20-byte addresses and **no two may share their first
-byte** (that byte is the registry slot); the command refuses the set otherwise.
-
-The owner starts as the deployer so the later steps can run; step 8 hands it
-over.
 
 ## 6. Initialize the consumer factory
 
-Binds the feed factory to the verifier deployed above — the verifier is passed
-as *accounts*, so no id is compiled into the program.
+Binds the feed factory to the verifier deployed above.
 
 ```bash
 cargo xtask init-consumer
 ```
 
-The owner starts as the deployer; step 8 hands it to governance. Creating feeds
-needs no role at all.
+The verifier address does not need to be provided here as the script can derive it from the keypair used to deploy the verifier.
 
 ## 7. Initialize the router factory
 
@@ -157,23 +118,13 @@ needs no role at all.
 cargo xtask init-router
 ```
 
-Repointing a live route moves every reader at once, so it stays with the owner.
-Creating a route needs no role.
-
 ## 8. Hand over ownership
 
-Signed by the *current* owner (the deployer), so run it before handing the
-upgrade authority over.
-
 ```bash
-cargo xtask set-owner --program verifier --new-owner <GOV_VAULT_ADDRESS>
-cargo xtask set-owner --program consumer --new-owner <GOV_VAULT_ADDRESS>
-cargo xtask set-owner --program router   --new-owner <GOV_VAULT_ADDRESS>
+cargo xtask set-owner --program verifier --new-owner $GOV_VAULT_ADDRESS
+cargo xtask set-owner --program consumer --new-owner $GOV_VAULT_ADDRESS
+cargo xtask set-owner --program router   --new-owner $GOV_VAULT_ADDRESS
 ```
-
-All three owner roles carry real power — the validator set and `bar` on the
-verifier, retirement on the consumer, repointing on the router — so all three
-belong to governance. Nothing routine depends on them: minting stays open.
 
 ## 9. Hand over the upgrade authorities
 
@@ -184,14 +135,11 @@ to still hold it.
 for NAME in verifier uscribe_val_consumer uscribe_val_router; do
   ID=$(solana address -k "target/deploy/$NAME-keypair.json")
   solana program set-upgrade-authority "$ID" \
-    --new-upgrade-authority <GOV_VAULT_ADDRESS> \
+    --new-upgrade-authority $GOV_VAULT_ADDRESS \
     --skip-new-upgrade-authority-signer-check \
     -u "$RPC_URL" -k "$DEPLOYER_KEYPAIR"
 done
 ```
-
-On Solana whoever can upgrade a program can bypass any in-program role, so the
-upgrade authority must be at least as trusted as the owner roles.
 
 ## 10. Verify
 
@@ -203,28 +151,8 @@ Prints each program's deployment state and upgrade authority, plus every role
 holder and the current `bar`. Check that:
 
 - every upgrade authority is the governance vault,
-- the verifier owner is the governance vault, and `bar` is what you intended,
+- the verifier owner is the governance vault, and `bar` / `validators` are correct,
 - both factory owners are the governance vault.
-
-## After deployment
-
-Everything from here is a governance action executed from the
-[Squads app](https://app.squads.so) (or any Squads client) as a vault
-transaction, so it is deliberately not scripted here:
-
-| Action | Instruction | Role |
-|---|---|---|
-| Mint a feed | `uscribe_val_consumer::create(name)` | anyone (pays rent) |
-| Mint a route | `uscribe_val_router::create(wat)` | anyone (pays rent) |
-| Point a route elsewhere | `uscribe_val_router::set_consumer` | router owner |
-| Retire / restore a feed | `uscribe_val_consumer::offboard` / `onboard` | consumer owner |
-| Change the validator set | `verifier::lift` / `drop` / `set_bar` | verifier owner |
-| Rotate the owner | `set_owner` | owner |
-| Upgrade a program | BPF loader `Upgrade` | upgrade authority |
-
-Reading a deployed feed needs no tooling at all — follow the route to its store
-and parse the val/age prefix (`sdk/val-reader`, or `cargo xtask read --route-index N`
-for a quick check).
 
 ## Local rehearsal
 

@@ -1,12 +1,9 @@
-//! A minimal Squads v4 client — just enough to *create* a multisig.
+//! A minimal Squads v4 client.
 //!
-//! Deployment needs nothing more: every later governance action (proposing,
-//! approving and executing vault transactions) happens through Squads' own
-//! tooling, so none of that machinery lives here.
+//! Only provides functionality for deploying a multisig.
 //!
-//! Squads' Rust SDK pins Solana 1.x, which can't coexist with this workspace's
-//! 2.x stack, so the one instruction we need is mirrored from the official SDK:
-//! an Anchor discriminator (`sha256("global:<name>")[..8]`) plus Borsh args.
+//! Squads' Rust SDK pins Solana 1.x, which can't coexist with this workspace
+//! so instructions required are mirrored from the squads sdk.
 
 use solana_program::hash::hash;
 use anyhow::{bail, Result};
@@ -14,7 +11,7 @@ use solana_sdk::instruction::{AccountMeta, Instruction};
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk_ids::system_program;
 
-/// Squads v4 — the same address on mainnet, devnet and the local validator
+/// Squads v4: the same address on mainnet, devnet and the local validator.
 /// (`cargo xtask localnet` clones it from mainnet).
 pub const SQUADS_PROGRAM_ID: Pubkey =
     solana_sdk::pubkey!("SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf");
@@ -43,7 +40,7 @@ pub fn multisig_pda(create_key: &Pubkey) -> Pubkey {
     .0
 }
 
-/// The vault that holds the roles and upgrade authorities — index 0 by
+/// The vault that holds the roles and upgrade authorities. Index 0 by
 /// convention.
 pub fn vault_pda(multisig: &Pubkey, index: u8) -> Pubkey {
     Pubkey::find_program_address(
@@ -67,8 +64,7 @@ pub fn parse_treasury(data: &[u8]) -> Result<Pubkey> {
 const PERMISSIONS_ALL: u8 = 7;
 
 /// `multisig_create_v2(config_authority: None, threshold, members, time_lock,
-/// rent_collector: None, memo: None)` — an autonomous multisig, so every later
-/// config change goes through the members themselves.
+/// rent_collector: None, memo: None)`.
 pub fn multisig_create_v2(
     create_key: &Pubkey,
     creator: &Pubkey,
@@ -107,9 +103,6 @@ pub fn multisig_create_v2(
 mod tests {
     use super::*;
 
-    /// The program-config PDA is a protocol constant — `cargo xtask localnet`
-    /// hardcodes it to avoid needing a client just to start a validator, so
-    /// pin the derivation against that value.
     #[test]
     fn program_config_pda_is_the_known_constant() {
         assert_eq!(
@@ -118,8 +111,6 @@ mod tests {
         );
     }
 
-    /// Anchor discriminators are name-derived; freeze the one instruction we
-    /// build by hand.
     #[test]
     fn multisig_create_discriminator_is_stable() {
         assert_eq!(discriminator("multisig_create_v2").len(), 8);

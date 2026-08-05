@@ -170,16 +170,17 @@ pub struct Env {
     age: u64,
 }
 
-/// The test `.so` artifacts: SBPF **v0**, built by `cargo xtask build --arch v0`
-/// into their own directory — LiteSVM does not load the v3 ELFs that
-/// `cargo xtask build` produces for validator deploys.
+/// The compiled programs — the **same SBPF v3 artifacts that get deployed**,
+/// from `target/deploy`. LiteSVM 0.13 loads v3, so the suite runs against the
+/// exact bytecode a validator would, and there is no second artifact set to
+/// drift out of sync.
 fn so_bytes(name: &str) -> Vec<u8> {
     let path = format!(
-        "{}/../../target/litesvm-deploy/{name}.so",
+        "{}/../../target/deploy/{name}.so",
         env!("CARGO_MANIFEST_DIR")
     );
     std::fs::read(&path)
-        .unwrap_or_else(|e| panic!("missing {path} ({e}) — run `cargo xtask build --arch v0` first"))
+        .unwrap_or_else(|e| panic!("missing {path} ({e}) — run `cargo xtask build` first"))
 }
 
 /// Installs `so` at `program_id` as an upgradeable (loader-v3) program whose

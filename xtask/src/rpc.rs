@@ -1,5 +1,4 @@
-//! RPC plumbing: a confirmed-commitment client, keypair loading, and the
-//! send helpers every command uses.
+//! RPC helpers.
 
 use anyhow::{anyhow, bail, Context, Result};
 use solana_client::rpc_client::RpcClient;
@@ -44,8 +43,7 @@ impl Rpc {
             .map_err(|e| anyhow!("{e}"))
     }
 
-    /// `send` with the compute limit raised — signature verification costs
-    /// ~25k CU each.
+    /// `send` with the compute limit raised to 1.4M, which is enough for most deployments.
     pub fn send_with_budget(
         &self,
         instructions: &[Instruction],

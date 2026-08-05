@@ -4,7 +4,9 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
-use clap::ValueEnum;
+
+/// The `e_flags` byte (ELF offset 48) that marks SBPF v3 .
+const SBPF_V3: u8 = 0x03;
 
 /// The deployable programs, in dependency-free build order.
 const PROGRAMS: [(&str, &str); 3] = [
@@ -19,63 +21,26 @@ const SQUADS_PROGRAM_CONFIG: &str = "BSTq9w3kZwNwpBXJEvTZz2G9ZTNyKBvoSeXMvwb4cNZ
 const MAINNET: &str = "https://api.mainnet-beta.solana.com";
 const LOCAL_RPC: &str = "http://127.0.0.1:8899";
 
-#[derive(Copy, Clone, PartialEq, Eq, ValueEnum)]
-pub enum Arch {
-    /// What current validators accept.
-    V3,
-    /// What LiteSVM 0.13 loads.
-    V0,
-}
-
-impl Arch {
-    pub fn flag(self) -> &'static str {
-        match self {
-            Arch::V3 => "v3",
-            Arch::V0 => "v0",
-        }
-    }
-
-    /// The value of the ELF `e_flags` byte at offset 48.
-    fn e_flags(self) -> u8 {
-        match self {
-            Arch::V3 => 0x03,
-            Arch::V0 => 0x00,
-        }
-    }
-
-    fn out_dir(self) -> &'static str {
-        match self {
-            Arch::V3 => "target/deploy",
-            Arch::V0 => "target/litesvm-deploy",
-        }
-    }
-}
-
 
 /// Builds each program on its own.
-///
-/// Separate invocations keep peak memory bounded — `lto = "fat"` with
-/// `codegen-units = 1` across three programs at once exhausts RAM on modest
-/// machines — and stop Cargo feature unification from ever stripping a
-/// program's entrypoint.
-pub fn build(repo: &Path, arch: Arch) -> Result<()> {
-    let out = repo.join(arch.out_dir());
+pub fn build(repo: &Path) -> Result<()> {
+    let out = repo.join("target/deploy");
     std::fs::create_dir_all(&out)?;
 
     for (dir, name) in PROGRAMS {
-        step(&format!("building {dir} (arch {})", arch.flag()));
-        build_one(repo, dir, arch, &out)?;
+        step(&format!("building {dir}"));
+        build_one(repo, dir, &out)?;
 
         // `cargo build-sbf` keeps per-arch caches but hardlinks the artifact
         // to whichever built last, so a stray default-arch build can leave the
         // wrong ELF in place and a cache-hit rebuild will happily relink it.
         let so = out.join(format!("{name}.so"));
-        if e_flags(&so)? != arch.e_flags() {
-            step(&format!("{name}.so is not SBPF {} — forcing a rebuild", arch.flag()));
+        if e_flags(&so)? != SBPF_V3 {
+            step(&format!("{name}.so is not SBPF v3 — forcing a rebuild"));
             filetime_touch(&repo.join(dir).join("src/lib.rs"))?;
-            build_one(repo, dir, arch, &out)?;
-            if e_flags(&so)? != arch.e_flags() {
-                bail!("{} is still not SBPF {}", so.display(), arch.flag());
+            build_one(repo, dir, &out)?;
+            if e_flags(&so)? != SBPF_V3 {
+                bail!("{} is still not SBPF v3", so.display());
             }
         }
     }
@@ -88,12 +53,12 @@ pub fn build(repo: &Path, arch: Arch) -> Result<()> {
     Ok(())
 }
 
-fn build_one(repo: &Path, dir: &str, arch: Arch, out: &Path) -> Result<()> {
+fn build_one(repo: &Path, dir: &str, out: &Path) -> Result<()> {
     run(Command::new("cargo")
         .current_dir(repo.join(dir))
         // Bound parallelism for the same memory reason as building separately.
         .env("CARGO_BUILD_JOBS", "2")
-        .args(["build-sbf", "--arch", arch.flag(), "--sbf-out-dir"])
+        .args(["build-sbf", "--arch", "v3", "--sbf-out-dir"])
         .arg(out))
 }
 
@@ -112,10 +77,10 @@ fn filetime_touch(path: &Path) -> Result<()> {
     std::fs::write(path, content).with_context(|| format!("touching {}", path.display()))
 }
 
-/// Builds the v0 artifacts the LiteSVM suite loads, then runs everything.
+/// Builds the programs, then runs the suite against those same artifacts.
 pub fn test(repo: &Path, skip_build: bool) -> Result<()> {
     if !skip_build {
-        build(repo, Arch::V0)?;
+        build(repo)?;
     }
     step("running the test suite");
     run(Command::new("cargo").args(["test", "--workspace"]))
@@ -166,7 +131,7 @@ impl Drop for Validator {
 
 pub fn localnet(repo: &Path, skip_build: bool) -> Result<()> {
     if !skip_build {
-        build(repo, Arch::V3)?;
+        build(repo)?;
         idl(repo)?;
     }
 
