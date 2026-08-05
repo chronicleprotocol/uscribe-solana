@@ -1,7 +1,5 @@
 # ChronicleProtocol Solana
 
-- modify to use the bip location and passphrase for deployments
-
 A Solana (Anchor) port of *ChronicleProtocol* [uScribe](https://github.com/chronicleprotocol/uscribe), in addition to all other contracts required to implement the *ChronicleProtocol* system on solana. 
 
 ## Architecture

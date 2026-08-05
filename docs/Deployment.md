@@ -28,10 +28,22 @@ This document describes the initial deployment of the programs defined in this r
 ## Environment Variables
 
 - `RPC_URL`: The rpc url of a solana node
-- `DEPLOYER_KEYPAIR`: A funded keypair used to pay rent on the deployed programs.
-- `VALIDATORS`: Comma seperated list of ethereum addresses of the validators used to sign poke messages. 
+- `VALIDATORS`: Comma separated list of ethereum addresses of the validators used to sign poke messages.
 - `BAR`: Threshold number of required signers for poke updates.
-- `SIGNERS`: Set of signer addresses comma seperated that should own the squads multisig.
+- `SIGNERS`: Set of signer addresses comma separated that should own the squads multisig.
+- `DEPLOYER_KEYPAIR`: A funded keypair used to pay rent on the deployed
+  programs, and the signer for every step below. Defaults to the Solana CLI
+  wallet, `~/.config/solana/id.json`.
+
+Each command prints the key it resolved:
+
+```bash
+cargo xtask status     # prints:  signer    <PUBKEY>
+```
+
+> Check that `signer` before an irreversible step. `set-owner` and
+> `set-upgrade-authority` hand control away, and neither can be taken back
+> without the new holder's cooperation.
 
 ## 1. Program identities
 
@@ -86,12 +98,10 @@ Export the vault address as `GOV_VAULT_ADDRESS`
 ## 4. Deploy the programs
 
 ```bash
-for NAME in verifier uscribe_val_consumer uscribe_val_router; do
-  solana program deploy "target/deploy/$NAME.so" \
-    --program-id "target/deploy/$NAME-keypair.json" \
-    -u "$RPC_URL" -k "$DEPLOYER_KEYPAIR"
-done
+cargo xtask deploy
 ```
+
+The deployer is the upgrade authority for now; step 9 moves it to the vault.
 
 ## 5. Initialize the verifier
 
@@ -132,14 +142,12 @@ Do this **last**: the bootstrap instructions in steps 5–7 require the deployer
 to still hold it.
 
 ```bash
-for NAME in verifier uscribe_val_consumer uscribe_val_router; do
-  ID=$(solana address -k "target/deploy/$NAME-keypair.json")
-  solana program set-upgrade-authority "$ID" \
-    --new-upgrade-authority $GOV_VAULT_ADDRESS \
-    --skip-new-upgrade-authority-signer-check \
-    -u "$RPC_URL" -k "$DEPLOYER_KEYPAIR"
-done
+cargo xtask set-upgrade-authority --new-authority <GOV_VAULT_ADDRESS>
 ```
+
+On Solana whoever can upgrade a program can replace its code and so bypass any
+in-program role. The upgrade authority must therefore be at least as trusted as
+the owner roles — the same governance vault.
 
 ## 10. Verify
 

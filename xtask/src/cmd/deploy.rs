@@ -10,6 +10,8 @@ use solana_sdk::instruction::Instruction;
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::{Keypair, Signer};
 use solana_sdk_ids::system_program;
+use std::path::Path;
+use std::process::Command;
 use std::str::FromStr;
 
 use super::{ok, Programs};
@@ -376,5 +378,69 @@ pub fn status(rpc: &Rpc) -> Result<()> {
     } else {
         println!("  router factory      not initialized");
     }
+    Ok(())
+}
+
+//------------------------------------------------------------------------------
+// Program deployment
+
+/// Deploys the three programs from `target/deploy`, signing as the resolved
+/// deployer.
+///
+/// Shells out to `solana program deploy`: writing a buffer, chunking the ELF and
+/// recovering from a partial upload is exactly the kind of thing not worth
+/// reimplementing.
+pub fn programs(rpc_url: &str, keypair: &str, repo: &Path) -> Result<()> {
+    for name in ["verifier", "uscribe_val_consumer", "uscribe_val_router"] {
+        println!("  deploying {name}");
+        let status = Command::new("solana")
+            .args(["program", "deploy"])
+            .arg(repo.join(format!("target/deploy/{name}.so")))
+            .arg("--program-id")
+            .arg(repo.join(format!("target/deploy/{name}-keypair.json")))
+            .args(["-u", rpc_url, "-k", keypair])
+            .status()
+            .context("running `solana program deploy` (is the CLI on PATH?)")?;
+        if !status.success() {
+            bail!("deploying {name} failed with {status}");
+        }
+    }
+    ok("all three programs deployed");
+    Ok(())
+}
+
+#[derive(Args)]
+pub struct UpgradeAuthorityArgs {
+    /// The new upgrade authority — the governance vault.
+    #[arg(long)]
+    new_authority: String,
+}
+
+/// Hands every program's upgrade authority over. Do this **last**: the
+/// bootstrap instructions require the deployer to still hold it.
+pub fn upgrade_authority(
+    rpc_url: &str,
+    keypair: &str,
+    args: UpgradeAuthorityArgs,
+) -> Result<()> {
+    let new = Pubkey::from_str(&args.new_authority)?;
+    for name in ["verifier", "uscribe_val_consumer", "uscribe_val_router"] {
+        let id = rpc::program_id(name)?;
+        println!("  {name} -> {new}");
+        let status = Command::new("solana")
+            .args(["program", "set-upgrade-authority"])
+            .arg(id.to_string())
+            .args(["--new-upgrade-authority", &new.to_string()])
+            // The vault cannot sign, so the CLI's proof-of-ownership check has to
+            // be waived; `status` is what verifies the authority landed.
+            .arg("--skip-new-upgrade-authority-signer-check")
+            .args(["-u", rpc_url, "-k", keypair])
+            .status()
+            .context("running `solana program set-upgrade-authority`")?;
+        if !status.success() {
+            bail!("transferring {name} upgrade authority failed with {status}");
+        }
+    }
+    ok("upgrade authorities transferred");
     Ok(())
 }

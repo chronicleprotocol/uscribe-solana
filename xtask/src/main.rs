@@ -11,10 +11,12 @@
 //!
 //! # deployment
 //! cargo xtask deploy-multisig --members <K1>,<K2> --threshold 1 --time-lock 0
+//! cargo xtask deploy
 //! cargo xtask init-verifier --bar 13 --validators 0x…,0x…
 //! cargo xtask init-consumer
 //! cargo xtask init-router
 //! cargo xtask set-owner --program verifier --new-owner <VAULT>
+//! cargo xtask set-upgrade-authority --new-authority <VAULT>
 //! cargo xtask status
 //! ```
 //! 
@@ -34,7 +36,7 @@ struct Cli {
     #[arg(long, env = "RPC_URL", default_value = "http://127.0.0.1:8899", global = true)]
     rpc_url: String,
 
-    /// Payer / deployer keypair (defaults to the Solana CLI wallet).
+    /// Deployer keypair file. Defaults to the Solana CLI wallet.
     #[arg(long, env = "DEPLOYER_KEYPAIR", global = true)]
     keypair: Option<String>,
 
@@ -65,6 +67,8 @@ enum Command {
     // ── deployment ──────────────────────────────────────────────────────────
     /// Create a Squads multisig; prints the vault to use as owner.
     DeployMultisig(cmd::deploy::MultisigArgs),
+    /// Deploy the three programs from `target/deploy`.
+    Deploy,
     /// Initialize the verifier and lift its validator set.
     InitVerifier(cmd::deploy::VerifierArgs),
     /// Initialize the consumer factory, binding it to the verifier.
@@ -73,6 +77,8 @@ enum Command {
     InitRouter,
     /// Hand a program's owner role over (signed by the current owner).
     SetOwner(cmd::deploy::SetOwnerArgs),
+    /// Hand every program's upgrade authority over. Do this last.
+    SetUpgradeAuthority(cmd::deploy::UpgradeAuthorityArgs),
     /// Show what is deployed and who holds every role.
     Status,
     /// Smoke test against a running validator: feed, poke, read, offboard.
@@ -96,10 +102,17 @@ fn main() -> Result<()> {
     }
 
     let rpc = rpc::Rpc::new(&cli.rpc_url);
-    let payer = rpc::load_keypair(&cli.keypair.unwrap_or_else(rpc::default_keypair_path))?;
+    // Resolved once: the RPC-driven commands sign with the loaded keypair, and
+    // the two that shell out to `solana` pass the same file through.
+    let keypair_path = cli.keypair.unwrap_or_else(rpc::default_keypair_path);
+    let payer = rpc::resolve_signer(&keypair_path)?;
 
     match cli.command {
         Command::DeployMultisig(args) => cmd::deploy::multisig(&rpc, &payer, args),
+        Command::Deploy => cmd::deploy::programs(&cli.rpc_url, &keypair_path, &repo),
+        Command::SetUpgradeAuthority(args) => {
+            cmd::deploy::upgrade_authority(&cli.rpc_url, &keypair_path, args)
+        }
         Command::InitVerifier(args) => cmd::deploy::verifier(&rpc, &payer, args),
         Command::InitConsumer => cmd::deploy::consumer(&rpc, &payer),
         Command::InitRouter => cmd::deploy::router(&rpc, &payer),

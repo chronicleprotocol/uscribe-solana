@@ -103,6 +103,17 @@ impl Rpc {
 }
 
 /// Loads a keypair from a Solana CLI JSON file.
+
+/// Loads the deployer keypair and prints its public key.
+///
+/// The print is the cheap check that you are about to sign as who you think you
+/// are — worth having in front of an irreversible step like `set-owner`.
+pub fn resolve_signer(path: &str) -> Result<Keypair> {
+    let signer = load_keypair(path)?;
+    println!("  signer    {}", signer.pubkey());
+    Ok(signer)
+}
+
 pub fn load_keypair(path: &str) -> Result<Keypair> {
     let raw = std::fs::read_to_string(path).with_context(|| format!("reading keypair {path}"))?;
     let bytes: Vec<u8> = serde_json::from_str(&raw)?;
@@ -140,3 +151,4 @@ pub fn upgrade_authority(rpc: &Rpc, program: &Pubkey) -> Result<Option<Pubkey>> 
     }
     Ok(Some(Pubkey::try_from(&data[13..45])?))
 }
+

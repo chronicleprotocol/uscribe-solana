@@ -163,14 +163,7 @@ pub fn localnet(repo: &Path, skip_build: bool) -> Result<()> {
     })?;
 
     step("deploying programs");
-    for (_, name) in PROGRAMS {
-        println!("   {name}");
-        run(Command::new("solana")
-            .args(["program", "deploy"])
-            .arg(repo.join(format!("target/deploy/{name}.so")))
-            .arg("--program-id")
-            .arg(repo.join(format!("target/deploy/{name}-keypair.json"))))?;
-    }
+    crate::cmd::deploy::programs(LOCAL_RPC, &crate::rpc::default_keypair_path(), repo)?;
 
     step("running end-to-end");
     // In-process: the same code path `cargo xtask e2e` runs against any cluster.
