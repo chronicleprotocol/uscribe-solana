@@ -1,11 +1,6 @@
 # Deployment
 
-How to deploy the tuple of programs that comprise a uScribe Solana deployment:
-`verifier`, `uscribe_val_consumer` (feed factory), `uscribe_val_router` (route
-factory), plus the Squads v4 multisig that governs them.
-
-Everything below is copy-paste; the only judgment calls are the environment
-variables.
+This document describes the initial deployment of the programs defined in this repo.
 
 ## Table of Contents
 
@@ -13,36 +8,42 @@ variables.
 - [Environment Variables](#environment-variables)
 - [1. Program identities](#1-program-identities)
 - [2. Build](#2-build)
-- [3. Deploy the programs](#3-deploy-the-programs)
-- [4. Bootstrap (`init-stage`)](#4-bootstrap-init-stage)
-- [5. Feeds and routes](#5-feeds-and-routes)
-- [6. Day-2 governance operations](#6-day-2-governance-operations)
+- [3. Deploy the multisigs](#3-deploy-the-multisigs)
+- [4. Deploy the programs](#4-deploy-the-programs)
+- [5. Initialize the verifier](#5-initialize-the-verifier)
+- [6. Initialize the consumer factory](#6-initialize-the-consumer-factory)
+- [7. Initialize the router factory](#7-initialize-the-router-factory)
+- [8. Hand over ownership](#8-hand-over-ownership)
+- [9. Hand over the upgrade authorities](#9-hand-over-the-upgrade-authorities)
+- [10. Verify](#10-verify)
 - [Local rehearsal](#local-rehearsal)
 
 ## Prerequisites
 
-- Solana CLI / Agave with `cargo-build-sbf` (install via
-  [Anza](https://docs.anza.xyz/cli/install)), Anchor **0.31**, node + yarn.
-- A funded **deployer keypair**. Deploying three programs costs rent
-  proportional to the binaries (~0.3 MB each → roughly 2.5 SOL each for
-  ProgramData); the bootstrap steps are comparatively free.
-
-```bash
-yarn install
-```
+- Solana CLI / Agave with `cargo-build-sbf` ([Anza](https://docs.anza.xyz/cli/install)),
+  Anchor **1.1.2**, and a Rust toolchain.
+- A funded **deployer keypair**.
+- The member pubkeys for each multisig.
 
 ## Environment Variables
 
-Used by every script below (raw `solana` commands take `-u`/`-k` instead):
+- `RPC_URL`: The rpc url of a solana node
+- `VALIDATORS`: Comma separated list of ethereum addresses of the validators used to sign poke messages.
+- `BAR`: Threshold number of required signers for poke updates.
+- `SIGNERS`: Set of signer addresses comma separated that should own the squads multisig.
+- `DEPLOYER_KEYPAIR`: A funded keypair used to pay rent on the deployed
+  programs, and the signer for every step below. Defaults to the Solana CLI
+  wallet, `~/.config/solana/id.json`.
 
-- `RPC_URL`: the cluster RPC, e.g. `https://api.devnet.solana.com`
-- `DEPLOYER_KEYPAIR`: path to the deployer keypair file
-  (default `~/.config/solana/id.json`)
+Each command prints the key it resolved:
 
 ```bash
-export RPC_URL="https://api.devnet.solana.com"
-export DEPLOYER_KEYPAIR="$HOME/.config/solana/id.json"
+cargo xtask status     # prints:  signer    <PUBKEY>
 ```
+
+> Check that `signer` before an irreversible step. `set-owner` and
+> `set-upgrade-authority` hand control away, and neither can be taken back
+> without the new holder's cooperation.
 
 ## 1. Program identities
 
@@ -58,136 +59,111 @@ anchor keys sync   # rewrites each declare_id! from the keypairs
 ```
 
 > Guard these keypair files until deployment is done (afterwards the id can no
-> longer be hijacked — the program exists and only the upgrade authority can
+> longer be hijacked: the program exists and only the upgrade authority can
 > change it). Skip this section entirely to redeploy the existing identities.
 
 ## 2. Build
 
-IDLs first (the scripts load them from `target/idl`), then the deployable
-`.so`s. `build.sh` builds each program in isolation (bounds memory) and emits
-SBPF **v3** — a plain `anchor build` produces v0 binaries current validators
-refuse to deploy.
-
 ```bash
-mkdir -p target/idl
-for NAME in verifier uscribe_val_consumer uscribe_val_router; do
-  anchor idl build -p "$NAME" --skip-lint -o "target/idl/$NAME.json"
-done
-./build.sh
+cargo xtask build   # → target/deploy/*.so
 ```
 
-## 3. Deploy the programs
+## 3. Deploy the multisigs
+
+Governance is a Squads v4 multisig; its **vault** (index 0) is the address that
+should own the verifier.
 
 ```bash
-for NAME in verifier uscribe_val_consumer uscribe_val_router; do
-  solana program deploy "target/deploy/$NAME.so" \
-    --program-id "target/deploy/$NAME-keypair.json" \
-    -u "$RPC_URL" -k "$DEPLOYER_KEYPAIR"
-done
+# production: 3-of-5 with a 24h timelock
+cargo xtask deploy-multisig \
+  --members <KEY1>,<KEY2>,<KEY3>,<KEY4>,<KEY5> \
+  --threshold 3 \
+  --time-lock 86400
+
+# stage: 1-of-2, no timelock — fast iteration
+cargo xtask deploy-multisig --members <KEY1>,<KEY2> --threshold 1 --time-lock 0
 ```
 
-The deployer is the initial **upgrade authority**; the bootstrap hands it to
-governance.
+Will Print:
 
-## 4. Bootstrap (`init-stage`)
+```
+  ✓ multisig created (3-of-5, timelock 86400s)
+  multisig  <MULTISIG_ADDRESS>
+  vault     <VAULT_ADDRESS>
+  createKey <CREATE_KEY>
+```
 
-One idempotent script initializes everything on-chain. Every step checks state
-first, so it is safe to re-run after a partial failure.
+Export the vault address as `GOV_VAULT_ADDRESS`
 
-Additional environment variables:
-
-- `VALIDATORS` (**required**): comma-separated `0x…` 20-byte ECDSA validator
-  addresses. No two may share their first byte (the registry slot is
-  `addr[0]`).
-- `BAR`: signature threshold per poke (default `1`)
-- `DEVS`: comma-separated base58 pubkeys of the other multisig members — the
-  deployer is always included (default: none)
-- `THRESHOLD`: multisig approvals required (default `1`)
-- `TIME_LOCK`: multisig timelock in seconds (default `0`)
-- `MULTISIG_ADDRESS`: reuse an existing Squads multisig instead of creating one
-- `SKIP_AUTHORITY_TRANSFER`: set to keep the upgrade authority with the
-  deployer (testing only)
-- `OUT_DIR`: write the chronicles config JSONs here instead of stdout, e.g.
-  `../chronicles/solana/stage/solana-devnet`
+## 4. Deploy the programs
 
 ```bash
-VALIDATORS=0x… DEVS=… THRESHOLD=1 TIME_LOCK=0 \
-OUT_DIR=../chronicles/solana/stage/solana-devnet \
-yarn init-stage
+cargo xtask deploy
 ```
 
-What it does, in order:
+The deployer is the upgrade authority for now; step 9 moves it to the vault.
 
-1. Creates (or reuses) the **Squads v4 multisig**; its **vault PDA** is the
-   governance identity everywhere below.
-2. `verifier.initialize(owner = deployer, BAR)`, `lift(VALIDATORS)`, then
-   `set_owner(vault)` — validators are seeded before governance takes over.
-3. `val.init_factory(owner = deployer, offboarder = vault)` — the deployer
-   mints feeds; only governance can offboard one.
-4. `router.init_factory(owner = deployer, retargeter = vault)` — the deployer
-   mints routes; only governance can retarget a live one.
-5. Transfers the **upgrade authority** of all three programs to the vault.
-6. Prints (or writes) the chronicles config JSONs and the follow-up checklist.
+## 5. Initialize the verifier
 
-Resulting role matrix:
-
-| | owner | second role | upgrade authority |
-|---|---|---|---|
-| verifier | vault | — | vault |
-| consumer factory | deployer | offboarder = vault | vault |
-| route factory | deployer | retargeter = vault | vault |
-
-> The vault needs a little SOL before it can pay rent inside
-> governance-executed transactions: `solana transfer <VAULT> 0.1 …`.
-
-## 5. Feeds and routes
-
-Create a feed (a `ValStore` child): the factory owner calls the consumer's
-`create(name, wat)` with `wat = keccak256(name)` — see the create step in
-[scripts/e2e.ts](../scripts/e2e.ts) for the exact account list. The `Created`
-event (and the printed address) names the new store.
-
-Mint its route (plain owner action, deployer signs; omit `ROUTE_INDEX` to mint
-at the factory counter):
+Creates the global config and lifts the validator set. `initialize` is gated on
+the deployer being the program's upgrade authority, so it cannot be front-run.
 
 ```bash
-MULTISIG_ADDRESS=… FEED=ETH/USD STORE=<VALSTORE_ADDRESS> yarn gov-route
+cargo xtask init-verifier --bar $BAR --validators $VALIDATORS
 ```
 
-## 6. Governance operations
+## 6. Initialize the consumer factory
 
-All three go through the Squads vault: proposal → approvals → timelock →
-execute. The scripts drive the full lifecycle and need `MULTISIG_ADDRESS` plus
-a member keypair in `DEPLOYER_KEYPAIR`.
-
-**Retarget a live route** (data-model migration — deploy the new consumer,
-create its feeds, then flip the route atomically):
+Binds the feed factory to the verifier deployed above.
 
 ```bash
-MULTISIG_ADDRESS=… FEED=ETH/USD ROUTE_INDEX=0 STORE=<NEW_STORE> yarn gov-route
+cargo xtask init-consumer
 ```
 
-**Transfer an owner role**:
+The verifier address does not need to be provided here as the script can derive it from the keypair used to deploy the verifier.
+
+## 7. Initialize the router factory
 
 ```bash
-MULTISIG_ADDRESS=… PROGRAM=uscribe_val_router NEW_OWNER=<PUBKEY> yarn gov-set-owner
+cargo xtask init-router
 ```
 
-**Upgrade a program** (rebuild first with `./build.sh`; the script
-write-buffers the new binary, hands the buffer to the vault, extends
-ProgramData if the binary grew, and executes the loader `Upgrade` through
-governance):
+## 8. Hand over ownership
 
 ```bash
-MULTISIG_ADDRESS=… PROGRAM=uscribe_val_consumer yarn gov-upgrade
+cargo xtask set-owner --program verifier --new-owner $GOV_VAULT_ADDRESS
+cargo xtask set-owner --program consumer --new-owner $GOV_VAULT_ADDRESS
+cargo xtask set-owner --program router   --new-owner $GOV_VAULT_ADDRESS
 ```
 
-## Local
+## 9. Hand over the upgrade authorities
 
-Both stand up a fresh validator with the real Squads v4 program cloned from
-mainnet.
+Do this **last**: the bootstrap instructions in steps 5–7 require the deployer
+to still hold it.
 
 ```bash
-./scripts/localnet.sh        # full e2e test: deploy, govern, poke, read, upgrade
-./scripts/localnet-init.sh   # persistent local instance (validator left running)
+cargo xtask set-upgrade-authority --new-authority <GOV_VAULT_ADDRESS>
 ```
+
+On Solana whoever can upgrade a program can replace its code and so bypass any
+in-program role. The upgrade authority must therefore be at least as trusted as
+the owner roles — the same governance vault.
+
+## 10. Verify
+
+```bash
+cargo xtask status
+```
+
+Prints each program's deployment state and upgrade authority, plus every role
+holder and the current `bar`. Check that:
+
+- every upgrade authority is the governance vault,
+- the verifier owner is the governance vault, and `bar` / `validators` are correct,
+- both factory owners are the governance vault.
+
+## Local rehearsal
+
+`cargo xtask localnet` boots a validator with Squads v4 cloned from mainnet,
+deploys all three programs, and runs the end-to-end smoke test (feed, poke,
+read, offboard/onboard). Use it to rehearse before touching devnet or mainnet.

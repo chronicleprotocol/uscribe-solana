@@ -4,7 +4,9 @@ members = [
     "programs/consumers/val",
     "programs/consumers/val/router",
     "crates/consumer-interface",
+    "crates/tests",
     "sdk/val-reader",
+    "xtask",
 ]
 resolver = "2"
 

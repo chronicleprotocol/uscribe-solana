@@ -1,6 +1,4 @@
-node_modules/
 target/
+*.log
 .test-ledger/
-.test-ledger.log
 .anchor/
-yarn-error.log

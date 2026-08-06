@@ -12,4 +12,8 @@ name = "consumer_interface"
 idl-build = ["anchor-lang/idl-build"]
 
 [dependencies]
-anchor-lang = "0.31.0"
+anchor-lang = "1.1.2"
+solana-program = "3"
+
+[dev-dependencies]
+proptest = "1"
