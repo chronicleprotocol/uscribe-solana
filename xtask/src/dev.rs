@@ -121,6 +121,13 @@ struct Validator {
     child: Child,
 }
 
+impl Validator {
+    /// `Some(status)` if the process has already exited.
+    fn exited(&mut self) -> Result<Option<std::process::ExitStatus>> {
+        Ok(self.child.try_wait()?)
+    }
+}
+
 impl Drop for Validator {
     fn drop(&mut self) {
         step("stopping validator");
@@ -139,7 +146,7 @@ pub fn localnet(repo: &Path, skip_build: bool) -> Result<()> {
     let ledger = repo.join(".test-ledger");
     let _ = std::fs::remove_dir_all(&ledger);
     let log = std::fs::File::create(repo.join(".test-ledger.log"))?;
-    let validator = Validator {
+    let mut validator = Validator {
         child: Command::new("solana-test-validator")
             .args(["--reset", "--ledger"])
             .arg(&ledger)
@@ -153,7 +160,7 @@ pub fn localnet(repo: &Path, skip_build: bool) -> Result<()> {
     };
 
     run(Command::new("solana").args(["config", "set", "--url", LOCAL_RPC]))?;
-    wait_for_rpc(repo)?;
+    wait_for_rpc(repo, &mut validator)?;
 
     // The faucet lags the RPC endpoint, so this can need a moment even though
     // `cluster-version` already answers.
@@ -175,10 +182,20 @@ pub fn localnet(repo: &Path, skip_build: bool) -> Result<()> {
     result
 }
 
-fn wait_for_rpc(repo: &Path) -> Result<()> {
+/// Waits for *our* validator's RPC.
+fn wait_for_rpc(repo: &Path, validator: &mut Validator) -> Result<()> {
     step("waiting for RPC");
     let deadline = Instant::now() + Duration::from_secs(60);
     while Instant::now() < deadline {
+        if let Some(status) = validator.exited()? {
+            let log = std::fs::read_to_string(repo.join(".test-ledger.log")).unwrap_or_default();
+            let tail: Vec<&str> = log.lines().rev().take(10).collect();
+            bail!(
+                "the validator exited immediately ({status}) — is another one still \
+                 running? Last log lines:\n{}",
+                tail.into_iter().rev().collect::<Vec<_>>().join("\n")
+            );
+        }
         if Command::new("solana")
             .arg("cluster-version")
             .stdout(Stdio::null())

@@ -42,9 +42,10 @@ pub fn route(router_id: &Pubkey, index: u64) -> Pubkey {
     .0
 }
 
-pub fn poke_scratch(verifier_id: &Pubkey, digest: &[u8; 32], opener: &Pubkey) -> Pubkey {
+/// One scratch per `(opener, wat)`: a relayer reuses it for every poke of a feed.
+pub fn poke_scratch(verifier_id: &Pubkey, opener: &Pubkey, wat: &[u8; 32]) -> Pubkey {
     Pubkey::find_program_address(
-        &[verifier::PokeScratch::SEED, digest, opener.as_ref()],
+        &[verifier::PokeScratch::SEED, opener.as_ref(), wat],
         verifier_id,
     )
     .0
@@ -136,7 +137,7 @@ pub fn poke(
 ) -> Result<()> {
     let config = verifier_config(verifier_id);
     let digest = digest_of(&wat, &payload, &proof_uri);
-    let scratch = poke_scratch(verifier_id, &digest, &opener.pubkey());
+    let scratch = poke_scratch(verifier_id, &opener.pubkey(), &wat);
 
     let open = Instruction {
         program_id: *verifier_id,
@@ -147,7 +148,7 @@ pub fn poke(
             system_program: system_program::ID,
         }
         .to_account_metas(None),
-        data: verifier::instruction::OpenPokeScratch { digest }.data(),
+        data: verifier::instruction::OpenPokeScratch { wat, digest }.data(),
     };
 
     let batches: Vec<Instruction> = sigs

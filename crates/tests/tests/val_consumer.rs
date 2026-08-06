@@ -362,10 +362,7 @@ fn name() {
     assert_eq!(name, "ETH/USD");
 }
 
-/// The digest concatenates `payload ‖ proofURI` without delimiters (see
-/// consumer-interface), so a relayer can re-split a signed message and the
-/// signatures still verify. The consumer's fixed 64-byte payload length is
-/// what makes that harmless — this pins it.
+
 #[test]
 fn poke_rejects_a_payload_uri_resplit_of_a_signed_message() {
     let mut env = Env::bootstrapped();
@@ -374,21 +371,26 @@ fn poke_rejects_a_payload_uri_resplit_of_a_signed_message() {
     let payload = encode_poke_data(age, E18);
     let proof_uri = "ipfs://proof";
 
-    // Sign the honest message, then move the URI's bytes into the payload:
-    // same digest, same valid signatures, longer payload.
+    // Sign the honest message, then move the URI's bytes into the payload.
     let digest = digest_of(&feed.wat, &payload, proof_uri);
     let sigs = vec![env.validators[0].sign(&digest)];
     let mut shifted = payload.clone();
     shifted.extend_from_slice(proof_uri.as_bytes());
-    assert_eq!(digest, digest_of(&feed.wat, &shifted, ""));
+    assert_ne!(
+        digest,
+        digest_of(&feed.wat, &shifted, ""),
+        "the digest must bind the payload/proofURI boundary"
+    );
 
+    // The signatures are over the honest digest, so against the re-split one
+    // they recover to something that is not a registered validator.
     let args = PokeArgs {
         payload: Some(shifted),
         proof_uri: Some(String::new()),
         sigs: Some(sigs),
         ..PokeArgs::new(age, E18)
     };
-    assert_err(env.poke_with(&feed, args), "BadPayload");
+    assert_err(env.poke_with(&feed, args), "SignatureInvalid");
 }
 
 #[test]

@@ -1,0 +1,11 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc b37466485e3c1b7ed70f9674d8762a4187f34faee2cbd27e08066cb6a537915c # shrinks to signer_count = 1, bar = 1, batch = 1
+cc 96f5b403c61de9e780084e483eca2f5bf5f26e96ab6229505010815529aa68ae # shrinks to index = 0, byte = 1
+cc 5788605bd9d001e6f034d1a41908923d8339ea067c6066bfae22ac5a1785be36 # shrinks to first = 2, delta = 0
+cc 5f3acad6c60c4535c2ebdedc941700467510f8c9999d393907109dd0597d3cc5 # shrinks to len = 0, bytes = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 175, 238, 11, 4, 169, 255, 251, 27, 106, 161, 176, 139, 181, 104, 167, 57, 220, 137, 95, 246, 243, 165, 225, 203, 142, 22, 106, 22, 251, 255, 162, 22, 175, 125, 239, 51, 100, 0, 250, 238, 124, 72, 26, 3, 72, 197, 211, 5, 97, 226, 131, 15, 50, 4, 2, 15, 187, 203, 218, 236, 209, 213, 127, 116, 109]
+cc 25c06cf053e35206368f10f8ea1d3298cf673b0eaa96b64f338bcbd3d3353682 # shrinks to age = 1, val = 653650787868266556568177

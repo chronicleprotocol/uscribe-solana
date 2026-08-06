@@ -137,9 +137,10 @@ pub fn route_pda(index: u64) -> Pubkey {
     .0
 }
 
-pub fn poke_scratch_pda(digest: &[u8; 32], payer: &Pubkey) -> Pubkey {
+/// One scratch per `(payer, wat)`: a relayer reuses it for every poke of a feed.
+pub fn poke_scratch_pda(payer: &Pubkey, wat: &[u8; 32]) -> Pubkey {
     Pubkey::find_program_address(
-        &[verifier::PokeScratch::SEED, digest, payer.as_ref()],
+        &[verifier::PokeScratch::SEED, payer.as_ref(), wat],
         &verifier::ID,
     )
     .0
@@ -406,32 +407,32 @@ impl Env {
     // ── scratch accumulation ─────────────────────────────────────────────
 
     /// Opens a scratch owned by `opener` (the PDA is seeded by it).
-    pub fn open_poke_scratch_as(&mut self, digest: [u8; 32], opener: &Keypair) -> TxResult {
+    pub fn open_poke_scratch_as(&mut self, wat: [u8; 32], digest: [u8; 32], opener: &Keypair) -> TxResult {
         let ix = Instruction {
             program_id: verifier::ID,
             accounts: verifier::accounts::OpenPokeScratch {
                 config: verifier_config(),
-                scratch: poke_scratch_pda(&digest, &opener.pubkey()),
+                scratch: poke_scratch_pda(&opener.pubkey(), &wat),
                 payer: opener.pubkey(),
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
-            data: verifier::instruction::OpenPokeScratch { digest }.data(),
+            data: verifier::instruction::OpenPokeScratch { wat, digest }.data(),
         };
         let o = opener.insecure_clone();
         self.send(ix, &[&o])
     }
 
-    pub fn open_poke_scratch(&mut self, digest: [u8; 32]) -> TxResult {
+    pub fn open_poke_scratch(&mut self, wat: [u8; 32], digest: [u8; 32]) -> TxResult {
         let payer = self.payer.insecure_clone();
-        self.open_poke_scratch_as(digest, &payer)
+        self.open_poke_scratch_as(wat, digest, &payer)
     }
 
     /// Accumulates a signature batch into `opener`'s scratch; bundles a
     /// compute-budget bump since each signature costs ~25k CU to verify.
     pub fn accumulate_poke_scratch_as(
         &mut self,
-        digest: [u8; 32],
+        wat: [u8; 32],
         sigs: Vec<EcdsaData>,
         opener: &Keypair,
     ) -> TxResult {
@@ -440,7 +441,7 @@ impl Env {
             program_id: verifier::ID,
             accounts: verifier::accounts::AccumulatePokeScratch {
                 config: verifier_config(),
-                scratch: poke_scratch_pda(&digest, &opener.pubkey()),
+                scratch: poke_scratch_pda(&opener.pubkey(), &wat),
                 payer: opener.pubkey(),
             }
             .to_account_metas(None),
@@ -450,18 +451,18 @@ impl Env {
         self.send_ixs(&[cu, ix], &[&o])
     }
 
-    pub fn accumulate_poke_scratch(&mut self, digest: [u8; 32], sigs: Vec<EcdsaData>) -> TxResult {
+    pub fn accumulate_poke_scratch(&mut self, wat: [u8; 32], sigs: Vec<EcdsaData>) -> TxResult {
         let payer = self.payer.insecure_clone();
-        self.accumulate_poke_scratch_as(digest, sigs, &payer)
+        self.accumulate_poke_scratch_as(wat, sigs, &payer)
     }
 
     /// Read-only proof check: succeeds when the scratch holds >= bar signers.
-    pub fn verify_poke_scratch(&mut self, digest: [u8; 32], opener: &Pubkey) -> TxResult {
+    pub fn verify_poke_scratch(&mut self, wat: [u8; 32], opener: &Pubkey) -> TxResult {
         let ix = Instruction {
             program_id: verifier::ID,
             accounts: verifier::accounts::VerifyPokeScratch {
                 config: verifier_config(),
-                scratch: poke_scratch_pda(&digest, opener),
+                scratch: poke_scratch_pda(opener, &wat),
             }
             .to_account_metas(None),
             data: verifier::instruction::VerifyPokeScratch {}.data(),
@@ -477,12 +478,11 @@ impl Env {
         proof_uri: String,
         opener: &Keypair,
     ) -> TxResult {
-        let digest = digest_of(&wat, &payload, &proof_uri);
         let ix = Instruction {
             program_id: verifier::ID,
             accounts: verifier::accounts::FinalizePokeScratch {
                 config: verifier_config(),
-                scratch: poke_scratch_pda(&digest, &opener.pubkey()),
+                scratch: poke_scratch_pda(&opener.pubkey(), &wat),
                 payer: opener.pubkey(),
                 consumer_program: uscribe_val_consumer::ID,
                 consumer_store: store,
@@ -506,11 +506,11 @@ impl Env {
     }
 
 
-    pub fn close_poke_scratch_as(&mut self, digest: [u8; 32], payer: &Keypair) -> TxResult {
+    pub fn close_poke_scratch_as(&mut self, wat: [u8; 32], payer: &Keypair) -> TxResult {
         let ix = Instruction {
             program_id: verifier::ID,
             accounts: verifier::accounts::ClosePokeScratch {
-                scratch: poke_scratch_pda(&digest, &payer.pubkey()),
+                scratch: poke_scratch_pda(&payer.pubkey(), &wat),
                 payer: payer.pubkey(),
             }
             .to_account_metas(None),
@@ -597,7 +597,7 @@ impl Env {
             self.validators[..BAR as usize].iter().map(|v| v.sign(&signed_digest)).collect()
         });
         let payer = self.payer.pubkey();
-        let scratch = poke_scratch_pda(&signed_digest, &payer);
+        let scratch = poke_scratch_pda(&payer, &wat);
 
         let cu = ComputeBudgetInstruction::set_compute_unit_limit(1_400_000);
         let open = Instruction {
@@ -609,7 +609,7 @@ impl Env {
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
-            data: verifier::instruction::OpenPokeScratch { digest: signed_digest }.data(),
+            data: verifier::instruction::OpenPokeScratch { wat, digest: signed_digest }.data(),
         };
         let accumulate = Instruction {
             program_id: verifier::ID,

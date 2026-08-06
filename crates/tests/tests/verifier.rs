@@ -128,9 +128,15 @@ fn set_owner_is_owner_gated() {
 // by `poke` (one-shot) and by `accumulate_poke_scratch`; these drive the
 // scratch path, which works at any bar.
 
+/// The scratch is keyed on `(payer, wat)`; these tests only exercise signature
+/// verification, so they all share one arbitrary feed.
+fn test_wat() -> [u8; 32] {
+    wat_of("ETH/USD")
+}
+
 fn open_and_accumulate(env: &mut Env, d: [u8; 32], sigs: Vec<verifier::verify::EcdsaData>) -> TxResult {
-    env.open_poke_scratch(d).unwrap();
-    env.accumulate_poke_scratch(d, sigs)
+    env.open_poke_scratch(test_wat(), d).unwrap();
+    env.accumulate_poke_scratch(test_wat(), sigs)
 }
 
 #[test]
@@ -141,7 +147,7 @@ fn verify_accepts_validator_signatures() {
     let sigs = vec![env.validators[0].sign(&d), env.validators[1].sign(&d)];
     open_and_accumulate(&mut env, d, sigs).unwrap();
     // Two of two signers recorded, so the accumulated proof verifies.
-    env.verify_poke_scratch(d, &env.payer.pubkey()).unwrap();
+    env.verify_poke_scratch(test_wat(), &env.payer.pubkey()).unwrap();
 }
 
 #[test]
@@ -150,10 +156,10 @@ fn verify_poke_scratch_rejects_below_bar() {
     env.set_bar(2).unwrap();
     let d = digest("some chronicle message");
     let payer = env.payer.pubkey();
-    env.open_poke_scratch(d).unwrap();
-    assert_err(env.verify_poke_scratch(d, &payer), "BarNotReached");
-    env.accumulate_poke_scratch(d, vec![env.validators[0].sign(&d)]).unwrap();
-    assert_err(env.verify_poke_scratch(d, &payer), "BarNotReached");
+    env.open_poke_scratch(test_wat(), d).unwrap();
+    assert_err(env.verify_poke_scratch(test_wat(), &payer), "BarNotReached");
+    env.accumulate_poke_scratch(test_wat(), vec![env.validators[0].sign(&d)]).unwrap();
+    assert_err(env.verify_poke_scratch(test_wat(), &payer), "BarNotReached");
 }
 
 #[test]
