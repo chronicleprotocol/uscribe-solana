@@ -47,9 +47,7 @@ proptest! {
     }
 
     /// The payload is a strict 64-byte abi-encoded `PokeData`: any other
-    /// length, and any dirty padding byte in either word, is rejected. This
-    /// length check is also what makes the digest's delimiter-free
-    /// `payload ‖ proofURI` concatenation safe (see consumer-interface).
+    /// length, and any dirty padding byte in either word, is rejected.
     #[test]
     fn malformed_payloads_are_rejected(
         len in 0usize..80,
@@ -109,15 +107,15 @@ proptest! {
         let proof_uri = "ipfs://proof".to_string();
         let digest = digest_of(&feed.wat, &payload, &proof_uri);
 
-        env.open_poke_scratch(digest).unwrap();
+        env.open_poke_scratch(feed.wat, digest).unwrap();
         let sigs: Vec<_> =
             env.validators[..signer_count].iter().map(|v| v.sign(&digest)).collect();
         for chunk in sigs.chunks(batch) {
-            env.accumulate_poke_scratch(digest, chunk.to_vec()).unwrap();
+            env.accumulate_poke_scratch(feed.wat, chunk.to_vec()).unwrap();
         }
 
         let scratch: verifier::PokeScratch =
-            env.fetch(&poke_scratch_pda(&digest, &env.payer.pubkey()));
+            env.fetch(&poke_scratch_pda(&env.payer.pubkey(), &feed.wat));
         prop_assert_eq!(scratch.count as usize, signer_count);
 
         let finalize = env.finalize_poke_scratch(feed.store, feed.wat, payload, proof_uri);
@@ -134,10 +132,11 @@ proptest! {
     #[test]
     fn unlifted_signers_are_always_refused(intruders in 1usize..=3) {
         let mut env = Env::bootstrapped();
-        let digest = digest_of(&wat_of("ETH/USD"), &encode_poke_data(1, 1), "ipfs://p");
-        env.open_poke_scratch(digest).unwrap();
+        let wat = wat_of("ETH/USD");
+        let digest = digest_of(&wat, &encode_poke_data(1, 1), "ipfs://p");
+        env.open_poke_scratch(wat, digest).unwrap();
         let sigs: Vec<_> = gen_validators(intruders).iter().map(|v| v.sign(&digest)).collect();
-        assert_err(env.accumulate_poke_scratch(digest, sigs), "SignatureInvalid");
+        assert_err(env.accumulate_poke_scratch(wat, sigs), "SignatureInvalid");
     }
 
     /// A feed's stored value is only ever what the validators signed: a poke

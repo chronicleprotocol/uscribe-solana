@@ -152,11 +152,16 @@ pub mod verifier {
     // Due to solana transaction size limits it may not be possible to verify all ECDSA 
     // signatures required in a single tx. For this reason the verification is split 
     // over several transactions, with a scratch PDA used to store the temporary state.
-    //      -  `open_poke_scratch(digest)`: Init the scratch for this digest, owned by the payer.
-    //      -  `accumulate_poke_scratch(digest, sigs)`: Verify and record the signers of `sigs`
+    //      -  `open_poke_scratch(wat, digest)`: Bind the payer's scratch for `wat` to this
+    //           digest, allocating it on first use. Discards any previous accumulation.
+    //      -  `accumulate_poke_scratch(sigs)`: Verify and record the signers of `sigs`
     //           against the scratch's digest. Only callable by the scratch's opener.
-    //      -  `finalize_poke_scratch(digest)`: Succeeds if the scratch currently proves `bar`
-    //           validators signed its and pokes the consumer.
+    //      -  `finalize_poke_scratch(wat, payload, proof_uri)`: Succeeds if the scratch proves
+    //           `bar` validators signed this message, then pokes the consumer.
+    //
+    // The scratch is seeded by `(payer, wat)`, so each relayer holds one per feed and reuses
+    // it across pokes rather than paying rent per message. It is not closed on finalize;
+    // `close_poke_scratch` reclaims the rent when retiring a relayer.
     //
     // The poke finalization requires a consumer program to receive the poke. The consumer
     // should receive the signed CPI from the verifier config PDA and verify the signature
@@ -167,15 +172,25 @@ pub mod verifier {
     // This method can be used in situations where the poke forwarding is not applicable, such
     // as in a pull oracle implementation.
 
-    /// Opens a signature scratch for `digest`, owned by the payer: the PDA is
-    /// seeded by `(digest, payer)`, so scratches never collide and only the
-    /// opener can accumulate into, finalize, or close theirs. The payer funds
-    /// the rent and is refunded when it closes.
-    /// 
+    /// Opens the payer's scratch for `wat` and binds it to `digest`.
+    ///
+    /// The PDA is seeded by `(payer, wat)`, so a relayer has exactly one scratch
+    /// per feed and reuses it for every poke of that feed. Allocated on first
+    /// use, then rewritten rather than reallocated. Nobody else can accumulate
+    /// into, finalize, or close it.
+    ///
+    /// Reopening **discards** any existing accumulation.
+    ///
+    /// `wat`: The feed this scratch belongs to.
     /// `digest`: The digest to accumulate signatures for.
-    pub fn open_poke_scratch(ctx: Context<OpenPokeScratch>, digest: [u8; 32]) -> Result<()> {
+    pub fn open_poke_scratch(
+        ctx: Context<OpenPokeScratch>,
+        wat: [u8; 32],
+        digest: [u8; 32]
+    ) -> Result<()> {
         let cfg = ctx.accounts.config.load()?;
         let scratch = &mut ctx.accounts.scratch;
+        scratch.wat = wat;
         scratch.digest = digest;
         scratch.epoch = cfg.epoch();
         scratch.payer = ctx.accounts.payer.key();
@@ -224,8 +239,8 @@ pub mod verifier {
     /// Requires the scratch for this exact `(wat, payload, proof_uri)`
     /// to hold at least `bar` verified signers, then emits the `proof_uri`
     /// and CPIs `poke` on the named consumer.
-    /// Only callable by the scratch's opener; the scratch is closed and its rent
-    /// refunded to them.
+    /// Only callable by the scratch's opener. The scratch is left in place for
+    /// the next poke of this feed by this relayer.
     /// 
     /// `wat`: The wat of the message to poke, (should match the receiving consumers configured wat)
     /// `payload`: The payload of the message to poke, opaque to the verifier.
@@ -268,9 +283,7 @@ pub mod verifier {
         )
     }
 
-    /// Closes a scratch without poking; abandoning an accumulation, or
-    /// reclaiming the rent of one only ever used through `verify_poke_scratch`.
-    /// Only callable by the scratch's opener.
+    /// Closes a scratch. Only callable by the scratch's opener.
     pub fn close_poke_scratch(_ctx: Context<ClosePokeScratch>) -> Result<()> {
         Ok(())
     }
@@ -322,7 +335,11 @@ impl VerifierConfig {
 #[account]
 #[derive(InitSpace)]
 pub struct PokeScratch {
-    /// The digest signatures are accumulated for; also this PDA's seed.
+    /// The feed this scratch belongs to; part of the PDA's seeds, so each
+    /// relayer has exactly one scratch per feed.
+    pub wat: [u8; 32],
+    /// The digest signatures are accumulated for. Reset on every `open`, so a
+    /// scratch only ever holds signatures for its current message.
     pub digest: [u8; 32],
     /// Config epoch at open; a registry change strands the scratch.
     pub epoch: u64,
@@ -365,10 +382,6 @@ pub struct Initialize<'info> {
 /// Owner gate shared by config-mutating instructions.
 #[derive(Accounts)]
 /// Owner-gated context, shared by every instruction only the owner may call.
-///
-/// Deliberately *not* named `Owner`: that would shadow the prelude's `Owner`
-/// trait in the type namespace and break `anchor idl build`, whose codegen
-/// emits an unqualified `<T>::owner()`.
 pub struct OwnerOnly<'info> {
     #[account(mut, seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
     pub config: AccountLoader<'info, VerifierConfig>,
@@ -377,17 +390,20 @@ pub struct OwnerOnly<'info> {
 }
 
 #[derive(Accounts)]
-#[instruction(digest: [u8; 32])]
+#[instruction(wat: [u8; 32], digest: [u8; 32])]
 pub struct OpenPokeScratch<'info> {
     #[account(seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
     pub config: AccountLoader<'info, VerifierConfig>,
-    /// Seeded by `(digest, payer)`: to prevent squatting or front-running, 
-    /// as only the `payer` may accumulate into, finalize, or close their scratch.
+    /// Seeded by `(payer, wat)`: one scratch per relayer per feed.
+    ///
+    /// `init_if_needed` as the account is
+    /// created once and then reused. The handler overwrites every field, so a
+    /// reopen cannot inherit state from the previous message.
     #[account(
-        init,
+        init_if_needed,
         payer = payer,
         space = 8 + PokeScratch::INIT_SPACE,
-        seeds = [PokeScratch::SEED, digest.as_ref(), payer.key().as_ref()],
+        seeds = [PokeScratch::SEED, payer.key().as_ref(), wat.as_ref()],
         bump
     )]
     pub scratch: Account<'info, PokeScratch>,
@@ -404,7 +420,7 @@ pub struct AccumulatePokeScratch<'info> {
     pub config: AccountLoader<'info, VerifierConfig>,
     #[account(
         mut,
-        seeds = [PokeScratch::SEED, scratch.digest.as_ref(), payer.key().as_ref()],
+        seeds = [PokeScratch::SEED, payer.key().as_ref(), scratch.wat.as_ref()],
         bump = scratch.bump,
     )]
     pub scratch: Account<'info, PokeScratch>,
@@ -412,22 +428,20 @@ pub struct AccumulatePokeScratch<'info> {
 }
 
 #[derive(Accounts)]
+#[instruction(wat: [u8; 32])]
 pub struct FinalizePokeScratch<'info> {
     /// The global config; also the PDA that signs the consumer CPI.
     #[account(seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
     pub config: AccountLoader<'info, VerifierConfig>,
     /// The scratch for the finalized message, the handler checks its digest
-    /// against the recomputed one. Closed on success, rent to the opener.
-    /// CHECK: seed contains the signer (`payer`).
+    /// against the recomputed one.
     #[account(
         mut,
-        close = payer,
-        seeds = [PokeScratch::SEED, scratch.digest.as_ref(), payer.key().as_ref()],
+        seeds = [PokeScratch::SEED, payer.key().as_ref(), wat.as_ref()],
         bump = scratch.bump,
     )]
     pub scratch: Account<'info, PokeScratch>,
-    /// The opener: signs (only they may finish their scratch) and is refunded
-    /// the rent.
+    /// The opener: only they may finalize their scratch.
     #[account(mut)]
     pub payer: Signer<'info>,
     /// CHECK: the consumer program to poke (any program exposing `poke`).
@@ -444,7 +458,7 @@ pub struct VerifyPokeScratch<'info> {
     #[account(seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
     pub config: AccountLoader<'info, VerifierConfig>,
     #[account(
-        seeds = [PokeScratch::SEED, scratch.digest.as_ref(), scratch.payer.as_ref()],
+        seeds = [PokeScratch::SEED, scratch.payer.as_ref(), scratch.wat.as_ref()],
         bump = scratch.bump
     )]
     pub scratch: Account<'info, PokeScratch>,
@@ -455,7 +469,7 @@ pub struct ClosePokeScratch<'info> {
     #[account(
         mut,
         close = payer,
-        seeds = [PokeScratch::SEED, scratch.digest.as_ref(), payer.key().as_ref()],
+        seeds = [PokeScratch::SEED, payer.key().as_ref(), scratch.wat.as_ref()],
         bump = scratch.bump,
     )]
     pub scratch: Account<'info, PokeScratch>,

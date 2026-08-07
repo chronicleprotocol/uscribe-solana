@@ -69,18 +69,18 @@ pub fn scheme_ecdsa() -> [u8; 32] {
 }
 
 /// `keccak256("\x19Chronicle Signed Message:\n32" ++ keccak256(scheme ++ wat ++
-/// payload ++ proofURI))` — byte-identical to the EVM oracle.
+/// keccak256(payload) ++ keccak256(proofURI)))`
 pub fn chronicle_signed_message(
     scheme: &[u8; 32],
     wat: &[u8; 32],
     payload: &[u8],
     proof_uri: &str,
 ) -> [u8; 32] {
-    let mut inner = Vec::with_capacity(64 + payload.len() + proof_uri.len());
-    inner.extend_from_slice(scheme);
-    inner.extend_from_slice(wat);
-    inner.extend_from_slice(payload);
-    inner.extend_from_slice(proof_uri.as_bytes());
+    let mut inner = [0u8; 128];
+    inner[..32].copy_from_slice(scheme);
+    inner[32..64].copy_from_slice(wat);
+    inner[64..96].copy_from_slice(&keccak::hash(payload).to_bytes());
+    inner[96..].copy_from_slice(&keccak::hash(proof_uri.as_bytes()).to_bytes());
     let inner_hash = keccak::hash(&inner).to_bytes();
 
     let mut outer = Vec::with_capacity(29 + 32);
@@ -116,22 +116,24 @@ mod tests {
 
         // Recompute the spec formula independently of the implementation:
         // keccak("\x19Chronicle Signed Message:\n32" ++ keccak(scheme ++ wat
-        // ++ payload ++ proofURI)).
+        // ++ keccak(payload) ++ keccak(proofURI))).
         let mut inner = Vec::new();
         inner.extend_from_slice(&scheme);
         inner.extend_from_slice(&wat);
-        inner.extend_from_slice(payload);
-        inner.extend_from_slice(proof_uri.as_bytes());
+        inner.extend_from_slice(&keccak::hash(payload).to_bytes());
+        inner.extend_from_slice(&keccak::hash(proof_uri.as_bytes()).to_bytes());
         let mut outer = b"\x19Chronicle Signed Message:\n32".to_vec();
         outer.extend_from_slice(&keccak::hash(&inner).to_bytes());
         assert_eq!(msg_hash, keccak::hash(&outer).to_bytes());
 
-        // Golden vector: any change to the construction breaks EVM
-        // compatibility, so freeze the expected digest.
+        // Golden vector computed from EVM uScribe's own formula with
+        // `cast keccak`, not from this implementation — so it catches a change
+        // here rather than blessing one.
         assert_eq!(
             msg_hash,
             [
-                15, 120, 170, 133, 35, 251, 223, 118, 229, 51, 220, 43, 154, 184, 249, 58, 38, 222, 41, 9, 24, 217, 109, 35, 81, 187, 113, 125, 28, 225, 173, 176
+                177, 1, 7, 155, 153, 105, 23, 120, 112, 127, 64, 108, 24, 167, 218, 18, 49, 64,
+                80, 160, 137, 57, 106, 130, 243, 168, 17, 249, 205, 218, 85, 15
             ]
         );
     }
@@ -186,27 +188,15 @@ mod proptests {
             prop_assert_ne!(base, digest(&wat, &longer, &uri));
         }
 
-        /// **The payload/proofURI boundary is not bound by the digest.** The
-        /// preimage is `scheme ‖ wat ‖ payload ‖ proofURI` with no length
-        /// delimiters (byte-identical to EVM uScribe), so moving bytes across
-        /// that boundary keeps the signatures valid — a relayer can re-split
-        /// `(payload, proofURI)` freely.
-        ///
-        /// This is safe **only because consumers pin their payload length**:
-        /// the val consumer requires exactly 64 bytes, so every re-split is
-        /// rejected. A consumer accepting variable-length payloads must
-        /// disambiguate some other way, or a relayer could shift proofURI
-        /// bytes into the value. This test pins the property so the
-        /// requirement can't be forgotten.
         #[test]
-        fn digest_does_not_bind_the_payload_uri_boundary(
+        fn digest_binds_the_payload_uri_boundary(
             wat: [u8; 32],
             a in "[a-z]{1,16}",
             b in "[a-z]{1,16}",
         ) {
             let split = digest(&wat, a.as_bytes(), &b);
             let joined = digest(&wat, format!("{a}{b}").as_bytes(), "");
-            prop_assert_eq!(split, joined, "the concatenation is delimiter-free by design");
+            prop_assert_ne!(split, joined, "re-splitting the pair must change the digest");
         }
 
         /// `PokeArgs` is the sender/receiver ABI: it must round-trip exactly.
