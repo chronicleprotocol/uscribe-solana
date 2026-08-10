@@ -19,7 +19,7 @@ use solana_sdk::signature::{Keypair, Signer};
 use solana_sdk_ids::system_program;
 use solana_sdk::transaction::Transaction;
 
-use verifier::verify::EcdsaData;
+use verifier::crypto::EcdsaData;
 
 pub type TxResult = Result<TransactionMetadata, FailedTransactionMetadata>;
 
@@ -99,8 +99,8 @@ pub fn encode_poke_data(age: u64, val: u128) -> Vec<u8> {
 }
 
 pub fn digest_of(wat: &[u8; 32], payload: &[u8], proof_uri: &str) -> [u8; 32] {
-    consumer_interface::chronicle_signed_message(
-        &consumer_interface::scheme_ecdsa(),
+    verifier::crypto::chronicle_signed_message(
+        &verifier::crypto::scheme_ecdsa(),
         wat,
         payload,
         proof_uri,
@@ -407,30 +407,30 @@ impl Env {
     // ── scratch accumulation ─────────────────────────────────────────────
 
     /// Opens a scratch owned by `opener` (the PDA is seeded by it).
-    pub fn open_poke_scratch_as(&mut self, wat: [u8; 32], digest: [u8; 32], opener: &Keypair) -> TxResult {
+    pub fn poke_open_as(&mut self, wat: [u8; 32], digest: [u8; 32], opener: &Keypair) -> TxResult {
         let ix = Instruction {
             program_id: verifier::ID,
-            accounts: verifier::accounts::OpenPokeScratch {
+            accounts: verifier::accounts::PokeOpen {
                 config: verifier_config(),
                 scratch: poke_scratch_pda(&opener.pubkey(), &wat),
                 payer: opener.pubkey(),
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
-            data: verifier::instruction::OpenPokeScratch { wat, digest }.data(),
+            data: verifier::instruction::PokeOpen { wat, digest }.data(),
         };
         let o = opener.insecure_clone();
         self.send(ix, &[&o])
     }
 
-    pub fn open_poke_scratch(&mut self, wat: [u8; 32], digest: [u8; 32]) -> TxResult {
+    pub fn poke_open(&mut self, wat: [u8; 32], digest: [u8; 32]) -> TxResult {
         let payer = self.payer.insecure_clone();
-        self.open_poke_scratch_as(wat, digest, &payer)
+        self.poke_open_as(wat, digest, &payer)
     }
 
     /// Accumulates a signature batch into `opener`'s scratch; bundles a
     /// compute-budget bump since each signature costs ~25k CU to verify.
-    pub fn accumulate_poke_scratch_as(
+    pub fn poke_accumulate_as(
         &mut self,
         wat: [u8; 32],
         sigs: Vec<EcdsaData>,
@@ -439,38 +439,38 @@ impl Env {
         let cu = ComputeBudgetInstruction::set_compute_unit_limit(1_400_000);
         let ix = Instruction {
             program_id: verifier::ID,
-            accounts: verifier::accounts::AccumulatePokeScratch {
+            accounts: verifier::accounts::PokeAccumulate {
                 config: verifier_config(),
                 scratch: poke_scratch_pda(&opener.pubkey(), &wat),
                 payer: opener.pubkey(),
             }
             .to_account_metas(None),
-            data: verifier::instruction::AccumulatePokeScratch { sigs }.data(),
+            data: verifier::instruction::PokeAccumulate { sigs }.data(),
         };
         let o = opener.insecure_clone();
         self.send_ixs(&[cu, ix], &[&o])
     }
 
-    pub fn accumulate_poke_scratch(&mut self, wat: [u8; 32], sigs: Vec<EcdsaData>) -> TxResult {
+    pub fn poke_accumulate(&mut self, wat: [u8; 32], sigs: Vec<EcdsaData>) -> TxResult {
         let payer = self.payer.insecure_clone();
-        self.accumulate_poke_scratch_as(wat, sigs, &payer)
+        self.poke_accumulate_as(wat, sigs, &payer)
     }
 
     /// Read-only proof check: succeeds when the scratch holds >= bar signers.
-    pub fn verify_poke_scratch(&mut self, wat: [u8; 32], opener: &Pubkey) -> TxResult {
+    pub fn poke_verify(&mut self, wat: [u8; 32], opener: &Pubkey) -> TxResult {
         let ix = Instruction {
             program_id: verifier::ID,
-            accounts: verifier::accounts::VerifyPokeScratch {
+            accounts: verifier::accounts::PokeVerify {
                 config: verifier_config(),
                 scratch: poke_scratch_pda(opener, &wat),
             }
             .to_account_metas(None),
-            data: verifier::instruction::VerifyPokeScratch {}.data(),
+            data: verifier::instruction::PokeVerify {}.data(),
         };
         self.send(ix, &[])
     }
 
-    pub fn finalize_poke_scratch_as(
+    pub fn poke_finalize_as(
         &mut self,
         store: Pubkey,
         wat: [u8; 32],
@@ -480,7 +480,7 @@ impl Env {
     ) -> TxResult {
         let ix = Instruction {
             program_id: verifier::ID,
-            accounts: verifier::accounts::FinalizePokeScratch {
+            accounts: verifier::accounts::PokeFinalize {
                 config: verifier_config(),
                 scratch: poke_scratch_pda(&opener.pubkey(), &wat),
                 payer: opener.pubkey(),
@@ -488,13 +488,13 @@ impl Env {
                 consumer_store: store,
             }
             .to_account_metas(None),
-            data: verifier::instruction::FinalizePokeScratch { wat, payload, proof_uri }.data(),
+            data: verifier::instruction::PokeFinalize { wat, payload, proof_uri }.data(),
         };
         let o = opener.insecure_clone();
         self.send(ix, &[&o])
     }
 
-    pub fn finalize_poke_scratch(
+    pub fn poke_finalize(
         &mut self,
         store: Pubkey,
         wat: [u8; 32],
@@ -502,22 +502,27 @@ impl Env {
         proof_uri: String,
     ) -> TxResult {
         let payer = self.payer.insecure_clone();
-        self.finalize_poke_scratch_as(store, wat, payload, proof_uri, &payer)
+        self.poke_finalize_as(store, wat, payload, proof_uri, &payer)
     }
 
 
-    pub fn close_poke_scratch_as(&mut self, wat: [u8; 32], payer: &Keypair) -> TxResult {
+    pub fn poke_close_as(&mut self, wat: [u8; 32], payer: &Keypair) -> TxResult {
         let ix = Instruction {
             program_id: verifier::ID,
-            accounts: verifier::accounts::ClosePokeScratch {
+            accounts: verifier::accounts::PokeClose {
                 scratch: poke_scratch_pda(&payer.pubkey(), &wat),
                 payer: payer.pubkey(),
             }
             .to_account_metas(None),
-            data: verifier::instruction::ClosePokeScratch {}.data(),
+            data: verifier::instruction::PokeClose {}.data(),
         };
         let p = payer.insecure_clone();
         self.send(ix, &[&p])
+    }
+
+    pub fn poke_close(&mut self, wat: [u8; 32]) -> TxResult {
+        let payer = self.payer.insecure_clone();
+        self.poke_close_as(wat, &payer)
     }
 
     // ── val consumer instructions ────────────────────────────────────────
@@ -587,7 +592,7 @@ impl Env {
     /// Pokes in **one transaction**: open + accumulate + finalize batched as
     /// three instructions, which is how small bars (~11 signatures) are poked
     /// in production. Larger bars split the accumulate step across
-    /// transactions (see `accumulate_poke_scratch`).
+    /// transactions (see `poke_accumulate`).
     pub fn poke_with(&mut self, feed: &Feed, args: PokeArgs) -> TxResult {
         let wat = args.wat.unwrap_or(feed.wat);
         let payload = args.payload.unwrap_or_else(|| encode_poke_data(args.age, args.val));
@@ -602,28 +607,28 @@ impl Env {
         let cu = ComputeBudgetInstruction::set_compute_unit_limit(1_400_000);
         let open = Instruction {
             program_id: verifier::ID,
-            accounts: verifier::accounts::OpenPokeScratch {
+            accounts: verifier::accounts::PokeOpen {
                 config: verifier_config(),
                 scratch,
                 payer,
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
-            data: verifier::instruction::OpenPokeScratch { wat, digest: signed_digest }.data(),
+            data: verifier::instruction::PokeOpen { wat, digest: signed_digest }.data(),
         };
         let accumulate = Instruction {
             program_id: verifier::ID,
-            accounts: verifier::accounts::AccumulatePokeScratch {
+            accounts: verifier::accounts::PokeAccumulate {
                 config: verifier_config(),
                 scratch,
                 payer,
             }
             .to_account_metas(None),
-            data: verifier::instruction::AccumulatePokeScratch { sigs }.data(),
+            data: verifier::instruction::PokeAccumulate { sigs }.data(),
         };
         let finalize = Instruction {
             program_id: verifier::ID,
-            accounts: verifier::accounts::FinalizePokeScratch {
+            accounts: verifier::accounts::PokeFinalize {
                 config: verifier_config(),
                 scratch,
                 payer,
@@ -631,7 +636,7 @@ impl Env {
                 consumer_store: args.store.unwrap_or(feed.store),
             }
             .to_account_metas(None),
-            data: verifier::instruction::FinalizePokeScratch { wat, payload, proof_uri }.data(),
+            data: verifier::instruction::PokeFinalize { wat, payload, proof_uri }.data(),
         };
         self.send_ixs(&[cu, open, accumulate, finalize], &[])
     }

@@ -107,18 +107,18 @@ proptest! {
         let proof_uri = "ipfs://proof".to_string();
         let digest = digest_of(&feed.wat, &payload, &proof_uri);
 
-        env.open_poke_scratch(feed.wat, digest).unwrap();
+        env.poke_open(feed.wat, digest).unwrap();
         let sigs: Vec<_> =
             env.validators[..signer_count].iter().map(|v| v.sign(&digest)).collect();
         for chunk in sigs.chunks(batch) {
-            env.accumulate_poke_scratch(feed.wat, chunk.to_vec()).unwrap();
+            env.poke_accumulate(feed.wat, chunk.to_vec()).unwrap();
         }
 
         let scratch: verifier::PokeScratch =
             env.fetch(&poke_scratch_pda(&env.payer.pubkey(), &feed.wat));
         prop_assert_eq!(scratch.count as usize, signer_count);
 
-        let finalize = env.finalize_poke_scratch(feed.store, feed.wat, payload, proof_uri);
+        let finalize = env.poke_finalize(feed.store, feed.wat, payload, proof_uri);
         if signer_count >= bar as usize {
             prop_assert!(finalize.is_ok(), "{signer_count} signers should satisfy bar {bar}");
             prop_assert_eq!(env.fetch::<uscribe_val_consumer::ValStore>(&feed.store).age, age);
@@ -134,9 +134,9 @@ proptest! {
         let mut env = Env::bootstrapped();
         let wat = wat_of("ETH/USD");
         let digest = digest_of(&wat, &encode_poke_data(1, 1), "ipfs://p");
-        env.open_poke_scratch(wat, digest).unwrap();
+        env.poke_open(wat, digest).unwrap();
         let sigs: Vec<_> = gen_validators(intruders).iter().map(|v| v.sign(&digest)).collect();
-        assert_err(env.accumulate_poke_scratch(wat, sigs), "SignatureInvalid");
+        assert_err(env.poke_accumulate(wat, sigs), "SignatureInvalid");
     }
 
     /// A feed's stored value is only ever what the validators signed: a poke

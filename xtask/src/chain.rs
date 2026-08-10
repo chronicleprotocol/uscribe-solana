@@ -8,7 +8,7 @@ use solana_sdk::instruction::Instruction;
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::{Keypair, Signer};
 use solana_sdk_ids::system_program;
-use verifier::verify::EcdsaData;
+use verifier::crypto::EcdsaData;
 
 use crate::rpc::Rpc;
 
@@ -66,8 +66,8 @@ pub fn encode_poke_data(age: u64, val: u128) -> Vec<u8> {
 }
 
 pub fn digest_of(wat: &[u8; 32], payload: &[u8], proof_uri: &str) -> [u8; 32] {
-    consumer_interface::chronicle_signed_message(
-        &consumer_interface::scheme_ecdsa(),
+    verifier::crypto::chronicle_signed_message(
+        &verifier::crypto::scheme_ecdsa(),
         wat,
         payload,
         proof_uri,
@@ -141,33 +141,33 @@ pub fn poke(
 
     let open = Instruction {
         program_id: *verifier_id,
-        accounts: verifier::accounts::OpenPokeScratch {
+        accounts: verifier::accounts::PokeOpen {
             config,
             scratch,
             payer: opener.pubkey(),
             system_program: system_program::ID,
         }
         .to_account_metas(None),
-        data: verifier::instruction::OpenPokeScratch { wat, digest }.data(),
+        data: verifier::instruction::PokeOpen { wat, digest }.data(),
     };
 
     let batches: Vec<Instruction> = sigs
         .chunks(SIGS_PER_TX)
         .map(|chunk| Instruction {
             program_id: *verifier_id,
-            accounts: verifier::accounts::AccumulatePokeScratch {
+            accounts: verifier::accounts::PokeAccumulate {
                 config,
                 scratch,
                 payer: opener.pubkey(),
             }
             .to_account_metas(None),
-            data: verifier::instruction::AccumulatePokeScratch { sigs: chunk.to_vec() }.data(),
+            data: verifier::instruction::PokeAccumulate { sigs: chunk.to_vec() }.data(),
         })
         .collect();
 
     let finalize = Instruction {
         program_id: *verifier_id,
-        accounts: verifier::accounts::FinalizePokeScratch {
+        accounts: verifier::accounts::PokeFinalize {
             config,
             scratch,
             payer: opener.pubkey(),
@@ -175,7 +175,7 @@ pub fn poke(
             consumer_store: *consumer_store,
         }
         .to_account_metas(None),
-        data: verifier::instruction::FinalizePokeScratch { wat, payload, proof_uri }.data(),
+        data: verifier::instruction::PokeFinalize { wat, payload, proof_uri }.data(),
     };
 
     if batches.len() <= 1 {
