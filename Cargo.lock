@@ -7487,6 +7487,7 @@ dependencies = [
  "anchor-lang",
  "bytemuck",
  "consumer-interface",
+ "proptest",
  "solana-program",
 ]
 

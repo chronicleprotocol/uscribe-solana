@@ -264,7 +264,7 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
         "owner offboarded the feed: val/age zeroed, marked un-pokable"
     );
 
-    let poke_second = |sigs: Vec<verifier::verify::EcdsaData>| {
+    let poke_second = |sigs: Vec<verifier::crypto::EcdsaData>| {
         chain::poke(
             rpc,
             &programs.verifier,

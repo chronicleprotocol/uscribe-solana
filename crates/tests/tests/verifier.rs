@@ -125,7 +125,7 @@ fn set_owner_is_owner_gated() {
 // ── signature verification ───────────────────────────────────────────────────
 //
 // The signature rules live in one place (`recover_validator_id`), reached both
-// by `poke` (one-shot) and by `accumulate_poke_scratch`; these drive the
+// by `poke` (one-shot) and by `poke_accumulate`; these drive the
 // scratch path, which works at any bar.
 
 /// The scratch is keyed on `(payer, wat)`; these tests only exercise signature
@@ -134,9 +134,9 @@ fn test_wat() -> [u8; 32] {
     wat_of("ETH/USD")
 }
 
-fn open_and_accumulate(env: &mut Env, d: [u8; 32], sigs: Vec<verifier::verify::EcdsaData>) -> TxResult {
-    env.open_poke_scratch(test_wat(), d).unwrap();
-    env.accumulate_poke_scratch(test_wat(), sigs)
+fn open_and_accumulate(env: &mut Env, d: [u8; 32], sigs: Vec<verifier::crypto::EcdsaData>) -> TxResult {
+    env.poke_open(test_wat(), d).unwrap();
+    env.poke_accumulate(test_wat(), sigs)
 }
 
 #[test]
@@ -147,19 +147,19 @@ fn verify_accepts_validator_signatures() {
     let sigs = vec![env.validators[0].sign(&d), env.validators[1].sign(&d)];
     open_and_accumulate(&mut env, d, sigs).unwrap();
     // Two of two signers recorded, so the accumulated proof verifies.
-    env.verify_poke_scratch(test_wat(), &env.payer.pubkey()).unwrap();
+    env.poke_verify(test_wat(), &env.payer.pubkey()).unwrap();
 }
 
 #[test]
-fn verify_poke_scratch_rejects_below_bar() {
+fn poke_verify_rejects_below_bar() {
     let mut env = Env::bootstrapped();
     env.set_bar(2).unwrap();
     let d = digest("some chronicle message");
     let payer = env.payer.pubkey();
-    env.open_poke_scratch(test_wat(), d).unwrap();
-    assert_err(env.verify_poke_scratch(test_wat(), &payer), "BarNotReached");
-    env.accumulate_poke_scratch(test_wat(), vec![env.validators[0].sign(&d)]).unwrap();
-    assert_err(env.verify_poke_scratch(test_wat(), &payer), "BarNotReached");
+    env.poke_open(test_wat(), d).unwrap();
+    assert_err(env.poke_verify(test_wat(), &payer), "BarNotReached");
+    env.poke_accumulate(test_wat(), vec![env.validators[0].sign(&d)]).unwrap();
+    assert_err(env.poke_verify(test_wat(), &payer), "BarNotReached");
 }
 
 #[test]

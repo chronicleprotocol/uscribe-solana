@@ -3,11 +3,11 @@
 use anchor_lang::prelude::*;
 use solana_program::program::set_return_data;
 
-use consumer_interface::{ chronicle_signed_message, cpi_poke, scheme_ecdsa, PokeArgs };
+use consumer_interface::{ cpi_poke, PokeArgs };
 
-pub mod verify;
+pub mod crypto;
 
-use verify::{ recover_validator_id, EcdsaData };
+use crypto::{ chronicle_signed_message, recover_validator_id, scheme_ecdsa, EcdsaData };
 
 declare_id!("Dnq2YmsdACNnCgyXgVtgwaDvgffTt68sgEKVue2XsgPY");
 
@@ -21,8 +21,8 @@ declare_id!("Dnq2YmsdACNnCgyXgVtgwaDvgffTt68sgEKVue2XsgPY");
 ///
 /// The verifier after validating a poke can forward the poke payload
 /// to a consumer using a signed CPI. The `consumer_interface` crate
-/// defines the `poke` interface and the `chronicle_signed_message`
-/// digest scheme.
+/// defines the `poke` interface; [`crypto`] defines the message
+/// validators sign and the recovery that checks their signatures.
 /// 
 /// Consumers MUST implement application specific logic to prevent
 /// replayability issues. uScribe only verifies that the respective
@@ -152,22 +152,22 @@ pub mod verifier {
     // Due to solana transaction size limits it may not be possible to verify all ECDSA 
     // signatures required in a single tx. For this reason the verification is split 
     // over several transactions, with a scratch PDA used to store the temporary state.
-    //      -  `open_poke_scratch(wat, digest)`: Bind the payer's scratch for `wat` to this
+    //      -  `poke_open(wat, digest)`: Bind the payer's scratch for `wat` to this
     //           digest, allocating it on first use. Discards any previous accumulation.
-    //      -  `accumulate_poke_scratch(sigs)`: Verify and record the signers of `sigs`
+    //      -  `poke_accumulate(sigs)`: Verify and record the signers of `sigs`
     //           against the scratch's digest. Only callable by the scratch's opener.
-    //      -  `finalize_poke_scratch(wat, payload, proof_uri)`: Succeeds if the scratch proves
+    //      -  `poke_finalize(wat, payload, proof_uri)`: Succeeds if the scratch proves
     //           `bar` validators signed this message, then pokes the consumer.
     //
     // The scratch is seeded by `(payer, wat)`, so each relayer holds one per feed and reuses
     // it across pokes rather than paying rent per message. It is not closed on finalize;
-    // `close_poke_scratch` reclaims the rent when retiring a relayer.
+    // `poke_close` reclaims the rent when retiring a relayer.
     //
     // The poke finalization requires a consumer program to receive the poke. The consumer
     // should receive the signed CPI from the verifier config PDA and verify the signature
     // as well as the `wat`.
     //
-    // The `verify_poke_scratch` instruction is permissionless and allows any program to validate
+    // The `poke_verify` instruction is permissionless and allows any program to validate
     // that a poke scratch has accumulated at least `bar` signatures for a given digest.
     // This method can be used in situations where the poke forwarding is not applicable, such
     // as in a pull oracle implementation.
@@ -183,8 +183,8 @@ pub mod verifier {
     ///
     /// `wat`: The feed this scratch belongs to.
     /// `digest`: The digest to accumulate signatures for.
-    pub fn open_poke_scratch(
-        ctx: Context<OpenPokeScratch>,
+    pub fn poke_open(
+        ctx: Context<PokeOpen>,
         wat: [u8; 32],
         digest: [u8; 32]
     ) -> Result<()> {
@@ -197,6 +197,7 @@ pub mod verifier {
         scratch.signed = [0; 4];
         scratch.count = 0;
         scratch.bump = ctx.bumps.scratch;
+        emit!(UPokeOpened { wat, digest, payer: scratch.payer });
         Ok(())
     }
 
@@ -204,14 +205,15 @@ pub mod verifier {
     /// Only callable by the scratch's opener. 
     /// 
     /// `sigs`: The ECDSA signatures to verify and accumulate.
-    pub fn accumulate_poke_scratch(
-        ctx: Context<AccumulatePokeScratch>,
+    pub fn poke_accumulate(
+        ctx: Context<PokeAccumulate>,
         sigs: Vec<EcdsaData>
     ) -> Result<()> {
         let cfg = ctx.accounts.config.load()?;
         let scratch = &mut ctx.accounts.scratch;
         require!(scratch.epoch == cfg.epoch(), VerifierError::StaleScratch);
 
+        let mut added = Vec::with_capacity(sigs.len());
         for sig in &sigs {
             let id = recover_validator_id(&cfg, &scratch.digest, sig)?;
             // The bitmap guarantees each validator counts once.
@@ -219,7 +221,14 @@ pub mod verifier {
             require!((scratch.signed[word] & mask) == 0, VerifierError::DoubleSigningAttempted);
             scratch.signed[word] |= mask;
             scratch.count += 1;
+            added.push(id as u8);
         }
+        emit!(UPokeAccumulated {
+            wat: scratch.wat,
+            payer: scratch.payer,
+            added,
+            count: scratch.count,
+        });
         Ok(())
     }
 
@@ -227,7 +236,7 @@ pub mod verifier {
     /// digest (and its registry epoch is still current), returning the digest
     /// as return data. Permissionless and read-only: any program can CPI this
     /// to check "enough validators signed *this* message".
-    pub fn verify_poke_scratch(ctx: Context<VerifyPokeScratch>) -> Result<()> {
+    pub fn poke_verify(ctx: Context<PokeVerify>) -> Result<()> {
         let cfg = ctx.accounts.config.load()?;
         let scratch = &ctx.accounts.scratch;
         require!(scratch.epoch == cfg.epoch(), VerifierError::StaleScratch);
@@ -245,8 +254,8 @@ pub mod verifier {
     /// `wat`: The wat of the message to poke, (should match the receiving consumers configured wat)
     /// `payload`: The payload of the message to poke, opaque to the verifier.
     /// `proof_uri`: The URI of the proof to poke, opaque to the verifier.
-    pub fn finalize_poke_scratch<'info>(
-        ctx: Context<'info, FinalizePokeScratch<'info>>,
+    pub fn poke_finalize<'info>(
+        ctx: Context<'info, PokeFinalize<'info>>,
         wat: [u8; 32],
         payload: Vec<u8>,
         proof_uri: String
@@ -254,15 +263,13 @@ pub mod verifier {
         // Compute the digest of the message to poke.
         let digest = chronicle_signed_message(&scheme_ecdsa(), &wat, &payload, &proof_uri);
 
-        let bump = {
-            let cfg = ctx.accounts.config.load()?;
-            let scratch = &ctx.accounts.scratch;
-            // The scratch must be for this exact message and current registry configuration.
-            require!(scratch.digest == digest, VerifierError::ScratchDigestMismatch);
-            require!(scratch.epoch == cfg.epoch(), VerifierError::StaleScratch);
-            require!((scratch.count as usize) >= (cfg.bar as usize), VerifierError::BarNotReached);
-            cfg.bump
-        };
+        let cfg = ctx.accounts.config.load()?;
+        let scratch = &ctx.accounts.scratch;
+        // The scratch must be for this exact message and current registry configuration.
+        require!(scratch.digest == digest, VerifierError::ScratchDigestMismatch);
+        require!(scratch.epoch == cfg.epoch(), VerifierError::StaleScratch);
+        require!((scratch.count as usize) >= (cfg.bar as usize), VerifierError::BarNotReached);
+        let bump = cfg.bump;
 
         emit!(UPoked {
             wat,
@@ -284,7 +291,11 @@ pub mod verifier {
     }
 
     /// Closes a scratch. Only callable by the scratch's opener.
-    pub fn close_poke_scratch(_ctx: Context<ClosePokeScratch>) -> Result<()> {
+    pub fn poke_close(ctx: Context<PokeClose>) -> Result<()> {
+        emit!(UPokeClosed {
+            wat: ctx.accounts.scratch.wat,
+            payer: ctx.accounts.scratch.payer,
+        });
         Ok(())
     }
 
@@ -329,9 +340,9 @@ impl VerifierConfig {
 }
 
 /// In-flight signature accumulation for one digest, letting a poke gather
-/// more signatures than may fit in a single transaction: `open_poke_scratch`, then
-/// `accumulate_poke_scratch` batches (each signature verified on arrival),
-/// then `finalize_poke_scratch` once `bar` distinct signers are recorded.
+/// more signatures than may fit in a single transaction: `poke_open`, then
+/// `poke_accumulate` batches (each signature verified on arrival),
+/// then `poke_finalize` once `bar` distinct signers are recorded.
 #[account]
 #[derive(InitSpace)]
 pub struct PokeScratch {
@@ -391,7 +402,7 @@ pub struct OwnerOnly<'info> {
 
 #[derive(Accounts)]
 #[instruction(wat: [u8; 32], digest: [u8; 32])]
-pub struct OpenPokeScratch<'info> {
+pub struct PokeOpen<'info> {
     #[account(seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
     pub config: AccountLoader<'info, VerifierConfig>,
     /// Seeded by `(payer, wat)`: one scratch per relayer per feed.
@@ -415,7 +426,7 @@ pub struct OpenPokeScratch<'info> {
 /// The scratch self-validates against its stored `(digest, payer)`, and the
 /// payer signs. Only the opener may accumulate into their scratch.
 #[derive(Accounts)]
-pub struct AccumulatePokeScratch<'info> {
+pub struct PokeAccumulate<'info> {
     #[account(seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
     pub config: AccountLoader<'info, VerifierConfig>,
     #[account(
@@ -429,7 +440,7 @@ pub struct AccumulatePokeScratch<'info> {
 
 #[derive(Accounts)]
 #[instruction(wat: [u8; 32])]
-pub struct FinalizePokeScratch<'info> {
+pub struct PokeFinalize<'info> {
     /// The global config; also the PDA that signs the consumer CPI.
     #[account(seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
     pub config: AccountLoader<'info, VerifierConfig>,
@@ -454,7 +465,7 @@ pub struct FinalizePokeScratch<'info> {
 /// Read-only proof check, permissionless, so any program can CPI it. The
 /// scratch self-validates against its stored `(digest, payer)`.
 #[derive(Accounts)]
-pub struct VerifyPokeScratch<'info> {
+pub struct PokeVerify<'info> {
     #[account(seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
     pub config: AccountLoader<'info, VerifierConfig>,
     #[account(
@@ -465,7 +476,7 @@ pub struct VerifyPokeScratch<'info> {
 }
 
 #[derive(Accounts)]
-pub struct ClosePokeScratch<'info> {
+pub struct PokeClose<'info> {
     #[account(
         mut,
         close = payer,
@@ -483,6 +494,36 @@ pub struct ClosePokeScratch<'info> {
 
 /// Emitted on a successful poke, carrying the proof URI link and the poked
 /// consumer.
+/// A relayer bound their scratch for `wat` to a new message. Any previous
+/// accumulation for that feed was discarded.
+#[event]
+pub struct UPokeOpened {
+    pub wat: [u8; 32],
+    pub digest: [u8; 32],
+    pub payer: Pubkey,
+}
+
+/// Signatures were verified and recorded.
+///
+/// `added` names the validators this call contributed, by id (`address[0]`,
+/// their registry slot); `count` is the running total of distinct signers. The
+/// ids make it possible to tell *which* validators are missing from a poke that
+/// never reaches `bar`, not merely how many.
+#[event]
+pub struct UPokeAccumulated {
+    pub wat: [u8; 32],
+    pub payer: Pubkey,
+    pub added: Vec<u8>,
+    pub count: u16,
+}
+
+/// A scratch was closed and its rent reclaimed.
+#[event]
+pub struct UPokeClosed {
+    pub wat: [u8; 32],
+    pub payer: Pubkey,
+}
+
 #[event]
 pub struct UPoked {
     pub wat: [u8; 32],
