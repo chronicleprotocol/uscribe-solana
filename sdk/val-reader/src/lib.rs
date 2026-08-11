@@ -116,7 +116,7 @@ impl From<ReadError> for ProgramError {
 pub fn read(
     route: &AccountInfo,
     store: &AccountInfo,
-    wat: &[u8; 32],
+    wat: &[u8; 32], // TODO remove 
 ) -> Result<ValueAge, ReadError> {
     let data = route.try_borrow_data().map_err(|_| ReadError::AccountBorrowFailed)?;
     let r = parse::route(&data, route.owner)?;

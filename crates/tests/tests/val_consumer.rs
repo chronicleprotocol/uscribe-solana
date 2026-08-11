@@ -222,8 +222,9 @@ fn offboard() {
     let s = env.store_of(&feed);
     assert!(s.offboarded);
     assert_eq!(s.val, 0);
-    assert_eq!(s.age, 0);
     assert_eq!(s.proof_uri, "");
+    // The replay guard survives retirement.
+    assert_eq!(s.age, age);
 
     let ev: Offboarded = event_of(&meta);
     assert_eq!(ev.store, feed.store);
@@ -244,6 +245,25 @@ fn onboard() {
     let (age, val) = (env.next_age(), 61_000 * E18);
     env.poke(&feed, age, val).unwrap();
     assert_eq!(env.store_of(&feed).val, val);
+}
+
+/// Retiring a feed must not reopen the replay window: a message signed while
+/// the feed was live is still too old once it is back on.
+#[test]
+fn onboard_does_not_reset_the_replay_guard() {
+    let mut env = Env::bootstrapped();
+    let feed = env.create_feed("BTC/USD");
+    let age = env.next_age();
+    env.poke(&feed, age, 60_000 * E18).unwrap();
+
+    let owner = env.factory_owner.insecure_clone();
+    env.offboard_as(&owner, &feed, false).unwrap();
+    env.offboard_as(&owner, &feed, true).unwrap();
+
+    assert_err(env.poke(&feed, age, 1 * E18), "StaleMessage");
+    let fresh = env.next_age();
+    env.poke(&feed, fresh, 61_000 * E18).unwrap();
+    assert_eq!(env.store_of(&feed).val, 61_000 * E18);
 }
 
 /// Retirement is the owner's power alone.

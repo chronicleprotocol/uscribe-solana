@@ -260,8 +260,8 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     rpc.send(&[role_ix(false)], &owner, &[])?;
     let off: uscribe_val_consumer::ValStore = rpc.fetch(&store2)?;
     check!(
-        off.offboarded && off.val == 0 && off.age == 0,
-        "owner offboarded the feed: val/age zeroed, marked un-pokable"
+        off.offboarded && off.val == 0,
+        "owner offboarded the feed: value zeroed, marked un-pokable"
     );
 
     let poke_second = |sigs: Vec<verifier::crypto::EcdsaData>| {

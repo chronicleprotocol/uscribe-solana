@@ -66,13 +66,12 @@ pub mod uscribe_val_consumer {
     //------------------------------------------------------------------------------
     // Consumer Management
 
-    /// Retires a feed: zeroes its `(val, age)` and marks it un-pokable, so a
+    /// Retires a feed: zeroes its value and marks it un-pokable, so a
     /// decommissioned feed serves nothing until re-onboarded. Only callable by
     /// the owner.
     pub fn offboard(ctx: Context<Offboard>) -> Result<()> {
         let store = &mut ctx.accounts.store;
         store.val = 0;
-        store.age = 0;
         store.proof_uri = String::new();
         store.offboarded = true;
         emit!(Offboarded {
