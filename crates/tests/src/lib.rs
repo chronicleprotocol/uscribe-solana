@@ -867,11 +867,22 @@ impl PokeArgs {
 /// (`"already in use"`).
 #[track_caller]
 pub fn assert_err(res: TxResult, code: &str) {
+    assert_err_any(res, &[code])
+}
+
+/// `assert_err` for calls that may legitimately fail more than one way — use
+/// it only where every listed code is a correct outcome, and say why at the
+/// call site.
+#[track_caller]
+pub fn assert_err_any(res: TxResult, codes: &[&str]) {
     match res {
-        Ok(meta) => panic!("expected error \"{code}\", but the call succeeded:\n{:#?}", meta.logs),
+        Ok(meta) => panic!("expected one of {codes:?}, but the call succeeded:\n{:#?}", meta.logs),
         Err(fail) => {
             let text = format!("{:?}\n{}", fail.err, fail.meta.logs.join("\n"));
-            assert!(text.contains(code), "expected error \"{code}\", got:\n{text}");
+            assert!(
+                codes.iter().any(|c| text.contains(c)),
+                "expected one of {codes:?}, got:\n{text}"
+            );
         }
     }
 }

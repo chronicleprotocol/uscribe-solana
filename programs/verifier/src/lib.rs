@@ -7,7 +7,7 @@ use consumer_interface::{cpi_poke, PokeArgs};
 
 pub mod crypto;
 
-use crypto::{chronicle_signed_message, recover_evm_address, Signature, SCHEME_ECDSA};
+use crypto::{chronicle_signed_message, recover_evm_address, CryptoError, Signature, SCHEME_ECDSA};
 
 declare_id!("Dnq2YmsdACNnCgyXgVtgwaDvgffTt68sgEKVue2XsgPY");
 
@@ -653,6 +653,10 @@ pub enum VerifierError {
     #[msg("`bar` must be non-zero")]
     InvalidBar,
 
+    // Signatures
+    #[msg("Signature invalid")]
+    SignatureInvalid,
+
     // Registry
     #[msg("Validator address is zero")]
     ZeroValidator,
@@ -672,6 +676,21 @@ pub enum VerifierError {
     DuplicateSigner,
     #[msg("Signature count is below `bar`")]
     BarNotReached,
+}
+
+impl From<CryptoError> for VerifierError {
+    fn from(e: CryptoError) -> Self {
+        match e {
+            CryptoError::SignatureInvalid => VerifierError::SignatureInvalid,
+        }
+    }
+}
+
+/// Lets a `CryptoResult` be `?`-ed straight into an instruction handler.
+impl From<CryptoError> for Error {
+    fn from(e: CryptoError) -> Self {
+        VerifierError::from(e).into()
+    }
 }
 
 #[cfg(test)]

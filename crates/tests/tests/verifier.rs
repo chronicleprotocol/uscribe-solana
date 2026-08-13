@@ -162,13 +162,25 @@ fn poke_verify_rejects_below_bar() {
     assert_err(env.poke_verify(test_wat(), &payer), "BarNotReached");
 }
 
+/// Corrupting `r` is refused, but *which* refusal is not deterministic: the
+/// validator keys are random, so for some of them the mangled `r` still
+/// recovers a (wrong) pubkey — `UnknownValidator` — while for others recovery
+/// fails outright — `SignatureInvalid`. Both are correct; the property under
+/// test is that a corrupted signature never counts toward `bar`.
 #[test]
 fn verify_rejects_signature_is_corrupted() {
     let mut env = Env::bootstrapped();
     let d = digest("some chronicle message");
     let mut sig = env.validators[0].sign(&d);
     sig.r[0] ^= 0xff;
-    assert_err(open_and_accumulate(&mut env, d, vec![sig]), "SignatureInvalid");
+    assert_err_any(
+        open_and_accumulate(&mut env, d, vec![sig]),
+        &["SignatureInvalid", "UnknownValidator"],
+    );
+
+    let scratch: verifier::PokeScratch =
+        env.fetch(&poke_scratch_pda(&env.payer.pubkey(), &test_wat()));
+    assert_eq!(scratch.signer_count(), 0, "nothing was recorded");
 }
 
 #[test]
