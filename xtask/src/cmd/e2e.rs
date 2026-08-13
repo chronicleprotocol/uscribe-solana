@@ -263,7 +263,7 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     );
 
     // store2 carries no route, so there is no mirror to refresh.
-    let poke_second = |sigs: Vec<verifier::crypto::EcdsaData>| {
+    let poke_second = |sigs: Vec<verifier::crypto::Signature>| {
         chain::poke(
             rpc,
             &programs.verifier,

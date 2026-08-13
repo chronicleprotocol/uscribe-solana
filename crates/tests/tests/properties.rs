@@ -116,7 +116,7 @@ proptest! {
 
         let scratch: verifier::PokeScratch =
             env.fetch(&poke_scratch_pda(&env.payer.pubkey(), &feed.wat));
-        prop_assert_eq!(scratch.count as usize, signer_count);
+        prop_assert_eq!(scratch.signer_count() as usize, signer_count);
 
         let finalize = env.poke_finalize(feed.store, feed.wat, payload, proof_uri);
         if signer_count >= bar as usize {
@@ -136,7 +136,9 @@ proptest! {
         let digest = digest_of(&wat, &encode_poke_data(1, 1), "ipfs://p");
         env.poke_open(wat, digest).unwrap();
         let sigs: Vec<_> = gen_validators(intruders).iter().map(|v| v.sign(&digest)).collect();
-        assert_err(env.poke_accumulate(wat, sigs), "SignatureInvalid");
+        // The signatures are well-formed, so they recover cleanly; they are
+        // refused for who signed them, not for how.
+        assert_err(env.poke_accumulate(wat, sigs), "UnknownValidator");
     }
 
     /// A feed's stored value is only ever what the validators signed: a poke
@@ -159,7 +161,9 @@ proptest! {
             sigs: Some(sigs),
             ..PokeArgs::new(age, swapped_val)
         };
-        assert_err(env.poke_with(&feed, args), "SignatureInvalid");
+        // Recovery succeeds — over the *submitted* digest it yields some other
+        // address entirely, which is not in the registry.
+        assert_err(env.poke_with(&feed, args), "UnknownValidator");
         prop_assert_eq!(env.fetch::<uscribe_val_consumer::ValStore>(&feed.store).age, 0);
     }
 }

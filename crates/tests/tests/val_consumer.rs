@@ -6,7 +6,7 @@ use solana_sdk::signature::{Keypair, Signer};
 use uscribe_tests::*;
 
 use uscribe_val_consumer::{Created, Offboarded, Poked, ValueAge};
-use verifier::UPoked;
+use verifier::PokeFinalized;
 
 // ── create ───────────────────────────────────────────────────────────────────
 
@@ -87,7 +87,7 @@ fn poke() {
     assert_eq!(poked.age, age);
     assert_eq!(poked.proof_uri, "ipfs://proof-1");
 
-    let upoked: UPoked = event_of(&meta);
+    let upoked: PokeFinalized = event_of(&meta);
     assert_eq!(upoked.consumer_program, uscribe_val_consumer::ID);
     assert_eq!(upoked.consumer_store, feed.store);
     assert_eq!(upoked.proof_uri, "ipfs://proof-1");
@@ -177,7 +177,7 @@ fn poke_rejects_invalid_signature() {
         sigs: Some(sigs),
         ..PokeArgs::new(age, E18)
     };
-    assert_err(env.poke_with(&feed, args), "SignatureInvalid");
+    assert_err(env.poke_with(&feed, args), "UnknownValidator");
 }
 
 #[test]
@@ -410,7 +410,7 @@ fn poke_rejects_a_payload_uri_resplit_of_a_signed_message() {
         sigs: Some(sigs),
         ..PokeArgs::new(age, E18)
     };
-    assert_err(env.poke_with(&feed, args), "SignatureInvalid");
+    assert_err(env.poke_with(&feed, args), "UnknownValidator");
 }
 
 #[test]

@@ -8,7 +8,7 @@ use solana_sdk::instruction::Instruction;
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::{Keypair, Signer};
 use solana_sdk_ids::system_program;
-use verifier::crypto::EcdsaData;
+use verifier::crypto::Signature;
 
 use crate::rpc::Rpc;
 
@@ -67,7 +67,7 @@ pub fn encode_poke_data(age: u64, val: u128) -> Vec<u8> {
 
 pub fn digest_of(wat: &[u8; 32], payload: &[u8], proof_uri: &str) -> [u8; 32] {
     verifier::crypto::chronicle_signed_message(
-        &verifier::crypto::scheme_ecdsa(),
+        &verifier::crypto::SCHEME_ECDSA,
         wat,
         payload,
         proof_uri,
@@ -84,13 +84,13 @@ pub struct Validator {
 
 impl Validator {
     /// Signs a 32-byte digest raw, low-s, EVM `v = 27|28`.
-    pub fn sign(&self, digest: &[u8; 32]) -> EcdsaData {
+    pub fn sign(&self, digest: &[u8; 32]) -> Signature {
         let (mut sig, mut recid) = self.sk.sign_prehash_recoverable(digest).unwrap();
         if let Some(low) = sig.normalize_s() {
             sig = low;
             recid = RecoveryId::from_byte(recid.to_byte() ^ 1).unwrap();
         }
-        EcdsaData {
+        Signature {
             v: 27 + recid.to_byte(),
             r: sig.r().to_bytes().into(),
             s: sig.s().to_bytes().into(),
@@ -143,7 +143,7 @@ pub fn poke(
     wat: [u8; 32],
     payload: Vec<u8>,
     proof_uri: String,
-    sigs: Vec<EcdsaData>,
+    sigs: Vec<Signature>,
     opener: &Keypair,
 ) -> Result<()> {
     let config = verifier_config(verifier_id);
