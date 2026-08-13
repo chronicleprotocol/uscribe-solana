@@ -9,7 +9,7 @@ use uscribe_tests::*;
 /// the same size so the flow mirrors mainnet exactly.
 const SIGS_PER_TX: usize = 12;
 
-fn accumulate_all(env: &mut Env, wat: [u8; 32], sigs: &[verifier::crypto::EcdsaData]) {
+fn accumulate_all(env: &mut Env, wat: [u8; 32], sigs: &[verifier::crypto::Signature]) {
     for batch in sigs.chunks(SIGS_PER_TX) {
         env.poke_accumulate(wat, batch.to_vec()).unwrap();
     }
@@ -46,8 +46,8 @@ fn poke_scratch_with_256_signatures_at_max_bar() {
 
     let pda = poke_scratch_pda(&env.payer.pubkey(), &feed.wat);
     let scratch: verifier::PokeScratch = env.fetch(&pda);
-    assert_eq!(scratch.count, 256);
-    assert_eq!(scratch.signed, [u64::MAX; 4]); // every registry bit set
+    assert_eq!(scratch.signer_count(), 256);
+    assert_eq!(scratch.bloom, [u64::MAX; 4]); // every registry bit set
 
     env.poke_finalize(feed.store, feed.wat, payload, proof_uri).unwrap();
 
@@ -94,7 +94,7 @@ fn accumulate_rejects_duplicate_signer() {
     env.poke_open(wat, digest).unwrap();
     let sig = env.validators[0].sign(&digest);
     env.poke_accumulate(wat, vec![sig.clone()]).unwrap();
-    assert_err(env.poke_accumulate(wat, vec![sig]), "DoubleSigningAttempted");
+    assert_err(env.poke_accumulate(wat, vec![sig]), "DuplicateSigner");
 }
 
 #[test]
@@ -104,7 +104,7 @@ fn accumulate_rejects_non_validator_signature() {
     let digest = digest_of(&wat, &encode_poke_data(1, 1), "ipfs://p");
     env.poke_open(wat, digest).unwrap();
     let intruder = gen_validators(1).remove(0); // never lifted
-    assert_err(env.poke_accumulate(wat, vec![intruder.sign(&digest)]), "SignatureInvalid");
+    assert_err(env.poke_accumulate(wat, vec![intruder.sign(&digest)]), "UnknownValidator");
 }
 
 #[test]
@@ -284,15 +284,15 @@ fn reopening_discards_the_previous_accumulation() {
     let first = digest_of(&feed.wat, &encode_poke_data(1_000_000, E18), "ipfs://a");
     env.poke_open(feed.wat, first).unwrap();
     env.poke_accumulate(feed.wat, vec![env.validators[0].sign(&first)]).unwrap();
-    assert_eq!(env.fetch::<verifier::PokeScratch>(&pda).count, 1);
+    assert_eq!(env.fetch::<verifier::PokeScratch>(&pda).signer_count(), 1);
 
     // Reopening for a second message resets the count, the signer set and the
     // digest — the first signature is gone.
     let second = digest_of(&feed.wat, &encode_poke_data(2_000_000, 2 * E18), "ipfs://b");
     env.poke_open(feed.wat, second).unwrap();
     let scratch: verifier::PokeScratch = env.fetch(&pda);
-    assert_eq!(scratch.count, 0, "count must reset");
-    assert_eq!(scratch.signed, [0; 4], "signer set must reset");
+    assert_eq!(scratch.signer_count(), 0, "count must reset");
+    assert_eq!(scratch.bloom, [0; 4], "signer set must reset");
     assert_eq!(scratch.digest, second, "digest must rebind");
     assert_eq!(scratch.wat, feed.wat);
 
@@ -348,8 +348,8 @@ fn a_relayer_gets_one_scratch_per_feed() {
     env.poke_open(btc.wat, d_btc).unwrap();
     env.poke_accumulate(eth.wat, vec![env.validators[0].sign(&d_eth)]).unwrap();
 
-    assert_eq!(env.fetch::<verifier::PokeScratch>(&poke_scratch_pda(&env.payer.pubkey(), &eth.wat)).count, 1);
-    assert_eq!(env.fetch::<verifier::PokeScratch>(&poke_scratch_pda(&env.payer.pubkey(), &btc.wat)).count, 0);
+    assert_eq!(env.fetch::<verifier::PokeScratch>(&poke_scratch_pda(&env.payer.pubkey(), &eth.wat)).signer_count(), 1);
+    assert_eq!(env.fetch::<verifier::PokeScratch>(&poke_scratch_pda(&env.payer.pubkey(), &btc.wat)).signer_count(), 0);
 
     env.poke_accumulate(btc.wat, vec![env.validators[0].sign(&d_btc)]).unwrap();
     env.poke_finalize(eth.store, eth.wat, encode_poke_data(1_000_000, E18), "ipfs://e".into()).unwrap();
@@ -371,29 +371,29 @@ fn every_state_changing_poke_instruction_emits() {
     let digest = digest_of(&feed.wat, &payload, &uri);
 
     let meta = env.poke_open(feed.wat, digest).unwrap();
-    let opened: verifier::UPokeOpened = event_of(&meta);
+    let opened: verifier::PokeOpened = event_of(&meta);
     assert_eq!(opened.wat, feed.wat);
     assert_eq!(opened.digest, digest);
     assert_eq!(opened.payer, env.payer.pubkey());
 
     let sigs: Vec<_> = env.validators.iter().map(|v| v.sign(&digest)).collect();
     let meta = env.poke_accumulate(feed.wat, sigs).unwrap();
-    let acc: verifier::UPokeAccumulated = event_of(&meta);
+    let acc: verifier::PokeAccumulated = event_of(&meta);
     let expected: Vec<u8> = env.validators.iter().map(|v| v.addr[0]).collect();
     assert_eq!(acc.added, expected, "the event names which validators signed");
-    assert_eq!(acc.count, 2, "and the running total is two");
+    assert_eq!(acc.total_signatures, 2, "and the running total is two");
 
     // `poke_verify` is a read-only check and deliberately silent — it returns
     // the digest as return data rather than emitting.
     env.poke_verify(feed.wat, &env.payer.pubkey()).unwrap();
 
     let meta = env.poke_finalize(feed.store, feed.wat, payload, uri.clone()).unwrap();
-    let poked: verifier::UPoked = event_of(&meta);
+    let poked: verifier::PokeFinalized = event_of(&meta);
     assert_eq!(poked.wat, feed.wat);
     assert_eq!(poked.proof_uri, uri);
 
     let meta = env.poke_close(feed.wat).unwrap();
-    let closed: verifier::UPokeClosed = event_of(&meta);
+    let closed: verifier::PokeClosed = event_of(&meta);
     assert_eq!(closed.wat, feed.wat);
     assert_eq!(closed.payer, env.payer.pubkey());
 }
@@ -418,14 +418,14 @@ fn accumulate_events_name_the_signers_of_each_batch() {
     // `count` is cumulative across both.
     let sign = |env: &Env, i: usize| env.validators[i].sign(&digest);
     let first = env.poke_accumulate(feed.wat, vec![sign(&env, 0), sign(&env, 1)]).unwrap();
-    let a: verifier::UPokeAccumulated = event_of(&first);
+    let a: verifier::PokeAccumulated = event_of(&first);
     assert_eq!(a.added, vec![env.validators[0].addr[0], env.validators[1].addr[0]]);
-    assert_eq!(a.count, 2);
+    assert_eq!(a.total_signatures, 2);
 
     let second = env
         .poke_accumulate(feed.wat, vec![sign(&env, 2), sign(&env, 3), sign(&env, 4)])
         .unwrap();
-    let b: verifier::UPokeAccumulated = event_of(&second);
+    let b: verifier::PokeAccumulated = event_of(&second);
     assert_eq!(
         b.added,
         vec![
@@ -434,7 +434,7 @@ fn accumulate_events_name_the_signers_of_each_batch() {
             env.validators[4].addr[0]
         ]
     );
-    assert_eq!(b.count, 5, "count accumulates across batches");
+    assert_eq!(b.total_signatures, 5, "count accumulates across batches");
 
     // The union of both events accounts for every signer the scratch holds.
     let mut seen: Vec<u8> = a.added.into_iter().chain(b.added).collect();
