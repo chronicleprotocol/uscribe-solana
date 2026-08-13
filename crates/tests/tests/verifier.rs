@@ -134,7 +134,7 @@ fn test_wat() -> [u8; 32] {
     wat_of("ETH/USD")
 }
 
-fn open_and_accumulate(env: &mut Env, d: [u8; 32], sigs: Vec<verifier::crypto::EcdsaData>) -> TxResult {
+fn open_and_accumulate(env: &mut Env, d: [u8; 32], sigs: Vec<verifier::crypto::Signature>) -> TxResult {
     env.poke_open(test_wat(), d).unwrap();
     env.poke_accumulate(test_wat(), sigs)
 }
@@ -176,7 +176,7 @@ fn verify_rejects_signature_is_from_non_validator() {
     let mut env = Env::bootstrapped();
     let d = digest("some chronicle message");
     let stranger = gen_validators(1).pop().unwrap();
-    assert_err(open_and_accumulate(&mut env, d, vec![stranger.sign(&d)]), "SignatureInvalid");
+    assert_err(open_and_accumulate(&mut env, d, vec![stranger.sign(&d)]), "UnknownValidator");
 }
 
 #[test]
@@ -185,7 +185,7 @@ fn verify_rejects_signature_over_different_message() {
     let d = digest("some chronicle message");
     let other = digest("a different message");
     let sig = env.validators[0].sign(&other);
-    assert_err(open_and_accumulate(&mut env, d, vec![sig]), "SignatureInvalid");
+    assert_err(open_and_accumulate(&mut env, d, vec![sig]), "UnknownValidator");
 }
 
 #[test]
@@ -206,7 +206,7 @@ fn verify_rejects_double_signing() {
     env.set_bar(2).unwrap();
     let d = digest("some chronicle message");
     let sig = env.validators[0].sign(&d);
-    assert_err(open_and_accumulate(&mut env, d, vec![sig.clone(), sig]), "DoubleSigningAttempted");
+    assert_err(open_and_accumulate(&mut env, d, vec![sig.clone(), sig]), "DuplicateSigner");
 }
 
 #[test]

@@ -1,68 +1,71 @@
-//! Byte compatible signature verification with the EVM uScribe.
-//! 
 use anchor_lang::prelude::*;
 use solana_program::keccak;
 use solana_program::secp256k1_recover::secp256k1_recover;
 
-use crate::{ VerifierConfig, VerifierError };
+// Offset 6100 avoids collision with `VerifierError` at 6000..6099.
+#[error_code(offset = 6100)]
+pub enum CryptoError {
+    #[msg("Signature invalid")]
+    SignatureInvalid,
+}
 
-/// A single ECDSA signature, EVM-style (`v` is 27 or 28).
-#[derive(AnchorSerialize, AnchorDeserialize, Clone)]
-pub struct EcdsaData {
+/// ECDSA signature in EVM format.
+///
+/// - Compact signatures (EIP-2098) are not supported.
+/// - `v` must be 27 or 28.
+/// - `s` must be low, that is, `s <= n/2`. Solana's `secp256k1_recover`
+///   rejects a signature with a high `s`.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Signature {
     pub v: u8,
     pub r: [u8; 32],
     pub s: [u8; 32],
 }
 
-/// EVM-style address of a recovered secp256k1 pubkey: `keccak256(pubkey)[12..]`.
-fn pubkey_to_address(pubkey64: &[u8; 64]) -> [u8; 20] {
-    let hash = keccak::hash(pubkey64).to_bytes();
+/// Converts given public key to EVM-style address.
+fn pubkey_to_address(pubkey: &[u8; 64]) -> [u8; 20] {
+    let hash = keccak::hash(pubkey).to_bytes();
     let mut addr = [0u8; 20];
     addr.copy_from_slice(&hash[12..]);
     addr
 }
 
-/// Recovers `sig`'s signer over `message` and returns its registry id
-/// errors unless the signer is the validator registered in its `addr[0]`
-/// slot. Shared by one-shot verification and scratch accumulation.
-pub fn recover_validator_id(
-    cfg: &VerifierConfig,
-    message: &[u8; 32],
-    sig: &EcdsaData
-) -> Result<usize> {
-    // EVM `v` is 27/28; `secp256k1_recover` wants recovery_id 0/1.
-    let recovery_id = sig.v
+/// Recovers the EVM address that signed `sig` over `message`.
+pub fn recover_evm_address(message: &[u8; 32], sig: &Signature) -> Result<[u8; 20]> {
+    // The EVM `v` is 27 or 28. The `secp256k1_recover` syscall wants a recovery
+    // id of 0 or 1.
+    let recovery_id = sig
+        .v
         .checked_sub(27)
         .filter(|&id| id <= 1)
-        .ok_or(VerifierError::SignatureInvalid)?;
+        .ok_or(CryptoError::SignatureInvalid)?;
 
     let mut sig_bytes = [0u8; 64];
     sig_bytes[..32].copy_from_slice(&sig.r);
     sig_bytes[32..].copy_from_slice(&sig.s);
 
-    // Recover the signer (the `ecrecover` analogue).
-    let pubkey = secp256k1_recover(message, recovery_id, &sig_bytes).map_err(
-        |_| VerifierError::SignatureInvalid
-    )?;
-    let addr = pubkey_to_address(&pubkey.to_bytes());
-
-    // The signer must be the validator registered in its `addr[0]` slot.
-    // A zero recovered address can never pass: `lift` rejects zero
-    // validators, so `stored == addr` requires a non-zero match.
-    let id = addr[0] as usize;
-    let stored = cfg.validators[id];
-    require!(stored != [0u8; 20] && stored == addr, VerifierError::SignatureInvalid);
-    Ok(id)
+    // Recover the signer. This is the analogue of the EVM `ecrecover` opcode.
+    let pubkey = secp256k1_recover(message, recovery_id, &sig_bytes)
+        .map_err(|_| CryptoError::SignatureInvalid)?;
+    Ok(pubkey_to_address(&pubkey.to_bytes()))
 }
 
-/// The "ECDSA" scheme tag, right-padded to 32 bytes (Solidity `bytes32`).
-pub fn scheme_ecdsa() -> [u8; 32] {
+/// The 32-byte ECDSA scheme tag: `b"ECDSA"` right-padded to 32 bytes with
+/// zeroes.
+pub const SCHEME_ECDSA: [u8; 32] = {
     let mut s = [0u8; 32];
-    s[..5].copy_from_slice(b"ECDSA");
+    s[0] = b'E';
+    s[1] = b'C';
+    s[2] = b'D';
+    s[3] = b'S';
+    s[4] = b'A';
     s
-}
-/// `keccak256("\x19Chronicle Signed Message:\n32" ++ keccak256(scheme ++ wat ++
-/// keccak256(payload) ++ keccak256(proofURI)))`
+};
+
+/// The EIP-191-style prefix for the Chronicle Signed Message digest.
+const CHRONICLE_PREFIX: &[u8] = b"\x19Chronicle Signed Message:\n32";
+
+/// Returns the "Chronicle Signed Message" digest for given inputs.
 pub fn chronicle_signed_message(
     scheme: &[u8; 32],
     wat: &[u8; 32],
@@ -76,9 +79,11 @@ pub fn chronicle_signed_message(
     inner[96..].copy_from_slice(&keccak::hash(proof_uri.as_bytes()).to_bytes());
     let inner_hash = keccak::hash(&inner).to_bytes();
 
-    let mut outer = Vec::with_capacity(29 + 32);
-    outer.extend_from_slice(b"\x19Chronicle Signed Message:\n32");
-    outer.extend_from_slice(&inner_hash);
+    // The prefix and the inner hash fit on the stack, so no heap allocation
+    // is necessary.
+    let mut outer = [0u8; CHRONICLE_PREFIX.len() + 32];
+    outer[..CHRONICLE_PREFIX.len()].copy_from_slice(CHRONICLE_PREFIX);
+    outer[CHRONICLE_PREFIX.len()..].copy_from_slice(&inner_hash);
     keccak::hash(&outer).to_bytes()
 }
 
@@ -88,22 +93,19 @@ mod tests {
 
     #[test]
     fn test_scheme_ecdsa() {
-        let scheme = scheme_ecdsa();
-        assert_eq!(&scheme[..5], b"ECDSA");
-        assert_eq!(&scheme[5..], &[0u8; 27]);
+        assert_eq!(&SCHEME_ECDSA[..5], b"ECDSA");
+        assert_eq!(&SCHEME_ECDSA[5..], &[0u8; 27]);
     }
 
     #[test]
     fn test_chronicle_signed_message() {
-        let scheme = scheme_ecdsa();
+        let scheme = SCHEME_ECDSA;
         let wat = [1u8; 32];
         let payload = b"test payload";
         let proof_uri = "ipfs://test";
         let msg_hash = chronicle_signed_message(&scheme, &wat, payload, proof_uri);
 
-        // Recompute the spec formula independently of the implementation:
-        // keccak("\x19Chronicle Signed Message:\n32" ++ keccak(scheme ++ wat
-        // ++ keccak(payload) ++ keccak(proofURI))).
+        // Verify against manually recomputed digest.
         let mut inner = Vec::new();
         inner.extend_from_slice(&scheme);
         inner.extend_from_slice(&wat);
@@ -113,35 +115,28 @@ mod tests {
         outer.extend_from_slice(&keccak::hash(&inner).to_bytes());
         assert_eq!(msg_hash, keccak::hash(&outer).to_bytes());
 
-        // Golden vector computed from EVM uScribe's own formula with
-        // `cast keccak`, not from this implementation — so it catches a change
-        // here rather than blessing one.
+        // Verify against golden vector computed using `cast keccak`.
         assert_eq!(
             msg_hash,
             [
-                177, 1, 7, 155, 153, 105, 23, 120, 112, 127, 64, 108, 24, 167, 218, 18, 49, 64,
-                80, 160, 137, 57, 106, 130, 243, 168, 17, 249, 205, 218, 85, 15
+                177, 1, 7, 155, 153, 105, 23, 120, 112, 127, 64, 108, 24, 167, 218, 18, 49, 64, 80,
+                160, 137, 57, 106, 130, 243, 168, 17, 249, 205, 218, 85, 15
             ]
         );
     }
 }
 
-// The digest is the contract with EVM uScribe and with the validators signing
-// off-chain: every field must be bound into it, and nothing may be re-framed
-// without changing it.
 #[cfg(test)]
 mod proptests {
     use super::*;
     use proptest::prelude::*;
 
     fn digest(wat: &[u8; 32], payload: &[u8], uri: &str) -> [u8; 32] {
-        chronicle_signed_message(&scheme_ecdsa(), wat, payload, uri)
+        chronicle_signed_message(&SCHEME_ECDSA, wat, payload, uri)
     }
 
     proptest! {
-        /// Deterministic: the same message always yields the same digest, so
-        /// validators signing off-chain and the verifier recomputing on-chain
-        /// agree.
+        /// Verify digest is deterministic.
         #[test]
         fn digest_is_deterministic(
             wat: [u8; 32],
@@ -151,9 +146,7 @@ mod proptests {
             prop_assert_eq!(digest(&wat, &payload, &uri), digest(&wat, &payload, &uri));
         }
 
-        /// Every field is bound into the digest: changing the wat, the payload
-        /// or the proof URI changes it, so a signature can't be replayed onto
-        /// a different feed, value, or proof.
+        /// Verify digest binds every input field.
         #[test]
         fn digest_binds_every_field(
             wat: [u8; 32],
@@ -176,6 +169,7 @@ mod proptests {
             prop_assert_ne!(base, digest(&wat, &longer, &uri));
         }
 
+        /// Verify digest is secure against field boundary tweaks.
         #[test]
         fn digest_binds_the_payload_uri_boundary(
             wat: [u8; 32],
