@@ -205,6 +205,7 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
         &programs.verifier,
         &programs.val,
         &store,
+        Some((route, store)),
         wat,
         payload.clone(),
         proof_uri.clone(),
@@ -227,12 +228,9 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     let route_data = rpc.account_data(&route)?;
     let parsed =
         parse::route(&route_data, &programs.router).map_err(|e| anyhow::anyhow!("{e:?}"))?;
-    let store_account = rpc.client.get_account(&parsed.store)?;
-    let value = parse::store(&store_account.data, &store_account.owner, &parsed.program)
-        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
     check!(
-        value.val == expected_val && value.age == age,
-        "zero-CPI routed read (route → store prefix) matches the poke"
+        parsed.val == expected_val && parsed.age == age,
+        "one-account read (the route alone) matches the poke"
     );
     check!(parsed.store == store, "route resolves to the minted feed");
 
@@ -264,12 +262,14 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
         "owner offboarded the feed: value zeroed, marked un-pokable"
     );
 
+    // store2 carries no route, so there is no mirror to refresh.
     let poke_second = |sigs: Vec<verifier::crypto::EcdsaData>| {
         chain::poke(
             rpc,
             &programs.verifier,
             &programs.val,
             &store2,
+            None,
             wat2,
             payload2.clone(),
             proof_uri.clone(),
@@ -288,6 +288,51 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     check!(
         !back.offboarded && back.val == expected_val,
         "onboarded feed accepts pokes again"
+    );
+
+    // ══ 7. the mirror ═══════════════════════════════════════════════════════
+    println!("\n[7] Letting the mirror lag, then repairing it…");
+    let next_age = age + 1;
+    let next_val = expected_val + 1;
+    let payload3 = chain::encode_poke_data(next_age, next_val);
+    let digest3 = chain::digest_of(&wat, &payload3, &proof_uri);
+    let sigs3: Vec<_> = validators.iter().map(|v| v.sign(&digest3)).collect();
+
+    // Poked with no route argument, so nothing refreshes the mirror.
+    chain::poke(
+        rpc,
+        &programs.verifier,
+        &programs.val,
+        &store,
+        None,
+        wat,
+        payload3,
+        proof_uri.clone(),
+        sigs3,
+        deployer,
+    )?;
+    let lagging: uscribe_val_router::Route = rpc.fetch(&route)?;
+    check!(
+        lagging.val == expected_val && lagging.age == age,
+        "a poke without a refresh leaves the mirror on its previous value"
+    );
+
+    // Permissionless: `anyone` holds no role and still repairs it.
+    let refresh_ix = Instruction {
+        program_id: programs.router,
+        accounts: uscribe_val_router::accounts::Refresh {
+            route,
+            consumer_program: programs.val,
+            store,
+        }
+        .to_account_metas(None),
+        data: uscribe_val_router::instruction::Refresh {}.data(),
+    };
+    rpc.send(&[refresh_ix], &anyone, &[])?;
+    let repaired: uscribe_val_router::Route = rpc.fetch(&route)?;
+    check!(
+        repaired.val == next_val && repaired.age == next_age,
+        "a roleless key refreshed the mirror back into step with the consumer"
     );
 
     println!("\n✅ ALL CHECKS PASSED");

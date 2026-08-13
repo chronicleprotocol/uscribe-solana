@@ -7,7 +7,7 @@
 //! ```ignore
 //! use uscribe_val_reader::read;
 //!
-//! let ValueAge { val, age } = read(route, store, &wat)?;
+//! let ValueAge { val, age } = read(route)?;
 //! ```
 //!
 //! `val` is 18-decimal fixed point; `age` is the validator-signed unix
@@ -15,16 +15,13 @@
 //!
 //! ## Which read
 //!
-//! | | cost | who validates |
-//! |---|---|---|
-//! | [`read`] | no CPI | this crate, against the route |
-//! | [`read_via_cpi`] | one CPI | the router program |
+//! | | accounts | cost | who validates |
+//! |---|---|---|---|
+//! | [`read`] | route | no CPI | this crate |
+//! | [`read_via_cpi`] | route + router program | one CPI | the router program |
 //!
-//! Both validate that the store you passed is the one the route points at, so
-//! neither can be aimed at an unrelated account. The CPI form costs more but
-//! keeps the check inside the router; the direct form is cheaper and does the
-//! same check locally.
-
+//! Prefer [`read`]. The CPI form exists for callers who would rather the
+//! router enforce than parse an account themselves.
 
 use solana_program::account_info::AccountInfo;
 use solana_program::instruction::{AccountMeta, Instruction};
@@ -47,21 +44,25 @@ const ROUTE_DISCRIMINATOR: [u8; 8] = [80, 179, 58, 115, 52, 19, 146, 134];
 /// (`sha256("global:read_with_age")[..8]`).
 const READ_WITH_AGE_DISCRIMINATOR: [u8; 8] = [9, 4, 74, 254, 89, 241, 83, 38];
 
-// Route layout: discriminator ++ wat ++ program ++ store ++ index ++ bump.
-const ROUTE_WAT: usize = 8;
-const ROUTE_PROGRAM: usize = 40;
-const ROUTE_STORE: usize = 72;
-const ROUTE_INDEX: usize = 104;
-const ROUTE_BUMP: usize = 112;
-const ROUTE_FIXED_END: usize = 113;
-
-/// Offsets of the val/age prefix (after the 8-byte discriminator).
+/// The val/age ABI, shared by routes and consumer stores: after the 8-byte
+/// discriminator both start `wat ++ val ++ age`. One parser serves both, and
+/// the offsets survive layout changes past the prefix.
 const WAT_OFFSET: usize = 8;
 const VAL_OFFSET: usize = 40;
 const AGE_OFFSET: usize = 56;
-/// Minimum length of a conforming store account.
+/// Minimum length of a conforming val/age account.
 const PREFIX_END: usize = 64;
 
+// Route layout: <val/age prefix> ++ program ++ store ++ index ++ bump.
+const ROUTE_PROGRAM: usize = 64;
+const ROUTE_STORE: usize = 96;
+const ROUTE_INDEX: usize = 128;
+const ROUTE_BUMP: usize = 136;
+const ROUTE_FIXED_END: usize = 137;
+
+/// Every routed value is 18-decimal fixed point. Fixed by the router, so this
+/// is a property of the interface rather than of any one feed.
+pub const VAL_DECIMALS: u8 = 18;
 
 /// A feed's latest `(val, age)`.
 ///
@@ -73,21 +74,17 @@ pub struct ValueAge {
     pub age: u64,
 }
 
-
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadError {
     /// Account not owned by the expected program.
     InvalidOwner,
     /// Route account has the wrong discriminator or is too short.
     InvalidRoute,
-    /// Route account is not the canonical PDA for the requested wat.
+    /// Route account is not a canonical route PDA.
     WrongRoute,
-    /// Store account is not the one the route targets.
-    WrongStore,
-    /// Store account is too small to carry the val/age prefix.
+    /// Account is too small to carry the val/age prefix.
     NotValAgeStore,
-    /// Feed exists but was never poked.
+    /// Feed exists but was never refreshed.
     NoValue,
     /// Account data could not be borrowed.
     AccountBorrowFailed,
@@ -105,19 +102,11 @@ impl From<ReadError> for ProgramError {
     }
 }
 
-
-
-
-/// **no-CPI** on-chain read
-/// - `route` is the address the router
-/// - `store` must be the account the route targets, owned by the routed
-///   program.
-/// Validates that the router does point to the given store.
-pub fn read(
-    route: &AccountInfo,
-    store: &AccountInfo,
-    wat: &[u8; 32], // TODO remove 
-) -> Result<ValueAge, ReadError> {
+/// **no-CPI** on-chain read of a feed's mirrored `(val, age)`.
+///
+/// Errors with [`ReadError::NoValue`] while the feed has never been refreshed.
+/// Enforce your own staleness policy on the returned `age`.
+pub fn read(route: &AccountInfo) -> Result<ValueAge, ReadError> {
     let data = route.try_borrow_data().map_err(|_| ReadError::AccountBorrowFailed)?;
     let r = parse::route(&data, route.owner)?;
     let expected = Pubkey::create_program_address(
@@ -125,49 +114,31 @@ pub fn read(
         &VAL_CONSUMER_ROUTER_ID,
     )
     .map_err(|_| ReadError::WrongRoute)?;
-    if r.wat != *wat || route.key != &expected {
+    if route.key != &expected {
         return Err(ReadError::WrongRoute);
     }
-    if store.key != &r.store {
-        return Err(ReadError::WrongStore);
+    if r.age == 0 {
+        return Err(ReadError::NoValue);
     }
-    let data = store.try_borrow_data().map_err(|_| ReadError::AccountBorrowFailed)?;
-    parse::store(&data, store.owner, &r.program)
+    Ok(ValueAge { val: r.val, age: r.age })
 }
 
-
-
-/// **CPI** on-chain read: invokes the router's `read_with_age` (which
-/// validates the route and forwards to the routed consumer's getter) and
-/// parses the re-emitted `ValueAge` return data.
+/// **CPI** on-chain read: invokes the router's `read_with_age` and parses the
+/// `ValueAge` return data. Same answer as [`read`], enforced by the router
+/// rather than by this crate.
 pub fn read_via_cpi<'info>(
     router_program: &AccountInfo<'info>,
     route: &AccountInfo<'info>,
-    consumer_program: &AccountInfo<'info>,
-    store: &AccountInfo<'info>,
 ) -> Result<ValueAge, ReadError> {
     if router_program.key != &VAL_CONSUMER_ROUTER_ID {
         return Err(ReadError::WrongProgram);
     }
     let ix = Instruction {
         program_id: VAL_CONSUMER_ROUTER_ID,
-        accounts: vec![
-            AccountMeta::new_readonly(*route.key, false),
-            AccountMeta::new_readonly(*consumer_program.key, false),
-            AccountMeta::new_readonly(*store.key, false),
-        ],
+        accounts: vec![AccountMeta::new_readonly(*route.key, false)],
         data: READ_WITH_AGE_DISCRIMINATOR.to_vec(),
     };
-    invoke(
-        &ix,
-        &[
-            route.clone(),
-            consumer_program.clone(),
-            store.clone(),
-            router_program.clone(),
-        ],
-    )
-    .map_err(|_| ReadError::CpiFailed)?;
+    invoke(&ix, &[route.clone(), router_program.clone()]).map_err(|_| ReadError::CpiFailed)?;
 
     let (pid, data) = get_return_data().ok_or(ReadError::BadReturnData)?;
     if pid != VAL_CONSUMER_ROUTER_ID {
@@ -176,28 +147,25 @@ pub fn read_via_cpi<'info>(
     parse::value_age(&data)
 }
 
-
-// Layout-pinning tests against the real program crates (dev-dependencies
-// only — integrators of this SDK never pull them).
-
 /// Parsers for callers holding raw account bytes — an RPC client, an indexer,
 /// or a program that already loaded the data. On-chain readers want the
-/// top-level functions instead: these skip the route/store cross-checks those
-/// perform.
+/// top-level functions instead: these skip the checks those perform.
 pub mod parse {
     use super::*;
 
-/// A route, the active consumer `(program, store)` for a `(wat, index)`.
+    /// A route: the mirrored value plus the consumer binding behind it.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct Route {
         pub wat: [u8; 32],
+        pub val: u128,
+        pub age: u64,
         pub program: Pubkey,
         pub store: Pubkey,
         pub index: u64,
         pub bump: u8,
     }
 
-/// Parses a route account's fixed fields, validating owner and discriminator.
+    /// Parses a route account, validating owner and discriminator.
     pub fn route(data: &[u8], owner: &Pubkey) -> Result<Route, ReadError> {
         if owner != &VAL_CONSUMER_ROUTER_ID {
             return Err(ReadError::InvalidOwner);
@@ -206,7 +174,9 @@ pub mod parse {
             return Err(ReadError::InvalidRoute);
         }
         Ok(Route {
-            wat: data[ROUTE_WAT..ROUTE_PROGRAM].try_into().unwrap(),
+            wat: data[WAT_OFFSET..VAL_OFFSET].try_into().unwrap(),
+            val: u128::from_le_bytes(data[VAL_OFFSET..AGE_OFFSET].try_into().unwrap()),
+            age: u64::from_le_bytes(data[AGE_OFFSET..PREFIX_END].try_into().unwrap()),
             program: Pubkey::new_from_array(data[ROUTE_PROGRAM..ROUTE_STORE].try_into().unwrap()),
             store: Pubkey::new_from_array(data[ROUTE_STORE..ROUTE_INDEX].try_into().unwrap()),
             index: u64::from_le_bytes(data[ROUTE_INDEX..ROUTE_BUMP].try_into().unwrap()),
@@ -214,9 +184,10 @@ pub mod parse {
         })
     }
 
-/// Parses the val/age prefix out of raw store data, validating the store is
-    /// owned by `routed_program` (the binding a route asserts); errors while the
-    /// feed has no value.
+    /// Parses the val/age prefix out of a **consumer store**, validating it is
+    /// owned by `routed_program`; errors while the feed has no value. For
+    /// reading a consumer directly — during a migration, say, to compare a new
+    /// feed against the routed one before switching over.
     pub fn store(
         data: &[u8],
         owner: &Pubkey,
@@ -236,8 +207,9 @@ pub mod parse {
         Ok(ValueAge { val, age })
     }
 
-/// The store's own wat. After a consumer migration it may differ from the
-    /// route's wat (the route's is the stable client-facing identity).
+    /// The `wat` of any val/age account — a route or a consumer store. After a
+    /// consumer migration a store's may differ from its route's (the route's
+    /// is the stable client-facing identity).
     pub fn wat(data: &[u8]) -> Result<[u8; 32], ReadError> {
         if data.len() < PREFIX_END {
             return Err(ReadError::NotValAgeStore);
@@ -245,7 +217,7 @@ pub mod parse {
         Ok(data[WAT_OFFSET..VAL_OFFSET].try_into().unwrap())
     }
 
-/// Parses the `ValueAge` return data of a `read_with_age` CPI
+    /// Parses the `ValueAge` return data of a `read_with_age` CPI
     /// (Borsh: `val u128 LE ++ age u64 LE`).
     pub fn value_age(data: &[u8]) -> Result<ValueAge, ReadError> {
         if data.len() < 24 {
@@ -258,6 +230,8 @@ pub mod parse {
     }
 }
 
+// Layout-pinning tests against the real program crates (dev-dependencies
+// only — integrators of this SDK never pull them).
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,6 +241,18 @@ mod tests {
         let mut data = disc.to_vec();
         value.serialize(&mut data).unwrap();
         data
+    }
+
+    fn a_route() -> uscribe_val_router::Route {
+        uscribe_val_router::Route {
+            wat: [7u8; 32],
+            val: 3000u128 * 10u128.pow(18),
+            age: 1_784_620_000,
+            program: Pubkey::new_unique(),
+            store: Pubkey::new_unique(),
+            index: 5,
+            bump: 254,
+        }
     }
 
     #[test]
@@ -280,6 +266,11 @@ mod tests {
     }
 
     #[test]
+    fn decimals_match_the_router() {
+        assert_eq!(uscribe_val_router::Route::DECIMALS, VAL_DECIMALS);
+    }
+
+    #[test]
     fn read_with_age_discriminator_matches() {
         assert_eq!(
             uscribe_val_router::instruction::ReadWithAge::DISCRIMINATOR,
@@ -289,7 +280,7 @@ mod tests {
 
     #[test]
     fn value_age_return_encoding_matches() {
-        let expected = uscribe_val_consumer::ValueAge { val: 42u128 << 90, age: 1_784_620_000 };
+        let expected = uscribe_val_router::ValueAge { val: 42u128 << 90, age: 1_784_620_000 };
         let data = borsh::to_vec(&expected).unwrap();
         let parsed = parse::value_age(&data).unwrap();
         assert_eq!(parsed.val, expected.val);
@@ -298,28 +289,30 @@ mod tests {
 
     #[test]
     fn route_layout_matches() {
-        let route = uscribe_val_router::Route {
-            wat: [7u8; 32],
-            program: Pubkey::new_unique(),
-            store: Pubkey::new_unique(),
-            index: 5,
-            bump: 254,
-        };
+        let route = a_route();
         let data = account_bytes(uscribe_val_router::Route::DISCRIMINATOR, &route);
+        assert_eq!(data.len(), ROUTE_FIXED_END);
         let parsed = parse::route(&data, &VAL_CONSUMER_ROUTER_ID).unwrap();
         assert_eq!(parsed.wat, route.wat);
+        assert_eq!(parsed.val, route.val);
+        assert_eq!(parsed.age, route.age);
         assert_eq!(parsed.program, route.program);
         assert_eq!(parsed.store, route.store);
         assert_eq!(parsed.index, route.index);
         assert_eq!(parsed.bump, route.bump);
     }
 
+    /// A route and a consumer store expose the same `wat ++ val ++ age`
+    /// prefix, so one parser reads either.
     #[test]
-    fn store_prefix_matches() {
+    fn route_and_store_share_the_val_age_abi() {
+        let route = a_route();
+        let route_data = account_bytes(uscribe_val_router::Route::DISCRIMINATOR, &route);
+
         let store = uscribe_val_consumer::ValStore {
-            wat: [9u8; 32],
-            val: 3000u128 * 10u128.pow(18),
-            age: 1_784_620_000,
+            wat: route.wat,
+            val: route.val,
+            age: route.age,
             verifier_program: Pubkey::new_unique(),
             verifier_config: Pubkey::new_unique(),
             index: 3,
@@ -329,11 +322,14 @@ mod tests {
             name: "ETH/USD".into(),
             proof_uri: "ipfs://demo".into(),
         };
+        let store_data = account_bytes(uscribe_val_consumer::ValStore::DISCRIMINATOR, &store);
+
         let owner = Pubkey::new_unique();
-        let data = account_bytes(uscribe_val_consumer::ValStore::DISCRIMINATOR, &store);
-        let read = parse::store(&data, &owner, &owner).unwrap();
-        assert_eq!(read, ValueAge { val: store.val, age: store.age });
-        assert_eq!(parse::wat(&data).unwrap(), store.wat);
+        let from_store = parse::store(&store_data, &owner, &owner).unwrap();
+        let from_route = parse::store(&route_data, &owner, &owner).unwrap();
+        assert_eq!(from_store, from_route);
+        assert_eq!(from_store, ValueAge { val: route.val, age: route.age });
+        assert_eq!(parse::wat(&route_data).unwrap(), parse::wat(&store_data).unwrap());
     }
 
     #[test]
@@ -345,6 +341,7 @@ mod tests {
         let other = Pubkey::new_unique();
         assert_eq!(parse::store(&data, &owner, &other), Err(ReadError::InvalidOwner));
     }
+
 }
 
 // Property tests: the parsers face untrusted account data, so the contract is
@@ -374,15 +371,31 @@ mod proptests {
         data
     }
 
+    fn route_bytes(wat: [u8; 32], val: u128, age: u64) -> Vec<u8> {
+        let route = uscribe_val_router::Route {
+            wat,
+            val,
+            age,
+            program: Pubkey::new_unique(),
+            store: Pubkey::new_unique(),
+            index: 7,
+            bump: 254,
+        };
+        let mut data = uscribe_val_router::Route::DISCRIMINATOR.to_vec();
+        route.serialize(&mut data).unwrap();
+        data
+    }
+
     proptest! {
         /// Arbitrary bytes from an arbitrary account must never panic the
         /// parsers — only ever yield a value or a `ReadError`.
         #[test]
-        fn parsers_never_panic(data in prop::collection::vec(any::<u8>(), 0..200), which in 0..3u8) {
+        fn parsers_never_panic(data in prop::collection::vec(any::<u8>(), 0..200), which in 0..4u8) {
             let owner = Pubkey::new_unique();
             match which {
                 0 => { let _ = parse::route(&data, &owner); }
                 1 => { let _ = parse::store(&data, &owner, &owner); }
+                2 => { let _ = parse::value_age(&data); }
                 _ => { let _ = parse::wat(&data); }
             }
         }
@@ -410,12 +423,12 @@ mod proptests {
             prop_assert_eq!(parse::store(&poked, &owner, &other), Err(ReadError::InvalidOwner));
         }
 
-        /// Any route the router can write parses back field-for-field, and its
-        /// PDA derivation is a pure function of `index`.
+        /// Any route the router can write parses back field-for-field, mirror
+        /// included, and its PDA derivation is a pure function of `index`.
         #[test]
-        fn route_round_trips(wat: [u8; 32], index: u64, bump: u8) {
+        fn route_round_trips(wat: [u8; 32], val: u128, age: u64, index: u64, bump: u8) {
             let route = uscribe_val_router::Route {
-                wat,
+                wat, val, age,
                 program: Pubkey::new_unique(),
                 store: Pubkey::new_unique(),
                 index,
@@ -426,10 +439,23 @@ mod proptests {
 
             let parsed = parse::route(&data, &VAL_CONSUMER_ROUTER_ID).unwrap();
             prop_assert_eq!(parsed.wat, route.wat);
+            prop_assert_eq!(parsed.val, route.val);
+            prop_assert_eq!(parsed.age, route.age);
             prop_assert_eq!(parsed.program, route.program);
             prop_assert_eq!(parsed.store, route.store);
             prop_assert_eq!(parsed.index, route.index);
             prop_assert_eq!(parsed.bump, route.bump);
+        }
+
+        /// The val/age prefix reads identically out of a route and a store —
+        /// the property that lets one parser serve both.
+        #[test]
+        fn route_and_store_prefixes_agree(wat: [u8; 32], val: u128, age in 1u64..=u64::MAX) {
+            let owner = Pubkey::new_unique();
+            let from_route = parse::store(&route_bytes(wat, val, age), &owner, &owner);
+            let from_store = parse::store(&store_bytes(wat, val, age), &owner, &owner);
+            prop_assert_eq!(from_route, from_store);
+            prop_assert_eq!(parse::wat(&route_bytes(wat, val, age)).unwrap(), wat);
         }
 
         /// A route is only a route when the router owns it and the
@@ -452,7 +478,7 @@ mod proptests {
         /// `ValueAge` return data survives the CPI encoding at any value.
         #[test]
         fn value_age_return_data_round_trips(val: u128, age: u64) {
-            let encoded = borsh::to_vec(&uscribe_val_consumer::ValueAge { val, age }).unwrap();
+            let encoded = borsh::to_vec(&uscribe_val_router::ValueAge { val, age }).unwrap();
             prop_assert_eq!(parse::value_age(&encoded).unwrap(), ValueAge { val, age });
         }
 
@@ -461,10 +487,5 @@ mod proptests {
         fn short_return_data_is_refused(len in 0usize..24) {
             prop_assert_eq!(parse::value_age(&vec![0u8; len]), Err(ReadError::BadReturnData));
         }
-    }
-
-
-    proptest! {
-
     }
 }

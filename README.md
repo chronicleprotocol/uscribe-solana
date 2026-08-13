@@ -10,11 +10,11 @@ The `verifier` program after validating an oracle update forwards the update to 
 
 ## SDK (Reading Oracles)
 
-All oracles implemented within this repo will operate using a router pattern. An [SDK](/sdk/val-reader/src/lib.rs) is provided to read updates from the (val,age) pair oracles. This SDK provides two methods for reading.
+The SDK provides two methods for reading:
 
-- Non CPI: A CPI free method, that parses the storage of both the router and the consumer directly, requires the router and consumer accounts to be provided. The val, age pair stored in the consumer will be returned and the pointing of the router to the provided consumer will also be validated. 
+- Non CPI: parses the route account directly. Returns the mirrored val/age pair, erroring if the route has never been refreshed.
 
-- CPI: A CPI interface to read the val age pair from a router.
+- CPI: calls the router's `read_with_age`, for callers who would rather the router enforce than parse an account themselves.
 
 ## Governance
 

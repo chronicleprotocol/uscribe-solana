@@ -99,16 +99,14 @@ pub mod uscribe_val_router {
     }
 
     //------------------------------------------------------------------------------
-    // Routed Consumer CPI
+    // Mirror
 
-    /// Forwards `read_with_age` to the routed consumer and re-emits its
-    /// return data (`ValueAge`).
-    ///
-    /// Every routable consumer must expose `read_with_age`
-    /// with a single `store` account, returning `ValueAge` via return data.
-    /// Anchor discriminators derive from the instruction name alone, so this
-    /// instruction's own discriminator *is* the consumer's.
-    pub fn read_with_age(ctx: Context<ReadWithAge>) -> Result<()> {
+    /// Copies the routed consumer's current state into the route, so readers
+    /// need only the route account.
+    pub fn refresh(ctx: Context<Refresh>) -> Result<()> {
+        // Every routable consumer exposes `read_with_age` with a single `store`
+        // account. Anchor derives discriminators from the instruction name
+        // alone, so this instruction's own discriminator *is* the consumer's.
         let ix = Instruction {
             program_id: ctx.accounts.route.program,
             accounts: vec![AccountMeta::new_readonly(ctx.accounts.store.key(), false)],
@@ -122,11 +120,34 @@ pub mod uscribe_val_router {
             ],
         )?;
 
-        // Re-emit the consumer's return data under the router's program id so
-        // callers can pin their `get_return_data` check to the router alone.
         let (pid, data) = get_return_data().ok_or(RouterError::NoReturnData)?;
         require_keys_eq!(pid, ctx.accounts.route.program, RouterError::NoReturnData);
-        set_return_data(&data);
+        let state = ValueAge::try_from_slice(&data).map_err(|_| RouterError::BadReturnData)?;
+
+        let route = &mut ctx.accounts.route;
+        route.val = state.val;
+        route.age = state.age;
+
+        emit!(Refreshed {
+            wat: route.wat,
+            index: route.index,
+            val: route.val,
+            age: route.age,
+        });
+        Ok(())
+    }
+
+    //------------------------------------------------------------------------------
+    // Routed Consumer CPI
+
+    /// `readWithAge()` - `(val, age)` as return data, for callers
+    /// who would rather the router enforce than parse the account themselves.
+    pub fn read_with_age(ctx: Context<ReadWithAge>) -> Result<()> {
+        let route = &ctx.accounts.route;
+        require!(route.age != 0, RouterError::NoValue);
+        let mut buf = Vec::new();
+        ValueAge { val: route.val, age: route.age }.serialize(&mut buf)?;
+        set_return_data(&buf);
         Ok(())
     }
 }
@@ -148,15 +169,22 @@ impl Factory {
     pub const SEED: &'static [u8] = b"factory";
 }
 
-/// Per-feed pointer: clients derive `["route", index]` and follow it to the
-/// active consumer.
-/// NOTE that the offsets here must match the offsets defined for a router in 
-/// `sdk/val-reader`.
+/// Per-feed pointer **and** value mirror: clients derive `["route", index]`
+/// and read the price straight out of it, with no second account and no CPI.
+///
+/// The mirrored `(val, age)` is whatever `refresh` last copied from the routed
+/// consumer. `age` is the validator-signed timestamp, so a mirror nobody
+/// refreshed reads as stale rather than as wrong.
 #[account]
 #[derive(InitSpace)]
 pub struct Route {
     /// The feed identifier (keccak256(name)).
     pub wat: [u8; 32],
+    /// Mirrored value, [`Route::DECIMALS`] fixed point. Zero until the first
+    /// `refresh`.
+    pub val: u128,
+    /// Mirrored validator-signed timestamp. Zero means "never refreshed".
+    pub age: u64,
     /// The active consumer program.
     pub program: Pubkey,
     /// The active store account, owned by `program`.
@@ -168,6 +196,18 @@ pub struct Route {
 
 impl Route {
     pub const SEED: &'static [u8] = b"route";
+    /// Every routed value is 18-decimal fixed point, exactly as poked
+    /// (uScribe's `uint128`). Fixed by the router, not read off the consumer:
+    /// a consumer that scaled differently would not be routable here.
+    pub const DECIMALS: u8 = 18;
+}
+
+/// `readWithAge()` return value, and the routed consumer's — the shared shape
+/// `refresh` copies out of one and into the other.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone)]
+pub struct ValueAge {
+    pub val: u128,
+    pub age: u64,
 }
 
 //------------------------------------------------------------------------------
@@ -249,19 +289,27 @@ pub struct SetConsumer<'info> {
     pub authority: Signer<'info>,
 }
 
-/// Account order (route, consumer_program, store) is ABI: the val-reader
-/// SDK's `read_via_cpi` builds this instruction by hand, so the order must be maintained.
+/// Refreshing needs the consumer accounts; **reading does not** — that is the
+/// point of the mirror. This cost is the relayer's, once per poke.
 #[derive(Accounts)]
-pub struct ReadWithAge<'info> {
-    #[account(seeds = [Route::SEED, &route.index.to_le_bytes()], bump = route.bump)]
+pub struct Refresh<'info> {
+    #[account(mut, seeds = [Route::SEED, &route.index.to_le_bytes()], bump = route.bump)]
     pub route: Account<'info, Route>,
 
-    /// The routed consumer program.
+    /// CHECK: pinned by `address` to the routed program.
     #[account(address = route.program, executable)]
     pub consumer_program: UncheckedAccount<'info>,
     /// CHECK: pinned by `address` to the routed store.
     #[account(address = route.store)]
     pub store: UncheckedAccount<'info>,
+}
+
+/// One account. The val-reader SDK's `read_via_cpi` builds this instruction by
+/// hand, so the shape is ABI.
+#[derive(Accounts)]
+pub struct ReadWithAge<'info> {
+    #[account(seeds = [Route::SEED, &route.index.to_le_bytes()], bump = route.bump)]
+    pub route: Account<'info, Route>,
 }
 
 //------------------------------------------------------------------------------
@@ -290,6 +338,14 @@ pub struct ConsumerUpdated {
     pub index: u64,
 }
 
+#[event]
+pub struct Refreshed {
+    pub wat: [u8; 32],
+    pub index: u64,
+    pub val: u128,
+    pub age: u64,
+}
+
 #[error_code]
 pub enum RouterError {
     #[msg("Initializer is not the program upgrade authority")]
@@ -298,4 +354,8 @@ pub enum RouterError {
     NoReturnData,
     #[msg("Caller is not the router owner")]
     NotOwner,
+    #[msg("Routed consumer's return data is malformed")]
+    BadReturnData,
+    #[msg("Route holds no value")]
+    NoValue,
 }

@@ -90,11 +90,37 @@ a governance write to that config plus a new enum arm.
 2. **Reader-side staleness is standard.** Every protocol above enforces its
    own `max_age`; exposing a clean validator-signed `age` is exactly what
    their checks consume. No need for enforcement on our side.
-3. **The integration target is one enum arm.** A uScribe integration lands as
-   `OracleSource::Chronicle` in a Drift/MarginFi/klend-style adapter: two
-   accounts, `read`, feed the returned `age` into their existing
-   staleness check. A worked example PR against one of these adapters is the
-   most persuasive adoption artifact we could produce.
+3. **The integration target is one enum arm — which requires one account.**
+   A uScribe integration lands as `OracleSource::Chronicle` in a
+   Drift/MarginFi/klend-style adapter: `read`, then feed the returned `age`
+   into their existing staleness check. A worked example PR against one of
+   these adapters is the most persuasive adoption artifact we could produce.
+
+   The account count is what decides whether it *is* one enum arm. The
+   adapters above budget accounts per position, against a ~35-account
+   transaction cap (64 with lookup tables):
+
+   - **MarginFi** enumerates a per-setup count — `Fixed: 1 (bank only)`,
+     `ASSET_TAG_DEFAULT/SOL: 2 (bank + oracle)`,
+     `ASSET_TAG_KAMINO/DRIFT/…: 3 (bank + oracle + reserve)` — over up to 16
+     positions (`MAX_LENDING_ACCOUNT_BALANCES`).
+   - **Mango v4** takes `n_banks` banks then `n_banks` oracles in strict
+     order, count-validated; its `FixedOrderAccountRetriever` has no room for
+     a third parallel array.
+   - **Drift** is the hard case: `OracleMap::load` dispatches on account
+     *owner* and stops consuming at the first unrecognized one — **one
+     account per oracle**, structurally. A `(route, store)` pair is two
+     accounts with two different owners; it does not fit the abstraction at
+     all, only a loader change would.
+   - **Kamino klend** reads through **Scope**, which collapses hundreds of
+     prices into a single account — the market's answer to this pressure was
+     N accounts → 1, not 1 → 2.
+
+   This is why routes **mirror** their consumer's `(val, age)`: a read takes
+   the route alone. One account per feed is Chainlink/Pyth parity, lands in
+   marginfi's 2-account tier rather than its 3-account tier, and fits Drift
+   unchanged. The mirror costs the *poker* ~10k CU per poke (~3% of a bar-13
+   poke) and 142 transaction bytes, batched into the finalize transaction.
 4. **Verify-on-chain is where the market went.** Kamino chose Chainlink's
    signed-report flow over its push feeds; Pyth is signature-verified by
    construction. Our poke path (validator signatures re-verified on-chain,

@@ -118,17 +118,28 @@ pub fn gen_validators(count: usize) -> Vec<Validator> {
 
 /// Signatures per accumulate instruction — 65 bytes each against the
 /// 1232-byte packet cap.
-const SIGS_PER_TX: usize = 10;
+///
+/// Two limits, because the combined transaction carries `open` and `finalize`
+/// too: `open + accumulate(n) + finalize` measures 1180 bytes at n=8 and 1245
+/// at n=9, while a lone `accumulate(13)` is 1198. Exceeding either builds a
+/// transaction the cluster silently drops.
+const SIGS_PER_COMBINED_TX: usize = 8;
+const SIGS_PER_TX: usize = 13;
 
-/// Pokes a consumer through the verifier's scratch flow. Small bars batch
-/// `open + accumulate + finalize` into one atomic transaction; larger ones
-/// spill the accumulate step across extra transactions first.
+/// Pokes a consumer through the verifier's scratch flow, refreshing the route
+/// mirror in the same transaction as the finalize so readers never see the
+/// consumer move without the route following.
+///
+/// Small bars batch `open + accumulate + finalize + refresh` into one atomic
+/// transaction; larger ones spill the accumulate step across extra
+/// transactions first.
 #[allow(clippy::too_many_arguments)]
 pub fn poke(
     rpc: &Rpc,
     verifier_id: &Pubkey,
     consumer_program: &Pubkey,
     consumer_store: &Pubkey,
+    route: Option<(Pubkey, Pubkey)>,
     wat: [u8; 32],
     payload: Vec<u8>,
     proof_uri: String,
@@ -151,8 +162,10 @@ pub fn poke(
         data: verifier::instruction::PokeOpen { wat, digest }.data(),
     };
 
+    // One transaction only if the signatures also leave room for open+finalize.
+    let per_tx = if sigs.len() <= SIGS_PER_COMBINED_TX { SIGS_PER_COMBINED_TX } else { SIGS_PER_TX };
     let batches: Vec<Instruction> = sigs
-        .chunks(SIGS_PER_TX)
+        .chunks(per_tx)
         .map(|chunk| Instruction {
             program_id: *verifier_id,
             accounts: verifier::accounts::PokeAccumulate {
@@ -178,11 +191,26 @@ pub fn poke(
         data: verifier::instruction::PokeFinalize { wat, payload, proof_uri }.data(),
     };
 
+    // Refreshing the mirror is a sibling instruction, not a nested CPI: the
+    // route account would otherwise have to be threaded through the verifier
+    // and the consumer, making the router a dependency of both.
+    let refresh = route.map(|(route, store)| Instruction {
+        program_id: uscribe_val_router::ID,
+        accounts: uscribe_val_router::accounts::Refresh {
+            route,
+            consumer_program: *consumer_program,
+            store,
+        }
+        .to_account_metas(None),
+        data: uscribe_val_router::instruction::Refresh {}.data(),
+    });
+
     if batches.len() <= 1 {
         // The common case: the whole poke is one atomic transaction.
         let mut ixs = vec![open];
         ixs.extend(batches);
         ixs.push(finalize);
+        ixs.extend(refresh);
         return rpc.send_with_budget(&ixs, opener, &[]);
     }
 
@@ -192,5 +220,8 @@ pub fn poke(
     for batch in &batches[1..] {
         rpc.send_with_budget(std::slice::from_ref(batch), opener, &[])?;
     }
-    rpc.send_with_budget(&[finalize], opener, &[])
+    // Finalize and refresh stay atomic: the mirror never lags a landed poke.
+    let mut last = vec![finalize];
+    last.extend(refresh);
+    rpc.send_with_budget(&last, opener, &[])
 }

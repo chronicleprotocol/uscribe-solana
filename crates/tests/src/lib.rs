@@ -297,6 +297,20 @@ impl Env {
         self.send_ixs(&[ix], signers)
     }
 
+    /// Sends `ix` fee-paid and signed by `payer` alone, for instructions that
+    /// take no signer account — the only way to show one is truly open.
+    pub fn send_paid_by(&mut self, ix: Instruction, payer: &Keypair) -> TxResult {
+        let tx = Transaction::new_signed_with_payer(
+            &[ix],
+            Some(&payer.pubkey()),
+            &[payer],
+            self.svm.latest_blockhash(),
+        );
+        let res = self.svm.send_transaction(tx);
+        self.svm.expire_blockhash();
+        res
+    }
+
     /// Sends `ixs` as one transaction signed by `signers` (payer always pays
     /// and signs).
     pub fn send_ixs(&mut self, ixs: &[Instruction], signers: &[&Keypair]) -> TxResult {
@@ -739,24 +753,33 @@ impl Env {
         route_pda(index)
     }
 
-    pub fn set_consumer_as(
-        &mut self,
-        authority: &Keypair,
+    pub fn set_consumer_ix(
+        &self,
         route: Pubkey,
         consumer_store: Pubkey,
-    ) -> TxResult {
-        let ix = Instruction {
+        authority: Pubkey,
+    ) -> Instruction {
+        Instruction {
             program_id: uscribe_val_router::ID,
             accounts: uscribe_val_router::accounts::SetConsumer {
                 factory: router_factory(),
                 route,
                 consumer_program: uscribe_val_consumer::ID,
                 consumer_store,
-                authority: authority.pubkey(),
+                authority,
             }
             .to_account_metas(None),
             data: uscribe_val_router::instruction::SetConsumer {}.data(),
-        };
+        }
+    }
+
+    pub fn set_consumer_as(
+        &mut self,
+        authority: &Keypair,
+        route: Pubkey,
+        consumer_store: Pubkey,
+    ) -> TxResult {
+        let ix = self.set_consumer_ix(route, consumer_store, authority.pubkey());
         let a = authority.insecure_clone();
         self.send(ix, &[&a])
     }
@@ -773,17 +796,42 @@ impl Env {
         }
     }
 
-    pub fn router_read_ix(&self, route: Pubkey, store: Pubkey) -> Instruction {
+    pub fn router_read_ix(&self, route: Pubkey) -> Instruction {
         Instruction {
             program_id: uscribe_val_router::ID,
-            accounts: uscribe_val_router::accounts::ReadWithAge {
+            accounts: uscribe_val_router::accounts::ReadWithAge { route }.to_account_metas(None),
+            data: uscribe_val_router::instruction::ReadWithAge {}.data(),
+        }
+    }
+
+    /// The mirror refresh. Takes no signer account — see `refresh_paid_by`.
+    pub fn refresh_ix(&self, route: Pubkey, store: Pubkey) -> Instruction {
+        Instruction {
+            program_id: uscribe_val_router::ID,
+            accounts: uscribe_val_router::accounts::Refresh {
                 route,
                 consumer_program: uscribe_val_consumer::ID,
                 store,
             }
             .to_account_metas(None),
-            data: uscribe_val_router::instruction::ReadWithAge {}.data(),
+            data: uscribe_val_router::instruction::Refresh {}.data(),
         }
+    }
+
+    pub fn refresh(&mut self, route: Pubkey, store: Pubkey) -> TxResult {
+        let ix = self.refresh_ix(route, store);
+        self.send(ix, &[])
+    }
+
+    /// Sends the refresh fee-paid by `sender` and nobody else.
+    pub fn refresh_paid_by(&mut self, sender: &Keypair, route: Pubkey, store: Pubkey) -> TxResult {
+        let ix = self.refresh_ix(route, store);
+        let s = sender.insecure_clone();
+        self.send_paid_by(ix, &s)
+    }
+
+    pub fn route_of(&self, route: &Pubkey) -> uscribe_val_router::Route {
+        self.fetch(route)
     }
 }
 
