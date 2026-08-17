@@ -219,7 +219,7 @@ fn scratches_are_isolated_per_opener() {
     env.poke_close_as(feed.wat, &squatter).unwrap();
 
     env.poke_verify(feed.wat, &relayer.pubkey()).unwrap();
-    env.poke_finalize_as(feed.store, feed.wat, payload, proof_uri, &relayer).unwrap();
+    env.poke_finalize_as(feed.store, feed.wat, payload, proof_uri, &relayer, None).unwrap();
     assert_eq!(env.fetch::<uscribe_val_consumer::ValStore>(&feed.store).age, 1_000_000);
 }
 

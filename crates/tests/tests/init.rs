@@ -86,7 +86,6 @@ fn val_init_factory_binds_verifier_and_roles() {
     assert_eq!(f.owner, env.factory_owner.pubkey());
     assert_eq!(f.verifier_program, verifier::ID);
     assert_eq!(f.verifier_config, verifier_config());
-    assert_eq!(f.count, 0);
 }
 
 #[test]
@@ -121,7 +120,6 @@ fn router_init_factory_records_roles() {
         .unwrap();
     let f: uscribe_val_router::Factory = env.fetch(&router_factory());
     assert_eq!(f.owner, env.factory_owner.pubkey());
-    assert_eq!(f.count, 0);
 }
 
 #[test]

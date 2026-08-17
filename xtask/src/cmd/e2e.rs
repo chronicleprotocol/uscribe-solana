@@ -80,6 +80,7 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
                 factory: chain::val_factory(&programs.val),
                 verifier_program: programs.verifier,
                 verifier_config,
+                router_program: programs.router,
                 payer: deployer.pubkey(),
                 program: programs.val,
                 program_data: rpc::program_data_address(&programs.val),
@@ -143,22 +144,32 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     println!("\n[3] Creating a feed and its route…");
     let wat = chain::wat_of(&args.feed_name);
     let wat2 = chain::wat_of("BTC/USD");
-    let store = chain::val_store(&programs.val, 0);
-    let store2 = chain::val_store(&programs.val, 1);
-    let route = chain::route(&programs.router, 0);
+    // Addresses live in the creator's own space, so they are known up front
+    // and cannot be squatted between now and the transaction landing.
+    let store = chain::val_store(&programs.val, &anyone.pubkey(), 0);
+    let store2 = chain::val_store(&programs.val, &anyone.pubkey(), 1);
+    let route = chain::route(&programs.router, &anyone.pubkey(), 0);
 
-    for (name, child) in [(args.feed_name.as_str(), store), ("BTC/USD", store2)] {
+    for (nonce, (name, child)) in [(args.feed_name.as_str(), store), ("BTC/USD", store2)]
+        .into_iter()
+        .enumerate()
+    {
         rpc.send(
             &[Instruction {
                 program_id: programs.val,
                 accounts: uscribe_val_consumer::accounts::Create {
                     factory: chain::val_factory(&programs.val),
                     child,
+                    creator: anyone.pubkey(),
                     payer: anyone.pubkey(),
                     system_program: system_program::ID,
                 }
                 .to_account_metas(None),
-                data: uscribe_val_consumer::instruction::Create { name: name.to_string() }.data(),
+                data: uscribe_val_consumer::instruction::Create {
+                    name: name.to_string(),
+                    nonce: nonce as u64,
+                }
+                .data(),
             }],
             &anyone,
             &[],
@@ -172,21 +183,46 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
             accounts: uscribe_val_router::accounts::Create {
                 factory: chain::router_factory(&programs.router),
                 route,
+                creator: anyone.pubkey(),
                 consumer_program: programs.val,
                 consumer_store: store,
                 payer: anyone.pubkey(),
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
-            data: uscribe_val_router::instruction::Create { wat }.data(),
+            data: uscribe_val_router::instruction::Create { wat, nonce: 0 }.data(),
         }],
         &anyone,
         &[],
     )?;
+    // The route exists now, so the feed can pin it: verified, not predicted.
+    // Owner-gated — see `bind_route`.
+    let bind_ix = |creator: &Keypair| Instruction {
+        program_id: programs.val,
+        accounts: uscribe_val_consumer::accounts::BindRoute {
+            store,
+            route,
+            creator: creator.pubkey(),
+        }
+        .to_account_metas(None),
+        data: uscribe_val_consumer::instruction::BindRoute {}.data(),
+    };
+    check!(
+        rpc.send(&[bind_ix(&owner)], &owner, &[]).is_err(),
+        "only the feed's creator may bind it, not even the factory owner"
+    );
+    rpc.send(&[bind_ix(&anyone)], &anyone, &[])?;
+    let bound: uscribe_val_consumer::ValStore = rpc.fetch(&store)?;
+    check!(bound.route == route, "the creator pinned the feed to its route");
+    check!(
+        rpc.send(&[bind_ix(&anyone)], &anyone, &[]).is_err(),
+        "binding is once only"
+    );
+
     let route_account: uscribe_val_router::Route = rpc.fetch(&route)?;
     check!(
         route_account.program == programs.val && route_account.store == store,
-        "route 0 targets {}",
+        "route targets {}",
         args.feed_name
     );
 
@@ -205,7 +241,7 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
         &programs.verifier,
         &programs.val,
         &store,
-        Some((route, store)),
+        Some(route),
         wat,
         payload.clone(),
         proof_uri.clone(),
@@ -291,48 +327,35 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     );
 
     // ══ 7. the mirror ═══════════════════════════════════════════════════════
-    println!("\n[7] Letting the mirror lag, then repairing it…");
+    println!("\n[7] Checking the mirror tracks the feed…");
+    let mirrored: uscribe_val_router::Route = rpc.fetch(&route)?;
+    check!(
+        mirrored.val == expected_val && mirrored.age == age,
+        "the poke pushed its value into the route in the same transaction"
+    );
+
     let next_age = age + 1;
     let next_val = expected_val + 1;
     let payload3 = chain::encode_poke_data(next_age, next_val);
     let digest3 = chain::digest_of(&wat, &payload3, &proof_uri);
     let sigs3: Vec<_> = validators.iter().map(|v| v.sign(&digest3)).collect();
-
-    // Poked with no route argument, so nothing refreshes the mirror.
     chain::poke(
         rpc,
         &programs.verifier,
         &programs.val,
         &store,
-        None,
+        Some(route),
         wat,
         payload3,
         proof_uri.clone(),
         sigs3,
         deployer,
     )?;
-    let lagging: uscribe_val_router::Route = rpc.fetch(&route)?;
+    let moved: uscribe_val_router::Route = rpc.fetch(&route)?;
+    let stored: uscribe_val_consumer::ValStore = rpc.fetch(&store)?;
     check!(
-        lagging.val == expected_val && lagging.age == age,
-        "a poke without a refresh leaves the mirror on its previous value"
-    );
-
-    // Permissionless: `anyone` holds no role and still repairs it.
-    let refresh_ix = Instruction {
-        program_id: programs.router,
-        accounts: uscribe_val_router::accounts::Refresh {
-            route,
-            consumer_program: programs.val,
-            store,
-        }
-        .to_account_metas(None),
-        data: uscribe_val_router::instruction::Refresh {}.data(),
-    };
-    rpc.send(&[refresh_ix], &anyone, &[])?;
-    let repaired: uscribe_val_router::Route = rpc.fetch(&route)?;
-    check!(
-        repaired.val == next_val && repaired.age == next_age,
-        "a roleless key refreshed the mirror back into step with the consumer"
+        moved.val == next_val && moved.age == next_age && moved.val == stored.val,
+        "a second poke moved feed and mirror together"
     );
 
     println!("\n✅ ALL CHECKS PASSED");

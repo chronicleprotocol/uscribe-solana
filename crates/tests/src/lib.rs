@@ -117,9 +117,13 @@ pub fn val_factory() -> Pubkey {
     Pubkey::find_program_address(&[uscribe_val_consumer::Factory::SEED], &uscribe_val_consumer::ID).0
 }
 
-pub fn val_store(index: u64) -> Pubkey {
+pub fn val_store(creator: &Pubkey, nonce: u64) -> Pubkey {
     Pubkey::find_program_address(
-        &[uscribe_val_consumer::ValStore::SEED, &index.to_le_bytes()],
+        &[
+            uscribe_val_consumer::ValStore::SEED,
+            creator.as_ref(),
+            &nonce.to_le_bytes(),
+        ],
         &uscribe_val_consumer::ID,
     )
     .0
@@ -129,9 +133,13 @@ pub fn router_factory() -> Pubkey {
     Pubkey::find_program_address(&[uscribe_val_router::Factory::SEED], &uscribe_val_router::ID).0
 }
 
-pub fn route_pda(index: u64) -> Pubkey {
+pub fn route_pda(creator: &Pubkey, nonce: u64) -> Pubkey {
     Pubkey::find_program_address(
-        &[uscribe_val_router::Route::SEED, &index.to_le_bytes()],
+        &[
+            uscribe_val_router::Route::SEED,
+            creator.as_ref(),
+            &nonce.to_le_bytes(),
+        ],
         &uscribe_val_router::ID,
     )
     .0
@@ -150,11 +158,24 @@ pub fn program_data_address(program_id: &Pubkey) -> Pubkey {
     Pubkey::find_program_address(&[program_id.as_ref()], &bpf_loader_upgradeable::ID).0
 }
 
+/// The trailing accounts a routed poke carries: the router program, then the
+/// route it writes. Empty when there is nothing to push into.
+fn route_metas(route: Option<Pubkey>) -> Vec<solana_sdk::instruction::AccountMeta> {
+    match route {
+        None => vec![],
+        Some(route) => vec![
+            solana_sdk::instruction::AccountMeta::new_readonly(uscribe_val_router::ID, false),
+            solana_sdk::instruction::AccountMeta::new(route, false),
+        ],
+    }
+}
+
 // ── environment ──────────────────────────────────────────────────────────────
 
 pub struct Feed {
     pub wat: [u8; 32],
-    pub index: u64,
+    pub creator: Pubkey,
+    pub nonce: u64,
     pub store: Pubkey,
 }
 
@@ -169,6 +190,8 @@ pub struct Env {
     pub validators: Vec<Validator>,
     /// Monotonic age source for pokes.
     age: u64,
+    /// Monotonic salt source for mints.
+    nonce: u64,
 }
 
 /// The compiled programs — the **same SBPF v3 artifacts that get deployed**,
@@ -254,6 +277,7 @@ impl Env {
             outsider: Keypair::new(),
             validators: gen_validators(2),
             age: 1_000_000,
+            nonce: 0,
         };
         env.fund_actors();
         env
@@ -491,17 +515,20 @@ impl Env {
         payload: Vec<u8>,
         proof_uri: String,
         opener: &Keypair,
+        route: Option<Pubkey>,
     ) -> TxResult {
+        let mut accounts = verifier::accounts::PokeFinalize {
+            config: verifier_config(),
+            scratch: poke_scratch_pda(&opener.pubkey(), &wat),
+            payer: opener.pubkey(),
+            consumer_program: uscribe_val_consumer::ID,
+            consumer_store: store,
+        }
+        .to_account_metas(None);
+        accounts.extend(route_metas(route));
         let ix = Instruction {
             program_id: verifier::ID,
-            accounts: verifier::accounts::PokeFinalize {
-                config: verifier_config(),
-                scratch: poke_scratch_pda(&opener.pubkey(), &wat),
-                payer: opener.pubkey(),
-                consumer_program: uscribe_val_consumer::ID,
-                consumer_store: store,
-            }
-            .to_account_metas(None),
+            accounts,
             data: verifier::instruction::PokeFinalize { wat, payload, proof_uri }.data(),
         };
         let o = opener.insecure_clone();
@@ -516,7 +543,20 @@ impl Env {
         proof_uri: String,
     ) -> TxResult {
         let payer = self.payer.insecure_clone();
-        self.poke_finalize_as(store, wat, payload, proof_uri, &payer)
+        self.poke_finalize_as(store, wat, payload, proof_uri, &payer, None)
+    }
+
+    /// `poke_finalize` that also pushes into `route`.
+    pub fn poke_finalize_routed(
+        &mut self,
+        store: Pubkey,
+        wat: [u8; 32],
+        payload: Vec<u8>,
+        proof_uri: String,
+        route: Pubkey,
+    ) -> TxResult {
+        let payer = self.payer.insecure_clone();
+        self.poke_finalize_as(store, wat, payload, proof_uri, &payer, Some(route))
     }
 
 
@@ -548,6 +588,7 @@ impl Env {
                 factory: val_factory(),
                 verifier_program: verifier::ID,
                 verifier_config: verifier_config(),
+                router_program: uscribe_val_router::ID,
                 payer,
                 program: uscribe_val_consumer::ID,
                 program_data: program_data_address(&uscribe_val_consumer::ID),
@@ -564,34 +605,55 @@ impl Env {
         self.send(ix, &[])
     }
 
-    pub fn val_factory_count(&self) -> u64 {
-        self.fetch::<uscribe_val_consumer::Factory>(&val_factory()).count
-    }
-
-    pub fn create_feed_as(&mut self, authority: &Keypair, name: &str) -> TxResult {
-        let index = self.val_factory_count();
+    /// Mints a feed in `creator`'s address space at `nonce`.
+    pub fn create_feed_as(
+        &mut self,
+        creator: &Keypair,
+        name: &str,
+        nonce: u64,
+    ) -> TxResult {
         let ix = Instruction {
             program_id: uscribe_val_consumer::ID,
             accounts: uscribe_val_consumer::accounts::Create {
                 factory: val_factory(),
-                child: val_store(index),
-                payer: authority.pubkey(),
+                child: val_store(&creator.pubkey(), nonce),
+                creator: creator.pubkey(),
+                payer: creator.pubkey(),
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
-            data: uscribe_val_consumer::instruction::Create { name: name.to_string() }.data(),
+            data: uscribe_val_consumer::instruction::Create {
+                name: name.to_string(),
+                nonce,
+            }
+            .data(),
         };
-        let a = authority.insecure_clone();
-        self.send(ix, &[&a])
+        let c = creator.insecure_clone();
+        self.send(ix, &[&c])
     }
 
-    /// Minting is permissionless; the payer just funds the rent.
+    /// Mints a feed as the payer, taking the next free nonce.
     pub fn create_feed(&mut self, name: &str) -> Feed {
-        let wat = wat_of(name);
-        let index = self.val_factory_count();
         let payer = self.payer.insecure_clone();
-        self.create_feed_as(&payer, name).unwrap();
-        Feed { wat, index, store: val_store(index) }
+        self.create_feed_for(&payer, name)
+    }
+
+    pub fn create_feed_for(&mut self, creator: &Keypair, name: &str) -> Feed {
+        let nonce = self.next_nonce();
+        self.create_feed_as(creator, name, nonce).unwrap();
+        Feed {
+            wat: wat_of(name),
+            creator: creator.pubkey(),
+            nonce,
+            store: val_store(&creator.pubkey(), nonce),
+        }
+    }
+
+    /// A fresh salt. Nonces are creator-scoped, so a monotonic counter in the
+    /// harness is enough to keep every mint distinct.
+    pub fn next_nonce(&mut self) -> u64 {
+        self.nonce += 1;
+        self.nonce
     }
 
     pub fn store_of(&self, feed: &Feed) -> uscribe_val_consumer::ValStore {
@@ -601,6 +663,11 @@ impl Env {
     /// Drives `verifier.poke` with a validly signed message by default.
     pub fn poke(&mut self, feed: &Feed, age: u64, val: u128) -> TxResult {
         self.poke_with(feed, PokeArgs::new(age, val))
+    }
+
+    /// `poke` that also pushes the new value into `route`.
+    pub fn poke_routed(&mut self, feed: &Feed, age: u64, val: u128, route: Pubkey) -> TxResult {
+        self.poke_with(feed, PokeArgs { route: Some(route), ..PokeArgs::new(age, val) })
     }
 
     /// Pokes in **one transaction**: open + accumulate + finalize batched as
@@ -640,16 +707,18 @@ impl Env {
             .to_account_metas(None),
             data: verifier::instruction::PokeAccumulate { sigs }.data(),
         };
+        let mut finalize_accounts = verifier::accounts::PokeFinalize {
+            config: verifier_config(),
+            scratch,
+            payer,
+            consumer_program: uscribe_val_consumer::ID,
+            consumer_store: args.store.unwrap_or(feed.store),
+        }
+        .to_account_metas(None);
+        finalize_accounts.extend(route_metas(args.route));
         let finalize = Instruction {
             program_id: verifier::ID,
-            accounts: verifier::accounts::PokeFinalize {
-                config: verifier_config(),
-                scratch,
-                payer,
-                consumer_program: uscribe_val_consumer::ID,
-                consumer_store: args.store.unwrap_or(feed.store),
-            }
-            .to_account_metas(None),
+            accounts: finalize_accounts,
             data: verifier::instruction::PokeFinalize { wat, payload, proof_uri }.data(),
         };
         self.send_ixs(&[cu, open, accumulate, finalize], &[])
@@ -715,42 +784,43 @@ impl Env {
         self.send(ix, &[])
     }
 
-    pub fn router_factory_count(&self) -> u64 {
-        self.fetch::<uscribe_val_router::Factory>(&router_factory()).count
-    }
-
     pub fn create_route_as(
         &mut self,
-        authority: &Keypair,
+        creator: &Keypair,
         wat: [u8; 32],
         consumer_program: Pubkey,
         consumer_store: Pubkey,
+        nonce: u64,
     ) -> TxResult {
-        let index = self.router_factory_count();
         let ix = Instruction {
             program_id: uscribe_val_router::ID,
             accounts: uscribe_val_router::accounts::Create {
                 factory: router_factory(),
-                route: route_pda(index),
+                route: route_pda(&creator.pubkey(), nonce),
+                creator: creator.pubkey(),
                 consumer_program,
                 consumer_store,
-                payer: authority.pubkey(),
+                payer: creator.pubkey(),
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
-            data: uscribe_val_router::instruction::Create { wat }.data(),
+            data: uscribe_val_router::instruction::Create { wat, nonce }.data(),
         };
-        let a = authority.insecure_clone();
-        self.send(ix, &[&a])
+        let c = creator.insecure_clone();
+        self.send(ix, &[&c])
     }
 
-    /// Minting is permissionless; the payer just funds the rent.
+    /// Mints a route for `feed` as the payer.
     pub fn create_route(&mut self, feed: &Feed) -> Pubkey {
-        let index = self.router_factory_count();
         let payer = self.payer.insecure_clone();
-        self.create_route_as(&payer, feed.wat, uscribe_val_consumer::ID, feed.store)
+        self.create_route_for(&payer, feed)
+    }
+
+    pub fn create_route_for(&mut self, creator: &Keypair, feed: &Feed) -> Pubkey {
+        let nonce = self.next_nonce();
+        self.create_route_as(creator, feed.wat, uscribe_val_consumer::ID, feed.store, nonce)
             .unwrap();
-        route_pda(index)
+        route_pda(&creator.pubkey(), nonce)
     }
 
     pub fn set_consumer_ix(
@@ -804,30 +874,49 @@ impl Env {
         }
     }
 
-    /// The mirror refresh. Takes no signer account — see `refresh_paid_by`.
-    pub fn refresh_ix(&self, route: Pubkey, store: Pubkey) -> Instruction {
+    pub fn bind_route_ix(&self, feed: &Feed, route: Pubkey, creator: Pubkey) -> Instruction {
         Instruction {
-            program_id: uscribe_val_router::ID,
-            accounts: uscribe_val_router::accounts::Refresh {
+            program_id: uscribe_val_consumer::ID,
+            accounts: uscribe_val_consumer::accounts::BindRoute {
+                store: feed.store,
                 route,
-                consumer_program: uscribe_val_consumer::ID,
-                store,
+                creator,
             }
             .to_account_metas(None),
-            data: uscribe_val_router::instruction::Refresh {}.data(),
+            data: uscribe_val_consumer::instruction::BindRoute {}.data(),
         }
     }
 
-    pub fn refresh(&mut self, route: Pubkey, store: Pubkey) -> TxResult {
-        let ix = self.refresh_ix(route, store);
-        self.send(ix, &[])
+    pub fn bind_route_as(&mut self, creator: &Keypair, feed: &Feed, route: Pubkey) -> TxResult {
+        let ix = self.bind_route_ix(feed, route, creator.pubkey());
+        let c = creator.insecure_clone();
+        self.send(ix, &[&c])
     }
 
-    /// Sends the refresh fee-paid by `sender` and nobody else.
-    pub fn refresh_paid_by(&mut self, sender: &Keypair, route: Pubkey, store: Pubkey) -> TxResult {
-        let ix = self.refresh_ix(route, store);
-        let s = sender.insecure_clone();
-        self.send_paid_by(ix, &s)
+    /// Binds as the feed's creator — the only key that can.
+    pub fn bind_route(&mut self, feed: &Feed, route: Pubkey) -> TxResult {
+        let payer = self.payer.insecure_clone();
+        assert_eq!(feed.creator, payer.pubkey(), "harness binds as the default creator");
+        self.bind_route_as(&payer, feed, route)
+    }
+
+    /// Mints a route for `feed` and pins it on the feed, the pairing every
+    /// routed feed goes through.
+    pub fn create_bound_route(&mut self, feed: &Feed) -> Pubkey {
+        let route = self.create_route(feed);
+        self.bind_route(feed, route).unwrap();
+        route
+    }
+
+    /// A hand-built `refresh`, for testing the router's auth directly. The
+    /// real path is a CPI from the consumer mid-poke.
+    pub fn refresh_ix(&self, route: Pubkey, store: Pubkey, val: u128, age: u64) -> Instruction {
+        Instruction {
+            program_id: uscribe_val_router::ID,
+            accounts: uscribe_val_router::accounts::Refresh { route, store }
+                .to_account_metas(None),
+            data: uscribe_val_router::instruction::Refresh { val, age }.data(),
+        }
     }
 
     pub fn route_of(&self, route: &Pubkey) -> uscribe_val_router::Route {
@@ -852,6 +941,8 @@ pub struct PokeArgs {
     pub proof_uri: Option<String>,
     pub sigs: Option<Vec<Signature>>,
     pub store: Option<Pubkey>,
+    /// Route to push the new value into. `None` pokes unrouted.
+    pub route: Option<Pubkey>,
 }
 
 impl PokeArgs {

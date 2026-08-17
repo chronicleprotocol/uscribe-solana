@@ -24,7 +24,7 @@ fn create() {
     assert_eq!(s.age, 0);
     assert_eq!(s.verifier_program, verifier::ID);
     assert_eq!(s.verifier_config, verifier_config());
-    assert_eq!(s.index, feed.index);
+    assert_eq!((s.creator, s.nonce), (feed.creator, feed.nonce));
 }
 
 #[test]
@@ -32,27 +32,44 @@ fn create_emits_created() {
     let mut env = Env::bootstrapped();
     let anyone = env.outsider.insecure_clone();
     let wat = wat_of("ETH/USD");
-    let meta = env.create_feed_as(&anyone, "ETH/USD").unwrap();
+    let meta = env.create_feed_as(&anyone, "ETH/USD", 0).unwrap();
     let ev: Created = event_of(&meta);
     assert_eq!(ev.wat, wat);
     assert_eq!(ev.name, "ETH/USD");
-    assert_eq!(ev.index, 0);
+    assert_eq!((ev.creator, ev.nonce), (anyone.pubkey(), 0));
 }
 
+/// Feeds live in their creator's address space, so two creators can use the
+/// same nonce without colliding — there is no shared counter to contend on.
 #[test]
-fn create_increments_factory_counter() {
+fn creators_have_independent_address_spaces() {
     let mut env = Env::bootstrapped();
-    let eth = env.create_feed("ETH/USD");
-    let btc = env.create_feed("BTC/USD");
-    assert_eq!(btc.index, eth.index + 1);
-    assert_eq!(env.val_factory_count(), 2);
+    let outsider = env.outsider.insecure_clone();
+    let payer = env.payer.insecure_clone();
+
+    env.create_feed_as(&payer, "ETH/USD", 0).unwrap();
+    env.create_feed_as(&outsider, "ETH/USD", 0).unwrap();
+
+    assert_ne!(
+        val_store(&payer.pubkey(), 0),
+        val_store(&outsider.pubkey(), 0)
+    );
+}
+
+/// Reusing a nonce is refused rather than overwriting.
+#[test]
+fn a_nonce_cannot_be_reused() {
+    let mut env = Env::bootstrapped();
+    let anyone = env.outsider.insecure_clone();
+    env.create_feed_as(&anyone, "ETH/USD", 3).unwrap();
+    assert!(env.create_feed_as(&anyone, "BTC/USD", 3).is_err());
 }
 
 #[test]
 fn create_rejects_empty_name() {
     let mut env = Env::bootstrapped();
     let anyone = env.outsider.insecure_clone();
-    assert_err(env.create_feed_as(&anyone, ""), "BadName");
+    assert_err(env.create_feed_as(&anyone, "", 0), "BadName");
 }
 
 #[test]
@@ -60,7 +77,7 @@ fn create_rejects_oversized_name() {
     let mut env = Env::bootstrapped();
     let anyone = env.outsider.insecure_clone();
     let name = "X".repeat(129); // MAX_NAME is 128
-    assert_err(env.create_feed_as(&anyone, &name), "BadName");
+    assert_err(env.create_feed_as(&anyone, &name, 0), "BadName");
 }
 
 // ── poke ─────────────────────────────────────────────────────────────────────
@@ -282,9 +299,10 @@ fn offboard_is_owner_gated() {
 fn create_is_permissionless_but_the_feed_is_inert() {
     let mut env = Env::bootstrapped();
     let stranger = env.outsider.insecure_clone();
-    env.create_feed_as(&stranger, "ETH/USD").unwrap();
+    env.create_feed_as(&stranger, "ETH/USD", 0).unwrap();
 
-    let store: uscribe_val_consumer::ValStore = env.fetch(&val_store(0));
+    let store: uscribe_val_consumer::ValStore =
+        env.fetch(&val_store(&stranger.pubkey(), 0));
     assert_eq!(store.val, 0, "a fresh feed holds nothing");
     assert_eq!(store.age, 0);
     assert!(!store.offboarded);
@@ -429,8 +447,9 @@ fn create_accepts_a_maximum_length_name() {
     let mut env = Env::bootstrapped();
     let anyone = env.outsider.insecure_clone();
     let name = "N".repeat(128); // MAX_NAME
-    env.create_feed_as(&anyone, &name).unwrap();
-    let store: uscribe_val_consumer::ValStore = env.fetch(&val_store(0));
+    env.create_feed_as(&anyone, &name, 0).unwrap();
+    let store: uscribe_val_consumer::ValStore =
+        env.fetch(&val_store(&anyone.pubkey(), 0));
     assert_eq!(store.name, name);
     assert_eq!(store.wat, wat_of(&name));
 }

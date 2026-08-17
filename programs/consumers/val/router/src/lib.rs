@@ -1,9 +1,7 @@
 #![allow(deprecated)] // anchor-lang 0.31 #[program] macro uses AccountInfo::realloc
 
 use anchor_lang::prelude::*;
-use solana_program::instruction::{AccountMeta, Instruction};
-use solana_program::program::{get_return_data, invoke, set_return_data};
-use anchor_lang::Discriminator;
+use solana_program::program::set_return_data;
 
 declare_id!("Djgn79LQEdmzH5hXfUtzacw62kJGrJn6c4sGC4R2SNSr");
 
@@ -32,7 +30,6 @@ pub mod uscribe_val_router {
     pub fn init_factory(ctx: Context<InitFactory>, owner: Pubkey) -> Result<()> {
         let f = &mut ctx.accounts.factory;
         f.owner = owner;
-        f.count = 0;
         f.bump = ctx.bumps.factory;
         emit!(OwnerUpdated { old_owner: Pubkey::default(), new_owner: owner });
         Ok(())
@@ -55,30 +52,31 @@ pub mod uscribe_val_router {
     //------------------------------------------------------------------------------
     // Router Management
 
-    /// Mints the next route (seeded by the factory counter; many routes per
-    /// wat are possible), pointing at the consumer `(program, store)`.
+    /// Mints a route at `["route", creator, nonce]`, pointing at the consumer
+    /// `(program, store)`. Many routes per wat are possible.
     ///
-    /// Permissionless; the signer only pays rent. The index comes from the
-    /// factory counter *at execution*, so callers must read it from the
-    /// `Created` event rather than predicting it.
-    /// 
-    /// `wat`: The feed identifier (keccak256(name)) to route.
-    pub fn create(ctx: Context<Create>, wat: [u8; 32]) -> Result<()> {
-        let index = ctx.accounts.factory.count;
-        ctx.accounts.factory.count = index.checked_add(1).unwrap();
-
+    /// Permissionless, but seeded on the **creator**, who must sign: a caller
+    /// owns their own address space, so the address they are about to mint at
+    /// cannot be squatted, and no shared counter serializes minting.
+    ///
+    /// `wat`:   The feed identifier (keccak256(name)) to route.
+    /// `nonce`: The creator's salt, distinguishing their routes.
+    pub fn create(ctx: Context<Create>, wat: [u8; 32], nonce: u64) -> Result<()> {
+        let creator = ctx.accounts.creator.key();
         let route = &mut ctx.accounts.route;
+        route.creator = creator;
+        route.nonce = nonce;
         route.wat = wat;
         route.program = ctx.accounts.consumer_program.key();
         route.store = ctx.accounts.consumer_store.key();
-        route.index = index;
         route.bump = ctx.bumps.route;
         emit!(Created {
             wat,
             program: route.program,
             store: route.store,
             route: route.key(),
-            index,
+            creator,
+            nonce,
         });
         Ok(())
     }
@@ -93,7 +91,8 @@ pub mod uscribe_val_router {
             wat: route.wat,
             program: route.program,
             store: route.store,
-            index: route.index,
+            creator: route.creator,
+            nonce: route.nonce,
         });
         Ok(())
     }
@@ -101,44 +100,35 @@ pub mod uscribe_val_router {
     //------------------------------------------------------------------------------
     // Mirror
 
-    /// Copies the routed consumer's current state into the route, so readers
-    /// need only the route account.
-    pub fn refresh(ctx: Context<Refresh>) -> Result<()> {
-        // Every routable consumer exposes `read_with_age` with a single `store`
-        // account. Anchor derives discriminators from the instruction name
-        // alone, so this instruction's own discriminator *is* the consumer's.
-        let ix = Instruction {
-            program_id: ctx.accounts.route.program,
-            accounts: vec![AccountMeta::new_readonly(ctx.accounts.store.key(), false)],
-            data: crate::instruction::ReadWithAge::DISCRIMINATOR.to_vec(),
-        };
-        invoke(
-            &ix,
-            &[
-                ctx.accounts.store.to_account_info(),
-                ctx.accounts.consumer_program.to_account_info(),
-            ],
-        )?;
-
-        let (pid, data) = get_return_data().ok_or(RouterError::NoReturnData)?;
-        require_keys_eq!(pid, ctx.accounts.route.program, RouterError::NoReturnData);
-        let state = ValueAge::try_from_slice(&data).map_err(|_| RouterError::BadReturnData)?;
-
+    /// Records a routed consumer's newly poked `(val, age)`, so readers need
+    /// only the route account. Only callable by the router consumer store PDA.
+    ///
+    /// `val`: The new value, 18-decimal fixed point.
+    /// `age`: The validator-signed timestamp of the value.
+    pub fn refresh(ctx: Context<Refresh>, val: u128, age: u64) -> Result<()> {
         let route = &mut ctx.accounts.route;
-        route.val = state.val;
-        route.age = state.age;
+        
+        // Don't fail if the store is wrong. This is deliberate to allow
+        // a consumer to be rotated whilst both consumers are being poked
+        // in parrallel.
+        if ctx.accounts.store.key() != route.store {
+            return Ok(());
+        }
 
+        route.val = val;
+        route.age = age;
         emit!(Refreshed {
             wat: route.wat,
-            index: route.index,
-            val: route.val,
-            age: route.age,
+            creator: route.creator,
+            nonce: route.nonce,
+            val,
+            age,
         });
         Ok(())
     }
 
     //------------------------------------------------------------------------------
-    // Routed Consumer CPI
+    // Read Interface
 
     /// `readWithAge()` - `(val, age)` as return data, for callers
     /// who would rather the router enforce than parse the account themselves.
@@ -158,10 +148,8 @@ pub mod uscribe_val_router {
 #[account]
 #[derive(InitSpace)]
 pub struct Factory {
-    /// Creates routers (`create`).
+    /// Repoints live routes (`set_consumer`) and hands the role on.
     pub owner: Pubkey,
-    /// Route factory counter (used for route PDA seed).
-    pub count: u64,
     pub bump: u8,
 }
 
@@ -171,10 +159,6 @@ impl Factory {
 
 /// Per-feed pointer **and** value mirror: clients derive `["route", index]`
 /// and read the price straight out of it, with no second account and no CPI.
-///
-/// The mirrored `(val, age)` is whatever `refresh` last copied from the routed
-/// consumer. `age` is the validator-signed timestamp, so a mirror nobody
-/// refreshed reads as stale rather than as wrong.
 #[account]
 #[derive(InitSpace)]
 pub struct Route {
@@ -189,21 +173,20 @@ pub struct Route {
     pub program: Pubkey,
     /// The active store account, owned by `program`.
     pub store: Pubkey,
-    /// The factory counter at creation.
-    pub index: u64,
+    /// Who minted this route. Part of the PDA seeds, so a route's address is
+    /// unreachable to anyone else.
+    pub creator: Pubkey,
+    /// The creator's chosen salt, so one creator can mint many routes.
+    pub nonce: u64,
     pub bump: u8,
 }
 
 impl Route {
     pub const SEED: &'static [u8] = b"route";
-    /// Every routed value is 18-decimal fixed point, exactly as poked
-    /// (uScribe's `uint128`). Fixed by the router, not read off the consumer:
-    /// a consumer that scaled differently would not be routable here.
     pub const DECIMALS: u8 = 18;
 }
 
-/// `readWithAge()` return value, and the routed consumer's — the shared shape
-/// `refresh` copies out of one and into the other.
+/// `readWithAge()` return value.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
 pub struct ValueAge {
     pub val: u128,
@@ -242,18 +225,22 @@ pub struct SetOwner<'info> {
 }
 
 #[derive(Accounts)]
+#[instruction(wat: [u8; 32], nonce: u64)]
 pub struct Create<'info> {
-    #[account(mut, seeds = [Factory::SEED], bump = factory.bump)]
+    #[account(seeds = [Factory::SEED], bump = factory.bump)]
     pub factory: Account<'info, Factory>,
-    /// The next route, seeded by the factory counter.
+    /// The route, in the creator's own address space.
     #[account(
         init,
         payer = payer,
         space = 8 + Route::INIT_SPACE,
-        seeds = [Route::SEED, &factory.count.to_le_bytes()],
+        seeds = [Route::SEED, creator.key().as_ref(), &nonce.to_le_bytes()],
         bump,
     )]
     pub route: Account<'info, Route>,
+    /// Must sign: without this anyone could mint into another key's address
+    /// space, which is exactly the squatting the seeds exist to prevent.
+    pub creator: Signer<'info>,
 
     /// The consumer program to route to.
     /// CHECK: constrained `executable`; further pinned by owning `consumer_store`.
@@ -274,7 +261,11 @@ pub struct Create<'info> {
 pub struct SetConsumer<'info> {
     #[account(seeds = [Factory::SEED], bump = factory.bump)]
     pub factory: Account<'info, Factory>,
-    #[account(mut, seeds = [Route::SEED, &route.index.to_le_bytes()], bump = route.bump)]
+    #[account(
+        mut,
+        seeds = [Route::SEED, route.creator.as_ref(), &route.nonce.to_le_bytes()],
+        bump = route.bump
+    )]
     pub route: Account<'info, Route>,
 
     /// CHECK: constrained `executable`; further pinned by owning `consumer_store`.
@@ -289,26 +280,30 @@ pub struct SetConsumer<'info> {
     pub authority: Signer<'info>,
 }
 
-/// Refreshing needs the consumer accounts; **reading does not** — that is the
-/// point of the mirror. This cost is the relayer's, once per poke.
+/// Pushing costs the poker one account; **reading costs nobody anything** —
+/// that is the point of the mirror.
 #[derive(Accounts)]
 pub struct Refresh<'info> {
-    #[account(mut, seeds = [Route::SEED, &route.index.to_le_bytes()], bump = route.bump)]
+    #[account(
+        mut,
+        seeds = [Route::SEED, route.creator.as_ref(), &route.nonce.to_le_bytes()],
+        bump = route.bump
+    )]
     pub route: Account<'info, Route>,
 
-    /// CHECK: pinned by `address` to the routed program.
-    #[account(address = route.program, executable)]
-    pub consumer_program: UncheckedAccount<'info>,
-    /// CHECK: pinned by `address` to the routed store.
-    #[account(address = route.store)]
-    pub store: UncheckedAccount<'info>,
+    /// The consumer store pushing its value. Deliberately **not** pinned to
+    /// `route.store` by a constraint.
+    pub store: Signer<'info>,
 }
 
 /// One account. The val-reader SDK's `read_via_cpi` builds this instruction by
 /// hand, so the shape is ABI.
 #[derive(Accounts)]
 pub struct ReadWithAge<'info> {
-    #[account(seeds = [Route::SEED, &route.index.to_le_bytes()], bump = route.bump)]
+    #[account(
+        seeds = [Route::SEED, route.creator.as_ref(), &route.nonce.to_le_bytes()],
+        bump = route.bump
+    )]
     pub route: Account<'info, Route>,
 }
 
@@ -327,7 +322,8 @@ pub struct Created {
     pub program: Pubkey,
     pub store: Pubkey,
     pub route: Pubkey,
-    pub index: u64,
+    pub creator: Pubkey,
+    pub nonce: u64,
 }
 
 #[event]
@@ -335,13 +331,15 @@ pub struct ConsumerUpdated {
     pub wat: [u8; 32],
     pub program: Pubkey,
     pub store: Pubkey,
-    pub index: u64,
+    pub creator: Pubkey,
+    pub nonce: u64,
 }
 
 #[event]
 pub struct Refreshed {
     pub wat: [u8; 32],
-    pub index: u64,
+    pub creator: Pubkey,
+    pub nonce: u64,
     pub val: u128,
     pub age: u64,
 }

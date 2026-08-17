@@ -33,7 +33,7 @@ use solana_program::pubkey::Pubkey;
 /// The val-consumer router program.
 pub const VAL_CONSUMER_ROUTER_ID: Pubkey = pubkey!("Djgn79LQEdmzH5hXfUtzacw62kJGrJn6c4sGC4R2SNSr");
 
-/// Seed prefix of a route PDA (`["route", index]`).
+/// Seed prefix of a route PDA (`["route", creator, nonce]`).
 const ROUTE_SEED: &[u8] = b"route";
 
 /// Anchor discriminator of the router's `Route` account
@@ -53,12 +53,13 @@ const AGE_OFFSET: usize = 56;
 /// Minimum length of a conforming val/age account.
 const PREFIX_END: usize = 64;
 
-// Route layout: <val/age prefix> ++ program ++ store ++ index ++ bump.
+// Route layout: <val/age prefix> ++ program ++ store ++ creator ++ nonce ++ bump.
 const ROUTE_PROGRAM: usize = 64;
 const ROUTE_STORE: usize = 96;
-const ROUTE_INDEX: usize = 128;
-const ROUTE_BUMP: usize = 136;
-const ROUTE_FIXED_END: usize = 137;
+const ROUTE_CREATOR: usize = 128;
+const ROUTE_NONCE: usize = 160;
+const ROUTE_BUMP: usize = 168;
+const ROUTE_FIXED_END: usize = 169;
 
 /// Every routed value is 18-decimal fixed point. Fixed by the router, so this
 /// is a property of the interface rather than of any one feed.
@@ -110,7 +111,7 @@ pub fn read(route: &AccountInfo) -> Result<ValueAge, ReadError> {
     let data = route.try_borrow_data().map_err(|_| ReadError::AccountBorrowFailed)?;
     let r = parse::route(&data, route.owner)?;
     let expected = Pubkey::create_program_address(
-        &[ROUTE_SEED, &r.index.to_le_bytes(), &[r.bump]],
+        &[ROUTE_SEED, r.creator.as_ref(), &r.nonce.to_le_bytes(), &[r.bump]],
         &VAL_CONSUMER_ROUTER_ID,
     )
     .map_err(|_| ReadError::WrongRoute)?;
@@ -161,7 +162,8 @@ pub mod parse {
         pub age: u64,
         pub program: Pubkey,
         pub store: Pubkey,
-        pub index: u64,
+        pub creator: Pubkey,
+        pub nonce: u64,
         pub bump: u8,
     }
 
@@ -178,8 +180,9 @@ pub mod parse {
             val: u128::from_le_bytes(data[VAL_OFFSET..AGE_OFFSET].try_into().unwrap()),
             age: u64::from_le_bytes(data[AGE_OFFSET..PREFIX_END].try_into().unwrap()),
             program: Pubkey::new_from_array(data[ROUTE_PROGRAM..ROUTE_STORE].try_into().unwrap()),
-            store: Pubkey::new_from_array(data[ROUTE_STORE..ROUTE_INDEX].try_into().unwrap()),
-            index: u64::from_le_bytes(data[ROUTE_INDEX..ROUTE_BUMP].try_into().unwrap()),
+            store: Pubkey::new_from_array(data[ROUTE_STORE..ROUTE_CREATOR].try_into().unwrap()),
+            creator: Pubkey::new_from_array(data[ROUTE_CREATOR..ROUTE_NONCE].try_into().unwrap()),
+            nonce: u64::from_le_bytes(data[ROUTE_NONCE..ROUTE_BUMP].try_into().unwrap()),
             bump: data[ROUTE_BUMP],
         })
     }
@@ -250,7 +253,8 @@ mod tests {
             age: 1_784_620_000,
             program: Pubkey::new_unique(),
             store: Pubkey::new_unique(),
-            index: 5,
+            creator: Pubkey::new_unique(),
+            nonce: 5,
             bump: 254,
         }
     }
@@ -263,6 +267,16 @@ mod tests {
     #[test]
     fn router_id_matches() {
         assert_eq!(uscribe_val_router::ID, VAL_CONSUMER_ROUTER_ID);
+    }
+
+    /// The consumer builds the `refresh` CPI by hand, so its discriminator
+    /// must stay the router's.
+    #[test]
+    fn refresh_discriminator_matches() {
+        assert_eq!(
+            uscribe_val_router::instruction::Refresh::DISCRIMINATOR,
+            uscribe_val_consumer::REFRESH_DISCRIMINATOR
+        );
     }
 
     #[test]
@@ -298,7 +312,8 @@ mod tests {
         assert_eq!(parsed.age, route.age);
         assert_eq!(parsed.program, route.program);
         assert_eq!(parsed.store, route.store);
-        assert_eq!(parsed.index, route.index);
+        assert_eq!(parsed.creator, route.creator);
+        assert_eq!(parsed.nonce, route.nonce);
         assert_eq!(parsed.bump, route.bump);
     }
 
@@ -315,7 +330,10 @@ mod tests {
             age: route.age,
             verifier_program: Pubkey::new_unique(),
             verifier_config: Pubkey::new_unique(),
-            index: 3,
+            router_program: uscribe_val_router::ID,
+            route: Pubkey::new_unique(),
+            creator: Pubkey::new_unique(),
+            nonce: 3,
             bump: 255,
             decimals: 18,
             offboarded: false,
@@ -359,7 +377,10 @@ mod proptests {
             age,
             verifier_program: Pubkey::new_unique(),
             verifier_config: Pubkey::new_unique(),
-            index: 7,
+            router_program: uscribe_val_router::ID,
+            route: Pubkey::new_unique(),
+            creator: Pubkey::new_unique(),
+            nonce: 7,
             bump: 254,
             decimals: 18,
             offboarded: false,
@@ -378,7 +399,8 @@ mod proptests {
             age,
             program: Pubkey::new_unique(),
             store: Pubkey::new_unique(),
-            index: 7,
+            creator: Pubkey::new_unique(),
+            nonce: 7,
             bump: 254,
         };
         let mut data = uscribe_val_router::Route::DISCRIMINATOR.to_vec();
@@ -426,12 +448,13 @@ mod proptests {
         /// Any route the router can write parses back field-for-field, mirror
         /// included, and its PDA derivation is a pure function of `index`.
         #[test]
-        fn route_round_trips(wat: [u8; 32], val: u128, age: u64, index: u64, bump: u8) {
+        fn route_round_trips(wat: [u8; 32], val: u128, age: u64, nonce: u64, bump: u8) {
             let route = uscribe_val_router::Route {
                 wat, val, age,
                 program: Pubkey::new_unique(),
                 store: Pubkey::new_unique(),
-                index,
+                creator: Pubkey::new_unique(),
+                nonce,
                 bump,
             };
             let mut data = uscribe_val_router::Route::DISCRIMINATOR.to_vec();
@@ -443,7 +466,8 @@ mod proptests {
             prop_assert_eq!(parsed.age, route.age);
             prop_assert_eq!(parsed.program, route.program);
             prop_assert_eq!(parsed.store, route.store);
-            prop_assert_eq!(parsed.index, route.index);
+            prop_assert_eq!(parsed.creator, route.creator);
+            prop_assert_eq!(parsed.nonce, route.nonce);
             prop_assert_eq!(parsed.bump, route.bump);
         }
 
@@ -462,7 +486,7 @@ mod proptests {
         /// discriminator matches — no byte pattern fakes one.
         #[test]
         fn route_rejects_wrong_owner_or_discriminator(
-            data in prop::collection::vec(any::<u8>(), ROUTE_FIXED_END..160),
+            data in prop::collection::vec(any::<u8>(), ROUTE_FIXED_END..200),
             disc: [u8; 8],
         ) {
             let mut good = data.clone();

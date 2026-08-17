@@ -4,7 +4,7 @@ use solana_program::keccak;
 use anchor_lang::{InstructionData, ToAccountMetas};
 use anyhow::Result;
 use k256::ecdsa::{RecoveryId, SigningKey};
-use solana_sdk::instruction::Instruction;
+use solana_sdk::instruction::{AccountMeta, Instruction};
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::{Keypair, Signer};
 use solana_sdk_ids::system_program;
@@ -22,9 +22,13 @@ pub fn val_factory(val_id: &Pubkey) -> Pubkey {
     Pubkey::find_program_address(&[uscribe_val_consumer::Factory::SEED], val_id).0
 }
 
-pub fn val_store(val_id: &Pubkey, index: u64) -> Pubkey {
+pub fn val_store(val_id: &Pubkey, creator: &Pubkey, nonce: u64) -> Pubkey {
     Pubkey::find_program_address(
-        &[uscribe_val_consumer::ValStore::SEED, &index.to_le_bytes()],
+        &[
+            uscribe_val_consumer::ValStore::SEED,
+            creator.as_ref(),
+            &nonce.to_le_bytes(),
+        ],
         val_id,
     )
     .0
@@ -34,9 +38,13 @@ pub fn router_factory(router_id: &Pubkey) -> Pubkey {
     Pubkey::find_program_address(&[uscribe_val_router::Factory::SEED], router_id).0
 }
 
-pub fn route(router_id: &Pubkey, index: u64) -> Pubkey {
+pub fn route(router_id: &Pubkey, creator: &Pubkey, nonce: u64) -> Pubkey {
     Pubkey::find_program_address(
-        &[uscribe_val_router::Route::SEED, &index.to_le_bytes()],
+        &[
+            uscribe_val_router::Route::SEED,
+            creator.as_ref(),
+            &nonce.to_le_bytes(),
+        ],
         router_id,
     )
     .0
@@ -139,7 +147,7 @@ pub fn poke(
     verifier_id: &Pubkey,
     consumer_program: &Pubkey,
     consumer_store: &Pubkey,
-    route: Option<(Pubkey, Pubkey)>,
+    route: Option<Pubkey>,
     wat: [u8; 32],
     payload: Vec<u8>,
     proof_uri: String,
@@ -178,39 +186,32 @@ pub fn poke(
         })
         .collect();
 
+    let mut finalize_accounts = verifier::accounts::PokeFinalize {
+        config,
+        scratch,
+        payer: opener.pubkey(),
+        consumer_program: *consumer_program,
+        consumer_store: *consumer_store,
+    }
+    .to_account_metas(None);
+    // The consumer pushes its new value into the route mid-poke, so the route
+    // rides along as trailing accounts on finalize. Omit them and the poke
+    // simply lands unrouted.
+    if let Some(route) = route {
+        finalize_accounts.push(AccountMeta::new_readonly(uscribe_val_router::ID, false));
+        finalize_accounts.push(AccountMeta::new(route, false));
+    }
     let finalize = Instruction {
         program_id: *verifier_id,
-        accounts: verifier::accounts::PokeFinalize {
-            config,
-            scratch,
-            payer: opener.pubkey(),
-            consumer_program: *consumer_program,
-            consumer_store: *consumer_store,
-        }
-        .to_account_metas(None),
+        accounts: finalize_accounts,
         data: verifier::instruction::PokeFinalize { wat, payload, proof_uri }.data(),
     };
-
-    // Refreshing the mirror is a sibling instruction, not a nested CPI: the
-    // route account would otherwise have to be threaded through the verifier
-    // and the consumer, making the router a dependency of both.
-    let refresh = route.map(|(route, store)| Instruction {
-        program_id: uscribe_val_router::ID,
-        accounts: uscribe_val_router::accounts::Refresh {
-            route,
-            consumer_program: *consumer_program,
-            store,
-        }
-        .to_account_metas(None),
-        data: uscribe_val_router::instruction::Refresh {}.data(),
-    });
 
     if batches.len() <= 1 {
         // The common case: the whole poke is one atomic transaction.
         let mut ixs = vec![open];
         ixs.extend(batches);
         ixs.push(finalize);
-        ixs.extend(refresh);
         return rpc.send_with_budget(&ixs, opener, &[]);
     }
 
@@ -220,8 +221,7 @@ pub fn poke(
     for batch in &batches[1..] {
         rpc.send_with_budget(std::slice::from_ref(batch), opener, &[])?;
     }
-    // Finalize and refresh stay atomic: the mirror never lags a landed poke.
-    let mut last = vec![finalize];
-    last.extend(refresh);
-    rpc.send_with_budget(&last, opener, &[])
+    // The push is inside finalize, so a landed poke and its mirror are always
+    // the same transaction.
+    rpc.send_with_budget(&[finalize], opener, &[])
 }

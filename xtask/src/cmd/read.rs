@@ -2,6 +2,7 @@
 
 use anyhow::{bail, Result};
 use clap::Args as ClapArgs;
+use solana_sdk::pubkey::Pubkey;
 use uscribe_val_reader::parse;
 
 use super::Programs;
@@ -10,21 +11,21 @@ use crate::rpc::Rpc;
 
 #[derive(ClapArgs)]
 pub struct Args {
-    /// The route's index under the router factory.
-    #[arg(long, default_value_t = 0)]
-    route_index: u64,
+    /// The route account to read.
+    #[arg(long)]
+    route: Pubkey,
 }
 
 pub fn run(rpc: &Rpc, args: Args) -> Result<()> {
     let programs = Programs::load()?;
-    let route_key = chain::route(&programs.router, args.route_index);
+    let route_key = args.route;
 
     // One account — the same read an on-chain consumer performs.
     let route_data = rpc.account_data(&route_key)?;
     let route = parse::route(&route_data, &programs.router)
         .map_err(|e| anyhow::anyhow!("parsing route {route_key}: {e:?}"))?;
 
-    println!("route   {route_key} (index {})", route.index);
+    println!("route   {route_key} (creator {} nonce {})", route.creator, route.nonce);
     println!("wat     0x{}", hex(&route.wat));
     println!("val     {}", route.val);
     println!("age     {}", route.age);

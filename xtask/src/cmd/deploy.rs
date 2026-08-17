@@ -218,6 +218,7 @@ pub fn consumer(rpc: &Rpc, payer: &Keypair) -> Result<()> {
                 factory,
                 verifier_program: programs.verifier,
                 verifier_config: chain::verifier_config(&programs.verifier),
+                router_program: programs.router,
                 payer: payer.pubkey(),
                 program: programs.val,
                 program_data: rpc::program_data_address(&programs.val),
@@ -365,7 +366,6 @@ pub fn status(rpc: &Rpc) -> Result<()> {
     if rpc.exists(&factory) {
         let f: uscribe_val_consumer::Factory = rpc.fetch(&factory)?;
         println!("  consumer owner      {}", f.owner);
-        println!("  feeds created       {}", f.count);
     } else {
         println!("  consumer factory    not initialized");
     }
@@ -374,7 +374,6 @@ pub fn status(rpc: &Rpc) -> Result<()> {
     if rpc.exists(&router_factory) {
         let f: uscribe_val_router::Factory = rpc.fetch(&router_factory)?;
         println!("  router owner        {}", f.owner);
-        println!("  routes created      {}", f.count);
     } else {
         println!("  router factory      not initialized");
     }
