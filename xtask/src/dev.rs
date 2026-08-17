@@ -7,6 +7,7 @@ use anyhow::{anyhow, bail, Context, Result};
 
 /// The `e_flags` byte (ELF offset 48) that marks SBPF v3 .
 const SBPF_V3: u8 = 0x03;
+const PLATFORM_TOOLS_VERSION: &str = "v1.54";
 
 /// The deployable programs, in dependency-free build order.
 const PROGRAMS: [(&str, &str); 3] = [
@@ -58,7 +59,14 @@ fn build_one(repo: &Path, dir: &str, out: &Path) -> Result<()> {
         .current_dir(repo.join(dir))
         // Bound parallelism for the same memory reason as building separately.
         .env("CARGO_BUILD_JOBS", "2")
-        .args(["build-sbf", "--arch", "v3", "--sbf-out-dir"])
+        .args([
+            "build-sbf",
+            "--arch",
+            "v3",
+            "--tools-version",
+            PLATFORM_TOOLS_VERSION,
+            "--sbf-out-dir",
+        ])
         .arg(out))
 }
 

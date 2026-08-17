@@ -6,7 +6,6 @@ use solana_sdk::pubkey::Pubkey;
 use uscribe_val_reader::parse;
 
 use super::Programs;
-use crate::chain;
 use crate::rpc::Rpc;
 
 #[derive(ClapArgs)]
