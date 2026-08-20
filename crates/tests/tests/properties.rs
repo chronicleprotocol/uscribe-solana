@@ -23,10 +23,10 @@ proptest! {
     #[test]
     fn any_poke_value_round_trips(age in 1u64..=0xffff_ffff_ffffu64, val: u128) {
         let mut env = Env::bootstrapped();
-        let feed = env.create_feed("ETH/USD");
-        env.poke_with(&feed, PokeArgs::new(age, val)).unwrap();
+        let consumer = env.create_consumer("ETH/USD");
+        env.poke_with(&consumer, PokeArgs::new(age, val)).unwrap();
 
-        let store: uscribe_val_consumer::ValStore = env.fetch(&feed.store);
+        let store: uscribe_single_val_consumer::Consumer = env.fetch(&consumer.address);
         prop_assert_eq!(store.val, val);
         prop_assert_eq!(store.age, age);
     }
@@ -36,14 +36,14 @@ proptest! {
     #[test]
     fn age_is_strictly_monotonic(first in 2u64..1_000_000, delta in 0u64..1000) {
         let mut env = Env::bootstrapped();
-        let feed = env.create_feed("ETH/USD");
-        env.poke_with(&feed, PokeArgs::new(first, E18)).unwrap();
+        let consumer = env.create_consumer("ETH/USD");
+        env.poke_with(&consumer, PokeArgs::new(first, E18)).unwrap();
 
         let older = first.saturating_sub(delta);
-        assert_err(env.poke_with(&feed, PokeArgs::new(older, 2 * E18)), "StaleMessage");
+        assert_err(env.poke_with(&consumer, PokeArgs::new(older, 2 * E18)), "StaleMessage");
 
-        env.poke_with(&feed, PokeArgs::new(first + 1 + delta, 3 * E18)).unwrap();
-        prop_assert_eq!(env.fetch::<uscribe_val_consumer::ValStore>(&feed.store).age, first + 1 + delta);
+        env.poke_with(&consumer, PokeArgs::new(first + 1 + delta, 3 * E18)).unwrap();
+        prop_assert_eq!(env.fetch::<uscribe_single_val_consumer::Consumer>(&consumer.address).age, first + 1 + delta);
     }
 
     /// The payload is a strict 64-byte abi-encoded `PokeData`: any other
@@ -55,13 +55,13 @@ proptest! {
     ) {
         prop_assume!(len != 64);
         let mut env = Env::bootstrapped();
-        let feed = env.create_feed("ETH/USD");
+        let consumer = env.create_consumer("ETH/USD");
         let age = env.next_age();
         let args = PokeArgs {
             payload: Some(bytes[..len].to_vec()),
             ..PokeArgs::new(age, E18)
         };
-        assert_err(env.poke_with(&feed, args), "BadPayload");
+        assert_err(env.poke_with(&consumer, args), "BadPayload");
     }
 
     /// Dirty padding in the age or val word is rejected, exactly as
@@ -72,12 +72,12 @@ proptest! {
         // Bytes 0..26 pad the uint48 age; 32..48 pad the uint128 val.
         prop_assume!(index < 26 || (32..48).contains(&index));
         let mut env = Env::bootstrapped();
-        let feed = env.create_feed("ETH/USD");
+        let consumer = env.create_consumer("ETH/USD");
         let age = env.next_age();
         let mut payload = encode_poke_data(age, E18);
         payload[index] = byte;
         let args = PokeArgs { payload: Some(payload), ..PokeArgs::new(age, E18) };
-        assert_err(env.poke_with(&feed, args), "BadPayload");
+        assert_err(env.poke_with(&consumer, args), "BadPayload");
     }
 }
 
@@ -101,27 +101,27 @@ proptest! {
         let addrs: Vec<[u8; 20]> = env.validators.iter().map(|v| v.addr).collect();
         env.lift(&addrs).unwrap();
 
-        let feed = env.create_feed("ETH/USD");
+        let consumer = env.create_consumer("ETH/USD");
         let (age, val) = (1_000_000u64, 3000 * E18);
         let payload = encode_poke_data(age, val);
         let proof_uri = "ipfs://proof".to_string();
-        let digest = digest_of(&feed.wat, &payload, &proof_uri);
+        let digest = digest_of(&consumer.wat, &payload, &proof_uri);
 
-        env.poke_open(feed.wat, digest).unwrap();
+        env.poke_open(consumer.wat, digest).unwrap();
         let sigs: Vec<_> =
             env.validators[..signer_count].iter().map(|v| v.sign(&digest)).collect();
         for chunk in sigs.chunks(batch) {
-            env.poke_accumulate(feed.wat, chunk.to_vec()).unwrap();
+            env.poke_accumulate(consumer.wat, chunk.to_vec()).unwrap();
         }
 
         let scratch: verifier::PokeScratch =
-            env.fetch(&poke_scratch_pda(&env.payer.pubkey(), &feed.wat));
+            env.fetch(&poke_scratch_pda(&env.payer.pubkey(), &consumer.wat));
         prop_assert_eq!(scratch.signer_count() as usize, signer_count);
 
-        let finalize = env.poke_finalize(feed.store, feed.wat, payload, proof_uri);
+        let finalize = env.poke_finalize(consumer.address, consumer.wat, payload, proof_uri);
         if signer_count >= bar as usize {
             prop_assert!(finalize.is_ok(), "{signer_count} signers should satisfy bar {bar}");
-            prop_assert_eq!(env.fetch::<uscribe_val_consumer::ValStore>(&feed.store).age, age);
+            prop_assert_eq!(env.fetch::<uscribe_single_val_consumer::Consumer>(&consumer.address).age, age);
         } else {
             assert_err(finalize, "BarNotReached");
         }
@@ -141,20 +141,20 @@ proptest! {
         assert_err(env.poke_accumulate(wat, sigs), "UnknownValidator");
     }
 
-    /// A feed's stored value is only ever what the validators signed: a poke
+    /// A consumer's stored value is only ever what the validators signed: a poke
     /// whose payload doesn't match the signed digest can't land, whatever the
     /// substituted value.
     #[test]
     fn substituted_payloads_never_land(signed_val: u128, swapped_val: u128) {
         prop_assume!(signed_val != swapped_val);
         let mut env = Env::bootstrapped();
-        let feed = env.create_feed("ETH/USD");
+        let consumer = env.create_consumer("ETH/USD");
         let age = env.next_age();
 
         // Sign one value, submit another: the digest no longer matches the
         // signatures, so accumulation refuses them.
         let signed_payload = encode_poke_data(age, signed_val);
-        let signed_digest = digest_of(&feed.wat, &signed_payload, "ipfs://proof");
+        let signed_digest = digest_of(&consumer.wat, &signed_payload, "ipfs://proof");
         let sigs = vec![env.validators[0].sign(&signed_digest)];
         let args = PokeArgs {
             payload: Some(encode_poke_data(age, swapped_val)),
@@ -163,7 +163,7 @@ proptest! {
         };
         // Recovery succeeds — over the *submitted* digest it yields some other
         // address entirely, which is not in the registry.
-        assert_err(env.poke_with(&feed, args), "UnknownValidator");
-        prop_assert_eq!(env.fetch::<uscribe_val_consumer::ValStore>(&feed.store).age, 0);
+        assert_err(env.poke_with(&consumer, args), "UnknownValidator");
+        prop_assert_eq!(env.fetch::<uscribe_single_val_consumer::Consumer>(&consumer.address).age, 0);
     }
 }

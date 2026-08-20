@@ -8,7 +8,7 @@ A sanity-check of this design against the incumbent Solana oracles; how they wri
 |---|---|---|---|---|
 | Update model | anyone relays a validator-signed message; the verifier checks sigs on-chain, CPIs the consumer | push: OCR2 DON writes feed accounts on deviation/heartbeat | pull: anyone posts a Wormhole-signed update, receiver program verifies | pull: fetch signed report off-chain, `verify` CPI on-chain |
 | Trust verified on-chain? | yes — `secp256k1_recover` vs the validator registry, `bar` threshold | yes — OCR2 `transmit` verifies exactly f+1 DON sigs on-chain; the store below trusts the aggregator PDA | yes — Wormhole guardian signatures | yes — DON signatures, `> f` threshold |
-| Feed identity | route PDA `["route", index]`, stable across data-model migrations | feed account address (no proxy layer on Solana) | 32-byte feed id, `PriceUpdateV2` account chosen by the consumer | 32-byte feed id inside the report |
+| Feed identity | router PDA `["router", index]`, stable across data-model migrations | feed account address (no proxy layer on Solana) | 32-byte feed id, `PriceUpdateV2` account chosen by the consumer | 32-byte feed id inside the report |
 | Value type | `val u128`, 18-decimal fixed | `answer i128` × `10^decimals` (`decimals u8`, typically 8) | `price i64` + `exponent i32` + confidence `conf u64` | 18-decimal int values (`benchmark_price`, `bid`, `ask`) |
 | Timestamp | `age u64` unix s, validator-signed, strictly increasing | `timestamp u32` unix s + `slot u64` | `publish_time i64` | `valid_from_timestamp` / `expires_at` |
 | Staleness enforcement | reader's policy | reader's policy | SDK helper `get_price_no_older_than(clock, max_age, feed_id)` | expiry inside the signed report |
@@ -28,8 +28,8 @@ digest.
 | | uScribe | Chainlink v2 | Pyth |
 |---|---|---|---|
 | Read style | zero-CPI direct parse (or CPI getter) | zero-CPI direct parse (v1 was CPI, since abandoned) | zero-CPI: Anchor-deserialize `PriceUpdateV2` |
-| Accounts per read | 2 (route + store) | 1 (feed) | 1 (price update) |
-| SDK call | [`read(route, store, &wat)`](../sdk/val-reader/src/lib.rs) | [`v2::read_feed_v2(data, owner)`](https://github.com/smartcontractkit/chainlink-solana/blob/develop/sdk/chainlink-solana/src/lib.rs) → `.latest_round_data()` | [`get_price_no_older_than(...)`](https://github.com/pyth-network/pyth-crosschain/blob/main/target_chains/solana/pyth_solana_receiver_sdk/src/price_update.rs) |
+| Accounts per read | 2 (router + store) | 1 (feed) | 1 (price update) |
+| SDK call | [`read(router, store, &wat)`](../sdk/val-reader/src/lib.rs) | [`v2::read_feed_v2(data, owner)`](https://github.com/smartcontractkit/chainlink-solana/blob/develop/sdk/chainlink-solana/src/lib.rs) → `.latest_round_data()` | [`get_price_no_older_than(...)`](https://github.com/pyth-network/pyth-crosschain/blob/main/target_chains/solana/pyth_solana_receiver_sdk/src/price_update.rs) |
 | Layout contract | val/age prefix (`wat ++ val u128 ++ age u64`), survives migrations | full `Transmissions` layout (crate-private, "don't parse yourself") | full `PriceUpdateV2` layout via SDK |
 | Return | `ValueAge { val: u128, age: u64 }` | `Round { round_id: u32, slot: u64, timestamp: u32, answer: i128 }` | `Price { price: i64, conf: u64, exponent: i32, publish_time: i64 }` |
 | History | latest only | ring buffer, `round_data(round_id)` | latest posted update per account |
@@ -37,7 +37,7 @@ digest.
 The ecosystem convention is **zero-CPI direct account reads** — Chainlink
 moved off its CPI interface for exactly this reason (compute cost, account
 plumbing), and Pyth never had one. Our `read` matches the
-convention; the extra route account is the price of migration-proof identity,
+convention; the extra router account is the price of migration-proof identity,
 which neither incumbent offers on Solana.
 
 Sources: [Chainlink Solana data feeds docs](https://docs.chain.link/data-feeds/solana/using-data-feeds-solana)
@@ -109,15 +109,15 @@ a governance write to that config plus a new enum arm.
      a third parallel array.
    - **Drift** is the hard case: `OracleMap::load` dispatches on account
      *owner* and stops consuming at the first unrecognized one — **one
-     account per oracle**, structurally. A `(route, store)` pair is two
+     account per oracle**, structurally. A `(router, store)` pair is two
      accounts with two different owners; it does not fit the abstraction at
      all, only a loader change would.
    - **Kamino klend** reads through **Scope**, which collapses hundreds of
      prices into a single account — the market's answer to this pressure was
      N accounts → 1, not 1 → 2.
 
-   This is why routes **mirror** their consumer's `(val, age)`: a read takes
-   the route alone. One account per feed is Chainlink/Pyth parity, lands in
+   This is why routers **mirror** their consumer's `(val, age)`: a read takes
+   the router alone. One account per feed is Chainlink/Pyth parity, lands in
    marginfi's 2-account tier rather than its 3-account tier, and fits Drift
    unchanged. The mirror costs the *poker* ~10k CU per poke (~3% of a bar-13
    poke) and 142 transaction bytes, batched into the finalize transaction.

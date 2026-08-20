@@ -1,8 +1,8 @@
 [workspace]
 members = [
     "programs/verifier",
-    "programs/consumers/val",
-    "programs/consumers/val/router",
+    "programs/uscribes/single_val/consumer",
+    "programs/uscribes/single_val/router",
     "crates/consumer-interface",
     "crates/tests",
     "sdk/val-reader",

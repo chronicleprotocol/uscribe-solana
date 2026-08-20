@@ -13,8 +13,8 @@ impl Programs {
     pub fn load() -> anyhow::Result<Self> {
         Ok(Self {
             verifier: crate::rpc::program_id("verifier")?,
-            val: crate::rpc::program_id("uscribe_val_consumer")?,
-            router: crate::rpc::program_id("uscribe_val_router")?,
+            val: crate::rpc::program_id("uscribe_single_val_consumer")?,
+            router: crate::rpc::program_id("uscribe_single_val_router")?,
         })
     }
 }

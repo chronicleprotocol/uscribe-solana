@@ -214,7 +214,7 @@ pub fn consumer(rpc: &Rpc, payer: &Keypair) -> Result<()> {
     rpc.send(
         &[Instruction {
             program_id: programs.val,
-            accounts: uscribe_val_consumer::accounts::InitFactory {
+            accounts: uscribe_single_val_consumer::accounts::InitFactory {
                 factory,
                 verifier_program: programs.verifier,
                 verifier_config: chain::verifier_config(&programs.verifier),
@@ -226,7 +226,7 @@ pub fn consumer(rpc: &Rpc, payer: &Keypair) -> Result<()> {
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
-            data: uscribe_val_consumer::instruction::InitFactory {
+            data: uscribe_single_val_consumer::instruction::InitFactory {
                 owner: payer.pubkey(),
             }
             .data(),
@@ -241,7 +241,7 @@ pub fn consumer(rpc: &Rpc, payer: &Keypair) -> Result<()> {
 
 // ── 4. the router factory ───────────────────────────────────────────────────
 
-/// `init_factory` for the route factory. Owner starts as the deployer; hand it
+/// `init_factory` for the router factory. Owner starts as the deployer; hand it
 /// over with `set-owner`.
 pub fn router(rpc: &Rpc, payer: &Keypair) -> Result<()> {
     let programs = Programs::load()?;
@@ -255,7 +255,7 @@ pub fn router(rpc: &Rpc, payer: &Keypair) -> Result<()> {
     rpc.send(
         &[Instruction {
             program_id: programs.router,
-            accounts: uscribe_val_router::accounts::InitFactory {
+            accounts: uscribe_single_val_router::accounts::InitFactory {
                 factory,
                 payer: payer.pubkey(),
                 program: programs.router,
@@ -263,7 +263,7 @@ pub fn router(rpc: &Rpc, payer: &Keypair) -> Result<()> {
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
-            data: uscribe_val_router::instruction::InitFactory {
+            data: uscribe_single_val_router::instruction::InitFactory {
                 owner: payer.pubkey(),
             }
             .data(),
@@ -307,21 +307,21 @@ pub fn set_owner(rpc: &Rpc, payer: &Keypair, args: SetOwnerArgs) -> Result<()> {
         },
         "consumer" => Instruction {
             program_id: programs.val,
-            accounts: uscribe_val_consumer::accounts::SetOwner {
+            accounts: uscribe_single_val_consumer::accounts::SetOwner {
                 factory: chain::val_factory(&programs.val),
                 authority: payer.pubkey(),
             }
             .to_account_metas(None),
-            data: uscribe_val_consumer::instruction::SetOwner { new_owner }.data(),
+            data: uscribe_single_val_consumer::instruction::SetOwner { new_owner }.data(),
         },
         "router" => Instruction {
             program_id: programs.router,
-            accounts: uscribe_val_router::accounts::SetOwner {
+            accounts: uscribe_single_val_router::accounts::SetOwner {
                 factory: chain::router_factory(&programs.router),
                 authority: payer.pubkey(),
             }
             .to_account_metas(None),
-            data: uscribe_val_router::instruction::SetOwner { new_owner }.data(),
+            data: uscribe_single_val_router::instruction::SetOwner { new_owner }.data(),
         },
         other => bail!("unknown program {other} (expected verifier | consumer | router)"),
     };
@@ -364,7 +364,7 @@ pub fn status(rpc: &Rpc) -> Result<()> {
 
     let factory = chain::val_factory(&programs.val);
     if rpc.exists(&factory) {
-        let f: uscribe_val_consumer::Factory = rpc.fetch(&factory)?;
+        let f: uscribe_single_val_consumer::Factory = rpc.fetch(&factory)?;
         println!("  consumer owner      {}", f.owner);
     } else {
         println!("  consumer factory    not initialized");
@@ -372,7 +372,7 @@ pub fn status(rpc: &Rpc) -> Result<()> {
 
     let router_factory = chain::router_factory(&programs.router);
     if rpc.exists(&router_factory) {
-        let f: uscribe_val_router::Factory = rpc.fetch(&router_factory)?;
+        let f: uscribe_single_val_router::Factory = rpc.fetch(&router_factory)?;
         println!("  router owner        {}", f.owner);
     } else {
         println!("  router factory      not initialized");
@@ -390,7 +390,7 @@ pub fn status(rpc: &Rpc) -> Result<()> {
 /// recovering from a partial upload is exactly the kind of thing not worth
 /// reimplementing.
 pub fn programs(rpc_url: &str, keypair: &str, repo: &Path) -> Result<()> {
-    for name in ["verifier", "uscribe_val_consumer", "uscribe_val_router"] {
+    for name in ["verifier", "uscribe_single_val_consumer", "uscribe_single_val_router"] {
         println!("  deploying {name}");
         let status = Command::new("solana")
             .args(["program", "deploy"])
@@ -423,7 +423,7 @@ pub fn upgrade_authority(
     args: UpgradeAuthorityArgs,
 ) -> Result<()> {
     let new = Pubkey::from_str(&args.new_authority)?;
-    for name in ["verifier", "uscribe_val_consumer", "uscribe_val_router"] {
+    for name in ["verifier", "uscribe_single_val_consumer", "uscribe_single_val_router"] {
         let id = rpc::program_id(name)?;
         println!("  {name} -> {new}");
         let status = Command::new("solana")

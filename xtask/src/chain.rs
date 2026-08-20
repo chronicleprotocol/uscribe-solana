@@ -19,13 +19,13 @@ pub fn verifier_config(verifier_id: &Pubkey) -> Pubkey {
 }
 
 pub fn val_factory(val_id: &Pubkey) -> Pubkey {
-    Pubkey::find_program_address(&[uscribe_val_consumer::Factory::SEED], val_id).0
+    Pubkey::find_program_address(&[uscribe_single_val_consumer::Factory::SEED], val_id).0
 }
 
 pub fn val_store(val_id: &Pubkey, creator: &Pubkey, nonce: u64) -> Pubkey {
     Pubkey::find_program_address(
         &[
-            uscribe_val_consumer::ValStore::SEED,
+            uscribe_single_val_consumer::Consumer::SEED,
             creator.as_ref(),
             &nonce.to_le_bytes(),
         ],
@@ -35,13 +35,13 @@ pub fn val_store(val_id: &Pubkey, creator: &Pubkey, nonce: u64) -> Pubkey {
 }
 
 pub fn router_factory(router_id: &Pubkey) -> Pubkey {
-    Pubkey::find_program_address(&[uscribe_val_router::Factory::SEED], router_id).0
+    Pubkey::find_program_address(&[uscribe_single_val_router::Factory::SEED], router_id).0
 }
 
-pub fn route(router_id: &Pubkey, creator: &Pubkey, nonce: u64) -> Pubkey {
+pub fn router(router_id: &Pubkey, creator: &Pubkey, nonce: u64) -> Pubkey {
     Pubkey::find_program_address(
         &[
-            uscribe_val_router::Route::SEED,
+            uscribe_single_val_router::Router::SEED,
             creator.as_ref(),
             &nonce.to_le_bytes(),
         ],
@@ -50,7 +50,7 @@ pub fn route(router_id: &Pubkey, creator: &Pubkey, nonce: u64) -> Pubkey {
     .0
 }
 
-/// One scratch per `(opener, wat)`: a relayer reuses it for every poke of a feed.
+/// One scratch per `(opener, wat)`: a relayer reuses it for every poke of a consumer.
 pub fn poke_scratch(verifier_id: &Pubkey, opener: &Pubkey, wat: &[u8; 32]) -> Pubkey {
     Pubkey::find_program_address(
         &[verifier::PokeScratch::SEED, opener.as_ref(), wat],
@@ -134,9 +134,9 @@ pub fn gen_validators(count: usize) -> Vec<Validator> {
 const SIGS_PER_COMBINED_TX: usize = 8;
 const SIGS_PER_TX: usize = 13;
 
-/// Pokes a consumer through the verifier's scratch flow, refreshing the route
+/// Pokes a consumer through the verifier's scratch flow, refreshing the router
 /// mirror in the same transaction as the finalize so readers never see the
-/// consumer move without the route following.
+/// consumer move without the router following.
 ///
 /// Small bars batch `open + accumulate + finalize + refresh` into one atomic
 /// transaction; larger ones spill the accumulate step across extra
@@ -146,8 +146,8 @@ pub fn poke(
     rpc: &Rpc,
     verifier_id: &Pubkey,
     consumer_program: &Pubkey,
-    consumer_store: &Pubkey,
-    route: Option<Pubkey>,
+    consumer: &Pubkey,
+    router: Option<Pubkey>,
     wat: [u8; 32],
     payload: Vec<u8>,
     proof_uri: String,
@@ -191,15 +191,15 @@ pub fn poke(
         scratch,
         payer: opener.pubkey(),
         consumer_program: *consumer_program,
-        consumer_store: *consumer_store,
+        consumer: *consumer,
     }
     .to_account_metas(None);
-    // The consumer pushes its new value into the route mid-poke, so the route
+    // The consumer pushes its new value into the router mid-poke, so the router
     // rides along as trailing accounts on finalize. Omit them and the poke
-    // simply lands unrouted.
-    if let Some(route) = route {
-        finalize_accounts.push(AccountMeta::new_readonly(uscribe_val_router::ID, false));
-        finalize_accounts.push(AccountMeta::new(route, false));
+    // simply lands unlinked.
+    if let Some(router) = router {
+        finalize_accounts.push(AccountMeta::new_readonly(uscribe_single_val_router::ID, false));
+        finalize_accounts.push(AccountMeta::new(router, false));
     }
     let finalize = Instruction {
         program_id: *verifier_id,

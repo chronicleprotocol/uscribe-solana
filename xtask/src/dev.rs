@@ -12,8 +12,8 @@ const PLATFORM_TOOLS_VERSION: &str = "v1.54";
 /// The deployable programs, in dependency-free build order.
 const PROGRAMS: [(&str, &str); 3] = [
     ("programs/verifier", "verifier"),
-    ("programs/consumers/val", "uscribe_val_consumer"),
-    ("programs/consumers/val/router", "uscribe_val_router"),
+    ("programs/uscribes/single_val/consumer", "uscribe_single_val_consumer"),
+    ("programs/uscribes/single_val/router", "uscribe_single_val_router"),
 ];
 
 const SQUADS_PROGRAM: &str = "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf";

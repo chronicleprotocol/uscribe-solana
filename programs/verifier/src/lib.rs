@@ -183,7 +183,7 @@ pub mod verifier {
     //      by the config PDA.
     //
     // One scratch per `(payer, wat)`. A relayer reuses it across pokes of the
-    // same feed. `poke_close` refunds the rent when a relayer retires.
+    // same consumer. `poke_close` refunds the rent when a relayer retires.
     //
     // The consumer receives the signed CPI from the config PDA and must
     // validate both the PDA signature and the `wat` before it trusts the
@@ -199,7 +199,7 @@ pub mod verifier {
     ///
     /// # Arguments
     ///
-    /// * `wat` - The feed this scratch tracks.
+    /// * `wat` - The consumer this scratch tracks.
     /// * `digest` - The digest to accumulate signatures against.
     pub fn poke_open(ctx: Context<PokeOpen>, wat: [u8; 32], digest: [u8; 32]) -> Result<()> {
         let payer = ctx.accounts.payer.key();
@@ -269,7 +269,7 @@ pub mod verifier {
     /// by the config PDA.
     ///
     /// Only the scratch's opener can call this instruction. The scratch is left
-    /// in place for the next poke of this feed by the same relayer.
+    /// in place for the next poke of this consumer by the same relayer.
     ///
     /// Rejects a stale scratch (registry has changed since `poke_open`), a
     /// digest mismatch (the scratch was opened for a different message),
@@ -277,7 +277,7 @@ pub mod verifier {
     ///
     /// # Arguments
     ///
-    /// * `wat` - The feed id. Should match the receiving consumer's
+    /// * `wat` - The consumer id. Should match the receiving consumer's
     ///   configured `wat`.
     /// * `payload` - The poke payload. Opaque to the verifier.
     /// * `proof_uri` - The URI of the proof. Opaque to the verifier.
@@ -303,7 +303,7 @@ pub mod verifier {
             wat,
             proof_uri: proof_uri.clone(),
             consumer_program: ctx.accounts.consumer_program.key(),
-            consumer_store: ctx.accounts.consumer_store.key(),
+            consumer: ctx.accounts.consumer.key(),
         });
 
         // Poke the consumer with the verified message, signed by the config PDA.
@@ -311,7 +311,7 @@ pub mod verifier {
         cpi_poke(
             ctx.accounts.consumer_program.to_account_info(),
             ctx.accounts.config.to_account_info(),
-            ctx.accounts.consumer_store.to_account_info(),
+            ctx.accounts.consumer.to_account_info(),
             ctx.remaining_accounts,
             PokeArgs {
                 wat,
@@ -396,7 +396,7 @@ impl VerifierConfig {
 /// signatures than fit in one transaction. `poke_open` binds it to a
 /// digest, `poke_accumulate` records verified signers, `poke_finalize`
 /// consumes it. Not closed on finalize to allow the relay to reuse it across
-/// pokes of the same feed.
+/// pokes of the same consumer.
 ///
 /// PDA seeds: `[b"scratch", payer, wat]`.
 #[account]
@@ -404,7 +404,7 @@ impl VerifierConfig {
 pub struct PokeScratch {
     /// The account that opened the scratch.
     pub payer: Pubkey,
-    /// The feed this scratch belongs to.
+    /// The consumer this scratch belongs to.
     pub wat: [u8; 32],
     /// The digest being accumulated. Reset on every `poke_open`.
     pub digest: [u8; 32],
@@ -538,7 +538,7 @@ pub struct PokeFinalize<'info> {
     pub consumer_program: UncheckedAccount<'info>,
     /// CHECK: the consumer's per-wat store; validated by the consumer.
     #[account(mut)]
-    pub consumer_store: UncheckedAccount<'info>,
+    pub consumer: UncheckedAccount<'info>,
 }
 
 /// Read-only poke verification.
@@ -602,7 +602,7 @@ pub struct PokeFinalized {
     pub wat: [u8; 32],
     pub proof_uri: String,
     pub consumer_program: Pubkey,
-    pub consumer_store: Pubkey,
+    pub consumer: Pubkey,
 }
 
 /// The config owner changed.

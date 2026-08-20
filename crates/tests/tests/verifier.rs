@@ -129,7 +129,7 @@ fn set_owner_is_owner_gated() {
 // scratch path, which works at any bar.
 
 /// The scratch is keyed on `(payer, wat)`; these tests only exercise signature
-/// verification, so they all share one arbitrary feed.
+/// verification, so they all share one arbitrary consumer.
 fn test_wat() -> [u8; 32] {
     wat_of("ETH/USD")
 }
@@ -225,20 +225,20 @@ fn verify_rejects_double_signing() {
 fn poke_rejects_signature_count_lt_bar() {
     let mut env = Env::bootstrapped();
     env.set_bar(2).unwrap();
-    let feed = env.create_feed("ETH/USD");
+    let consumer = env.create_consumer("ETH/USD");
     let age = env.next_age();
-    assert_err(env.poke_with(&feed, PokeArgs { sigs: Some(vec![]), ..PokeArgs::new(age, E18) }), "BarNotReached");
+    assert_err(env.poke_with(&consumer, PokeArgs { sigs: Some(vec![]), ..PokeArgs::new(age, E18) }), "BarNotReached");
 }
 
 #[test]
 fn poke_accepts_more_signatures_than_bar() {
     let mut env = Env::bootstrapped(); // bar = 1
-    let feed = env.create_feed("ETH/USD");
+    let consumer = env.create_consumer("ETH/USD");
     let age = env.next_age();
     let payload = encode_poke_data(age, E18);
-    let d = digest_of(&feed.wat, &payload, "ipfs://proof");
+    let d = digest_of(&consumer.wat, &payload, "ipfs://proof");
     // Accumulation proves *at least* bar signed, so extra signatures are fine.
     let sigs = vec![env.validators[0].sign(&d), env.validators[1].sign(&d)];
-    env.poke_with(&feed, PokeArgs { sigs: Some(sigs), ..PokeArgs::new(age, E18) }).unwrap();
-    assert_eq!(env.fetch::<uscribe_val_consumer::ValStore>(&feed.store).age, age);
+    env.poke_with(&consumer, PokeArgs { sigs: Some(sigs), ..PokeArgs::new(age, E18) }).unwrap();
+    assert_eq!(env.fetch::<uscribe_single_val_consumer::Consumer>(&consumer.address).age, age);
 }
