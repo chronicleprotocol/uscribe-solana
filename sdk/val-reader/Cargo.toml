@@ -16,5 +16,5 @@ solana-program = "3"
 borsh = "1"
 proptest = "1"
 anchor-lang = "1.1.2"
-uscribe_val_router = { path = "../../programs/consumers/val/router", features = ["no-entrypoint"] }
-uscribe-val-consumer = { path = "../../programs/consumers/val", features = ["no-entrypoint"] }
+uscribe_single_val_router = { path = "../../programs/uscribes/single_val/router", features = ["no-entrypoint"] }
+uscribe-single-val-consumer = { path = "../../programs/uscribes/single_val/consumer", features = ["no-entrypoint"] }

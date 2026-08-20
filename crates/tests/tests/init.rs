@@ -82,7 +82,7 @@ fn val_init_factory_binds_verifier_and_roles() {
     env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
     env.init_val_factory(env.factory_owner.pubkey())
         .unwrap();
-    let f: uscribe_val_consumer::Factory = env.fetch(&val_factory());
+    let f: uscribe_single_val_consumer::Factory = env.fetch(&val_factory());
     assert_eq!(f.owner, env.factory_owner.pubkey());
     assert_eq!(f.verifier_program, verifier::ID);
     assert_eq!(f.verifier_config, verifier_config());
@@ -118,7 +118,7 @@ fn router_init_factory_records_roles() {
     let mut env = Env::new();
     env.init_router_factory(env.factory_owner.pubkey())
         .unwrap();
-    let f: uscribe_val_router::Factory = env.fetch(&router_factory());
+    let f: uscribe_single_val_router::Factory = env.fetch(&router_factory());
     assert_eq!(f.owner, env.factory_owner.pubkey());
 }
 

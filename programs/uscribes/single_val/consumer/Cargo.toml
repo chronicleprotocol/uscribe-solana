@@ -1,12 +1,12 @@
 [package]
-name = "uscribe_val_router"
+name = "uscribe-single-val-consumer"
 version = "0.1.0"
-description = "Stable read endpoint for val consumer feeds — routes clients to the active store per feed, so data-model migrations are a governance retarget instead of a client change"
+description = "Basic (val, age) uScribe consumer"
 edition = "2021"
 
 [lib]
 crate-type = ["cdylib", "lib"]
-name = "uscribe_val_router"
+name = "uscribe_single_val_consumer"
 
 [features]
 default = []
@@ -14,14 +14,16 @@ cpi = ["no-entrypoint"]
 no-entrypoint = []
 no-idl = []
 no-log-ix-name = []
-idl-build = ["anchor-lang/idl-build"]
+idl-build = ["anchor-lang/idl-build", "consumer-interface/idl-build"]
 anchor-debug = []
 custom-heap = []
 custom-panic = []
 
 [dependencies]
 anchor-lang = "1.1.2"
+solana-sdk-ids = "3"
 solana-program = "3"
+consumer-interface = { path = "../../../../crates/consumer-interface" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }

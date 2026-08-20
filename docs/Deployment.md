@@ -114,7 +114,7 @@ cargo xtask init-verifier --bar $BAR --validators $VALIDATORS
 
 ## 6. Initialize the consumer factory
 
-Binds the feed factory to the verifier deployed above.
+Binds the consumer factory to the verifier deployed above.
 
 ```bash
 cargo xtask init-consumer
@@ -165,5 +165,5 @@ holder and the current `bar`. Check that:
 ## Local rehearsal
 
 `cargo xtask localnet` boots a validator with Squads v4 cloned from mainnet,
-deploys all three programs, and runs the end-to-end smoke test (feed, poke,
-read, offboard/onboard). Use it to rehearse before touching devnet or mainnet.
+deploys all three programs, and runs the end-to-end smoke test (create, poke,
+read, offboard and onboard). Use it to rehearse before touching devnet or mainnet.

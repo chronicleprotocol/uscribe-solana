@@ -81,9 +81,9 @@ enum Command {
     SetUpgradeAuthority(cmd::deploy::UpgradeAuthorityArgs),
     /// Show what is deployed and who holds every role.
     Status,
-    /// Smoke test against a running validator: feed, poke, read, offboard.
+    /// Smoke test against a running validator: create, poke, read, offboard.
     E2e(cmd::e2e::Args),
-    /// Read a feed through its route, with no program call.
+    /// Read a consumer through its router. No program call is necessary.
     Read(cmd::read::Args),
 }
 
