@@ -168,7 +168,26 @@ fn verify_rejects_signature_is_corrupted() {
     let d = digest("some chronicle message");
     let mut sig = env.validators[0].sign(&d);
     sig.r[0] ^= 0xff;
-    assert_err(open_and_accumulate(&mut env, d, vec![sig]), "SignatureInvalid");
+    // Flipping a bit of `r` doesn't deterministically produce the same
+    // failure: the corrupted `r` is sometimes not a valid curve x-coordinate
+    // (recovery itself fails -> "SignatureInvalid"), and sometimes it *is*
+    // a valid curve point (recovery succeeds but yields a different,
+    // unregistered address -> "UnknownValidator"). Either outcome proves the
+    // corrupted signature is rejected, so accept both.
+    let res = open_and_accumulate(&mut env, d, vec![sig]);
+    match res {
+        Ok(meta) => panic!(
+            "expected \"SignatureInvalid\" or \"UnknownValidator\", but the call succeeded:\n{:#?}",
+            meta.logs
+        ),
+        Err(fail) => {
+            let text = format!("{:?}\n{}", fail.err, fail.meta.logs.join("\n"));
+            assert!(
+                text.contains("SignatureInvalid") || text.contains("UnknownValidator"),
+                "expected \"SignatureInvalid\" or \"UnknownValidator\", got:\n{text}"
+            );
+        }
+    }
 }
 
 #[test]
