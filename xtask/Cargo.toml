@@ -13,7 +13,10 @@ solana-sdk-ids = "3"
 solana-program = "3"
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
+hex = "0.4"
 k256 = { version = "0.13", features = ["ecdsa"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 solana-client = "3"
 solana-sdk = "3"

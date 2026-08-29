@@ -2,12 +2,7 @@ use anchor_lang::prelude::*;
 use solana_program::keccak;
 use solana_program::secp256k1_recover::secp256k1_recover;
 
-// Offset 6100 avoids collision with `VerifierError` at 6000..6099.
-#[error_code(offset = 6100)]
-pub enum CryptoError {
-    #[msg("Signature invalid")]
-    SignatureInvalid,
-}
+use crate::VerifierError;
 
 /// ECDSA signature in EVM format.
 ///
@@ -38,7 +33,7 @@ pub fn recover_evm_address(message: &[u8; 32], sig: &Signature) -> Result<[u8; 2
         .v
         .checked_sub(27)
         .filter(|&id| id <= 1)
-        .ok_or(CryptoError::SignatureInvalid)?;
+        .ok_or(VerifierError::SignatureInvalid)?;
 
     let mut sig_bytes = [0u8; 64];
     sig_bytes[..32].copy_from_slice(&sig.r);
@@ -46,7 +41,7 @@ pub fn recover_evm_address(message: &[u8; 32], sig: &Signature) -> Result<[u8; 2
 
     // Recover the signer. This is the analogue of the EVM `ecrecover` opcode.
     let pubkey = secp256k1_recover(message, recovery_id, &sig_bytes)
-        .map_err(|_| CryptoError::SignatureInvalid)?;
+        .map_err(|_| VerifierError::SignatureInvalid)?;
     Ok(pubkey_to_address(&pubkey.to_bytes()))
 }
 

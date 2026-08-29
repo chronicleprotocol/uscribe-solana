@@ -9,7 +9,7 @@ pub mod crypto;
 
 use crypto::{chronicle_signed_message, recover_evm_address, Signature, SCHEME_ECDSA};
 
-declare_id!("Dnq2YmsdACNnCgyXgVtgwaDvgffTt68sgEKVue2XsgPY");
+declare_id!("9cUeXZZtPicgqMUBmhcBF24FKnmzZ8Ai8K5nkMNBNGNR");
 
 /// # uScribe Verifier
 ///
@@ -672,6 +672,10 @@ pub enum VerifierError {
     DuplicateSigner,
     #[msg("Signature count is below `bar`")]
     BarNotReached,
+
+    // Crypto
+    #[msg("Signature invalid")]
+    SignatureInvalid,
 }
 
 #[cfg(test)]

@@ -65,6 +65,15 @@ pub fn encode_poke_data(age: u64, val: u128) -> Vec<u8> {
     out
 }
 
+/// Tight 20-byte encoding used by the live relay API: `val` (16 bytes, big
+/// endian) followed by `age` (4 bytes, big endian, `uint32`).
+pub fn encode_poke_data_tight(age: u64, val: u128) -> Vec<u8> {
+    let mut out = vec![0u8; 20];
+    out[0..16].copy_from_slice(&val.to_be_bytes());
+    out[16..20].copy_from_slice(&(age as u32).to_be_bytes());
+    out
+}
+
 pub fn digest_of(wat: &[u8; 32], payload: &[u8], proof_uri: &str) -> [u8; 32] {
     verifier::crypto::chronicle_signed_message(
         &verifier::crypto::SCHEME_ECDSA,

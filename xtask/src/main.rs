@@ -18,6 +18,10 @@
 //! cargo xtask set-owner --program verifier --new-owner <VAULT>
 //! cargo xtask set-upgrade-authority --new-authority <VAULT>
 //! cargo xtask status
+//!
+//! # integration
+//! cargo xtask integration          # like e2e, but validators + poke data come
+//!                                  # from a live signatures API
 //! ```
 //! 
 use anyhow::Result;
@@ -83,6 +87,8 @@ enum Command {
     Status,
     /// Smoke test against a running validator: feed, poke, read, offboard.
     E2e(cmd::e2e::Args),
+    /// Like `e2e`, but validators + poke data come from a live signatures API.
+    Integration(cmd::integration::Args),
     /// Read a feed through its route, with no program call.
     Read(cmd::read::Args),
 }
@@ -119,6 +125,7 @@ fn main() -> Result<()> {
         Command::SetOwner(args) => cmd::deploy::set_owner(&rpc, &payer, args),
         Command::Status => cmd::deploy::status(&rpc),
         Command::E2e(args) => cmd::e2e::run(&rpc, &payer, args),
+        Command::Integration(args) => cmd::integration::run(&rpc, &payer, args),
         Command::Read(args) => cmd::read::run(&rpc, args),
         Command::Build | Command::Test { .. } | Command::Idl | Command::Localnet { .. } => {
             unreachable!("development commands return early")

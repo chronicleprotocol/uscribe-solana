@@ -1,16 +1,14 @@
 [toolchain]
+solana_version = "4.2.1"
 
 [features]
 resolution = true
 skip-lint = false
 
 [programs.localnet]
-uscribe_val_consumer = "3nnkzydQABD7cWKiqzT4t1cRJTzJrY2SMyi3Vjjbc73h"
-uscribe_val_router = "Djgn79LQEdmzH5hXfUtzacw62kJGrJn6c4sGC4R2SNSr"
-verifier = "Dnq2YmsdACNnCgyXgVtgwaDvgffTt68sgEKVue2XsgPY"
-
-[registry]
-url = "https://api.apr.dev"
+uscribe_val_consumer = "9ovoNe7jrmy5ysNBi6ULdT5DN1b7dpdho7kGuTyh9TRi"
+uscribe_val_router = "5c7hgW1fiQrkkZJqZ5K4WpF4F4pe3uSUb5vHUZBxTV6h"
+verifier = "9cUeXZZtPicgqMUBmhcBF24FKnmzZ8Ai8K5nkMNBNGNR"
 
 [provider]
 cluster = "localnet"
@@ -21,3 +19,5 @@ members = ["programs/verifier", "programs/consumers/val", "programs/consumers/va
 
 [scripts]
 test = "cargo test --workspace"
+
+[hooks]

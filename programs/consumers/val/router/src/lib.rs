@@ -5,7 +5,7 @@ use solana_program::instruction::{AccountMeta, Instruction};
 use solana_program::program::{get_return_data, invoke, set_return_data};
 use anchor_lang::Discriminator;
 
-declare_id!("Djgn79LQEdmzH5hXfUtzacw62kJGrJn6c4sGC4R2SNSr");
+declare_id!("5c7hgW1fiQrkkZJqZ5K4WpF4F4pe3uSUb5vHUZBxTV6h");
 
 /// # Val-Consumer Router (uScribe router) + factory
 ///

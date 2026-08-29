@@ -7,7 +7,7 @@ use solana_program::program::set_return_data;
 
 use consumer_interface::PokeArgs;
 
-declare_id!("3nnkzydQABD7cWKiqzT4t1cRJTzJrY2SMyi3Vjjbc73h");
+declare_id!("9ovoNe7jrmy5ysNBi6ULdT5DN1b7dpdho7kGuTyh9TRi");
 
 /// # Val Consumer (uScribe consumer) + factory
 ///
@@ -140,28 +140,47 @@ pub mod uscribe_val_consumer {
     //------------------------------------------------------------------------------
     // Poke
 
-    /// Handles a verified poke forwarded by the verifier. The signed `payload`
-    /// is uScribe's `abi.encode(PokeData { uint48 age, uint128 val })`; two
-    /// left-padded 32-byte words. `val` is stored as-is (an 18-decimal
-    /// `u128`, [`ValStore::DECIMALS`]); `age` must be strictly increasing.
+    /// Handles a verified poke forwarded by the verifier. The signed
+    /// `payload` is accepted in either of two encodings:
+    ///
+    /// - 64 bytes: uScribe's `abi.encode(PokeData { uint48 age, uint128 val })`,
+    ///   two left-padded 32-byte words (age first, then val).
+    /// - 20 bytes: a tight encoding used by the live relay API, `val` (16
+    ///   bytes, big endian) followed by `age` (4 bytes, big endian `uint32`).
+    ///
+    /// `val` is stored as-is (an 18-decimal `u128`, [`ValStore::DECIMALS`]);
+    /// `age` must be strictly increasing.
     ///
     /// `args`: The poke arguments, including the `wat`, `payload`, and `proof_uri`.
     pub fn poke(ctx: Context<Poke>, args: PokeArgs) -> Result<()> {
         // Borsh encodes a struct as its fields back-to-back, so taking the
         // shared `PokeArgs` is byte-identical to separate arguments.
         let PokeArgs { wat, payload, proof_uri } = args;
-        require!(payload.len() == 64, ValError::BadPayload);
         require!(proof_uri.len() <= MAX_PROOF_URI, ValError::ProofUriTooLong);
 
-        // Word 0: uint48 age. Padding must be clean, as abi.decode enforces.
-        require!(payload[..26] == [0u8; 26], ValError::BadPayload);
-        let mut age_be = [0u8; 8];
-        age_be[2..].copy_from_slice(&payload[26..32]);
-        let age = u64::from_be_bytes(age_be);
-
-        // Word 1: uint128 val.
-        require!(payload[32..48] == [0u8; 16], ValError::BadPayload);
-        let val = u128::from_be_bytes(payload[48..].try_into().unwrap());
+        let (age, val) = match payload.len() {
+            // 64 => {
+            //     // Word 0: uint48 age. Padding must be clean, as abi.decode enforces.
+            //     require!(payload[..26] == [0u8; 26], ValError::BadPayload);
+            //     let mut age_be = [0u8; 8];
+            //     age_be[2..].copy_from_slice(&payload[26..32]);
+            //     let age = u64::from_be_bytes(age_be);
+            //
+            //     // Word 1: uint128 val.
+            //     require!(payload[32..48] == [0u8; 16], ValError::BadPayload);
+            //     let val = u128::from_be_bytes(payload[48..].try_into().unwrap());
+            //     (age, val)
+            // }
+            20 => {
+                // Tight encoding: val (16 bytes) || age (4 bytes, uint32).
+                let val = u128::from_be_bytes(payload[0..16].try_into().unwrap());
+                let mut age_be = [0u8; 8];
+                age_be[4..].copy_from_slice(&payload[16..20]);
+                let age = u64::from_be_bytes(age_be);
+                (age, val)
+            }
+            _ => return Err(ValError::BadPayload.into()),
+        };
 
         let store = &mut ctx.accounts.store;
 

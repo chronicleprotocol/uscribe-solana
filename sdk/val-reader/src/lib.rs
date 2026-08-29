@@ -34,7 +34,7 @@ use solana_program::pubkey;
 use solana_program::pubkey::Pubkey;
 
 /// The val-consumer router program.
-pub const VAL_CONSUMER_ROUTER_ID: Pubkey = pubkey!("Djgn79LQEdmzH5hXfUtzacw62kJGrJn6c4sGC4R2SNSr");
+pub const VAL_CONSUMER_ROUTER_ID: Pubkey = pubkey!("5c7hgW1fiQrkkZJqZ5K4WpF4F4pe3uSUb5vHUZBxTV6h");
 
 /// Seed prefix of a route PDA (`["route", index]`).
 const ROUTE_SEED: &[u8] = b"route";
