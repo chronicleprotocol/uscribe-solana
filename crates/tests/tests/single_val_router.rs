@@ -254,7 +254,7 @@ fn init_router_is_one_shot() {
 /// Migration still works without rebinding: governance repoints the router and
 /// binds the *new* consumer, which is still unbound.
 #[test]
-fn a_migration_binds_the_new_feed_not_the_old_one() {
+fn a_migration_links_the_new_consumer_not_the_old_one() {
     let mut env = Env::bootstrapped();
     let old = env.create_consumer("ETH/USD");
     let new = env.create_consumer("ETH/USD-v2");
@@ -274,9 +274,12 @@ fn a_migration_binds_the_new_feed_not_the_old_one() {
     env.poke_with_router(&new, age2, val2, router).unwrap();
     assert_eq!((env.router_of(&router).val, env.router_of(&router).age), (val2, age2));
 
-    // The old consumer still pokes; its pushes are simply dropped.
+    // The old consumer is superseded, and its pokes now fail.
     let age3 = env.next_age();
-    env.poke_with_router(&old, age3, 99 * E18, router).unwrap();
+    assert_err(
+        env.poke_with_router(&old, age3, 99 * E18, router),
+        "ConstraintAddress",
+    );
     assert_eq!(env.router_of(&router).val, val2);
 }
 
@@ -353,11 +356,12 @@ fn the_mirror_tracks_the_consumer() {
     }
 }
 
-/// A consumer still bound to a router that governance has since repointed keeps
-/// poking — the push is dropped by the router, **not** an error. A a router
-/// decision must never break an otherwise valid oracle update.
+/// Pointing a router at a different consumer ends the old link. The old
+/// consumer keeps its `router` field, but the router no longer accepts its
+/// value. Its pokes fail from that point, which is loud rather than silent:
+/// a superseded consumer must not look healthy.
 #[test]
-fn a_repointed_router_drops_the_push_without_failing_the_poke() {
+fn a_repointed_router_ends_the_old_link() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let other = env.create_consumer("BTC/USD");
@@ -371,10 +375,12 @@ fn a_repointed_router_drops_the_push_without_failing_the_poke() {
     env.set_consumer_as(&owner, router, other.address).unwrap();
 
     let (age2, val2) = (env.next_age(), 99 * E18);
-    env.poke_with_router(&consumer, age2, val2, router).unwrap();
-    assert_eq!(env.consumer_state(&consumer).val, val2, "the poke itself still landed");
+    assert_err(
+        env.poke_with_router(&consumer, age2, val2, router),
+        "ConstraintAddress",
+    );
     let r = env.router_of(&router);
-    assert_eq!((r.val, r.age), (val, age), "the mirror is untouched");
+    assert_eq!((r.val, r.age), (val, age), "the router is untouched");
 }
 
 /// A pull is permissionless. The account constraints are the authority: the
@@ -399,10 +405,9 @@ fn pull_is_permissionless_but_reads_only_the_linked_consumer() {
     let r = env.router_of(&router);
     assert_eq!((r.val, r.age), (val, age));
 
-    // Another consumer's account does nothing. It is not an error.
-    env.pull(router, other.address).unwrap();
-    let r = env.router_of(&router);
-    assert_eq!((r.val, r.age), (val, age), "the mirror did not move");
+    // Another consumer's account is refused. The caller must give the
+    // consumer that the router points to.
+    assert_err(env.pull(router, other.address), "ConstraintAddress");
 }
 
 /// A retirement must reach the router. `offboard` tells the router to pull,
@@ -456,9 +461,12 @@ fn set_consumer_keeps_serving_until_the_new_consumer_pokes() {
     let r = env.router_of(&router);
     assert_eq!((r.val, r.age), (21 * E18, age - 1));
 
-    // And the old consumer, now unlinked, can no longer move the mirror.
+    // The old consumer is superseded, and its pokes now fail.
     let later = env.next_age();
-    env.poke_with_router(&consumer, later, 22 * E18, router).unwrap();
+    assert_err(
+        env.poke_with_router(&consumer, later, 22 * E18, router),
+        "ConstraintAddress",
+    );
     assert_eq!(env.router_of(&router).val, 21 * E18);
 }
 

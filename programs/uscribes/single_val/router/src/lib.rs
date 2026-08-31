@@ -106,23 +106,13 @@ pub mod uscribe_single_val_router {
     /// The router reads the consumer account directly. The val/age ABI puts
     /// `wat`, `val` and `age` at known offsets. Thus no CPI is necessary.
     ///
-    /// This instruction is permissionless. The account checks are the
-    /// authority, not the caller: the router accepts data only from the
-    /// consumer that the router points to, and the consumer program must own
-    /// that account.
+    /// This instruction is permissionless. The account constraints are the
+    /// authority, not the caller: the caller must give the consumer that the
+    /// router points to, and the consumer program must own that account.
+    /// Any other account is an error.
     ///
-    /// An event occurs only when `age` changes, this prevents spamming the 
-    /// logs.
+    /// An event occurs only when `age` changes. This keeps the logs clean.
     pub fn pull(ctx: Context<Pull>) -> Result<()> {
-        if ctx.accounts.consumer.key() != ctx.accounts.router.consumer {
-            return Ok(());
-        }
-        require_keys_eq!(
-            *ctx.accounts.consumer.owner,
-            ctx.accounts.router.consumer_program,
-            RouterError::NotRoutedConsumer
-        );
-
         let data = ctx.accounts.consumer.try_borrow_data()?;
         require!(data.len() >= VAL_AGE_END, RouterError::NotValAgeConsumer);
         let val = u128::from_le_bytes(data[VAL_OFFSET..AGE_OFFSET].try_into().unwrap());
@@ -317,10 +307,9 @@ pub struct Pull<'info> {
     )]
     pub router: Account<'info, Router>,
 
-    /// The consumer that this router points to. Deliberately unconstrained
-    /// here: the handler compares it with `router.consumer` and does nothing
-    /// when they differ.
-    /// CHECK: checked in the handler.
+    /// The consumer that this router points to.
+    /// CHECK: pinned by `address`, and the consumer program must own it.
+    #[account(address = router.consumer, owner = router.consumer_program)]
     pub consumer: UncheckedAccount<'info>,
 }
 
@@ -386,6 +375,4 @@ pub enum RouterError {
     NoValue,
     #[msg("Account is too small to hold a val/age prefix")]
     NotValAgeConsumer,
-    #[msg("Routed program does not own the consumer account")]
-    NotRoutedConsumer,
 }
