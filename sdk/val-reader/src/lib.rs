@@ -38,7 +38,7 @@ const ROUTER_SEED: &[u8] = b"router";
 
 /// Anchor discriminator of the router's `Router` account
 /// (`sha256("account:Router")[..8]`).
-const ROUTER_DISCRIMINATOR: [u8; 8] = [80, 179, 58, 115, 52, 19, 146, 134];
+const ROUTER_DISCRIMINATOR: [u8; 8] = [94, 226, 217, 169, 186, 4, 198, 7];
 
 /// Anchor discriminator of the router's `read_with_age` instruction
 /// (`sha256("global:read_with_age")[..8]`).
