@@ -1,7 +1,7 @@
 //! Deployment steps
 //!
-//! Each command is idempotent where it can be: initializing twice is refused
-//! by the programs themselves, and `set-owner` is a no-op if already set.
+//! A command is safe to repeat where it can be. The programs refuse a second
+//! start, and `set-owner` does nothing when the owner is already set.
 
 use anchor_lang::{InstructionData, ToAccountMetas};
 use anyhow::{bail, Context, Result};
@@ -29,8 +29,8 @@ fn parse_keys(list: &str) -> Result<Vec<Pubkey>> {
         .collect()
 }
 
-/// Validator addresses, rejecting two that would land in the same registry
-/// slot (`slot = addr[0]`).
+/// Validator addresses. Two in the same registry slot fail. The slot is
+/// `addr[0]`.
 fn parse_validators(inline: &Option<String>, file: &Option<String>) -> Result<Vec<[u8; 20]>> {
     let hexes: Vec<String> = match (inline, file) {
         (Some(list), _) => list
@@ -94,8 +94,8 @@ pub struct MultisigArgs {
     time_lock: u32,
 }
 
-/// Creates a Squads multisig and prints its vault — the address every role
-/// and upgrade authority should point at.
+/// Makes a Squads multisig and prints its vault. Each role and each upgrade
+/// authority must point to that address.
 pub fn multisig(rpc: &Rpc, payer: &Keypair, args: MultisigArgs) -> Result<()> {
     let members = parse_keys(&args.members)?;
     if members.is_empty() {
@@ -150,8 +150,8 @@ pub struct VerifierArgs {
     validators_file: Option<String>,
 }
 
-/// `initialize` (owner = deployer) then `lift` the validator set. Hand the
-/// owner role to the vault afterwards with `set-owner`.
+/// Calls `initialize` with the deployer as owner, then `lift`. Give the owner
+/// role to the vault after that, with `set-owner`.
 pub fn verifier(rpc: &Rpc, payer: &Keypair, args: VerifierArgs) -> Result<()> {
     let programs = Programs::load()?;
     let validators = parse_validators(&args.validators, &args.validators_file)?;
@@ -200,8 +200,8 @@ pub fn verifier(rpc: &Rpc, payer: &Keypair, args: VerifierArgs) -> Result<()> {
 
 // ── 3. the consumer factory ─────────────────────────────────────────────────
 
-/// `init_factory`, binding the consumer to the deployed verifier. Owner starts
-/// as the deployer; hand it over with `set-owner`.
+/// Calls `init_factory` and binds the consumer to the verifier. The deployer
+/// is the first owner. Give the role away with `set-owner`.
 pub fn consumer(rpc: &Rpc, payer: &Keypair) -> Result<()> {
     let programs = Programs::load()?;
     let factory = chain::val_factory(&programs.val);
@@ -288,9 +288,9 @@ pub struct SetOwnerArgs {
     new_owner: String,
 }
 
-/// Hands a program's owner role over, signed by the *current* owner — a
-/// deployment step, not a governed action. Once the vault owns it, further
-/// changes go through Squads.
+/// Gives a program's owner role away. The current owner signs. This is a
+/// deployment step, not a governed action. After the vault holds the role,
+/// each change goes through Squads.
 pub fn set_owner(rpc: &Rpc, payer: &Keypair, args: SetOwnerArgs) -> Result<()> {
     let programs = Programs::load()?;
     let new_owner = Pubkey::from_str(&args.new_owner)?;
@@ -333,8 +333,8 @@ pub fn set_owner(rpc: &Rpc, payer: &Keypair, args: SetOwnerArgs) -> Result<()> {
 
 // ── status ──────────────────────────────────────────────────────────────────
 
-/// Prints what is deployed and who holds every role — the check to run after
-/// the runbook, and before handing upgrade authority over.
+/// Prints what is on chain and who holds each role. Run it after the
+/// runbook, and before you give the upgrade authority away.
 pub fn status(rpc: &Rpc) -> Result<()> {
     let programs = Programs::load()?;
     println!("programs");
@@ -410,7 +410,7 @@ pub fn programs(rpc_url: &str, keypair: &str, repo: &Path) -> Result<()> {
 
 #[derive(Args)]
 pub struct UpgradeAuthorityArgs {
-    /// The new upgrade authority — the governance vault.
+    /// The new upgrade authority. Use the governance vault.
     #[arg(long)]
     new_authority: String,
 }

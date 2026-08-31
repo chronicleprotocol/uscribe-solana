@@ -20,7 +20,7 @@ pub fn run(rpc: &Rpc, args: Args) -> Result<()> {
     let programs = Programs::load()?;
     let router_key = args.router;
 
-    // One account — the same read an on-chain consumer performs.
+    // One account. This is the read a program does on chain.
     let router_data = rpc.account_data(&router_key)?;
     let router = parse::router(&router_data, &programs.router)
         .map_err(|e| anyhow::anyhow!("parsing router {router_key}: {e:?}"))?;
@@ -34,8 +34,8 @@ pub fn run(rpc: &Rpc, args: Args) -> Result<()> {
         println!("state   no value (never refreshed)");
     }
 
-    // The binding behind the mirror, plus the consumer's own value, so a
-    // lagging refresh is visible rather than silent.
+    // The consumer behind the router, and its value. Thus a router that is
+    // behind is visible.
     println!("\nconsumer {} (program {})", router.consumer, router.consumer_program);
     let store = rpc.client.get_account(&router.consumer)?;
     match parse::store(&store.data, &store.owner, &router.consumer_program) {

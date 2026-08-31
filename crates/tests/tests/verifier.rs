@@ -124,12 +124,11 @@ fn set_owner_is_owner_gated() {
 
 // ── signature verification ───────────────────────────────────────────────────
 //
-// The signature rules live in one place (`recover_validator_id`), reached both
-// by `poke` (one-shot) and by `poke_accumulate`; these drive the
-// scratch path, which works at any bar.
+// The signature rules are in one place. `poke_accumulate` uses them. These
+// tests drive the scratch path, which works at any `bar`.
 
-/// The scratch is keyed on `(payer, wat)`; these tests only exercise signature
-/// verification, so they all share one arbitrary consumer.
+/// A scratch belongs to one `(payer, wat)` pair. These tests check only the
+/// signatures. Thus they share one consumer.
 fn test_wat() -> [u8; 32] {
     wat_of("ETH/USD")
 }
@@ -162,11 +161,11 @@ fn poke_verify_rejects_below_bar() {
     assert_err(env.poke_verify(test_wat(), &payer), "BarNotReached");
 }
 
-/// Corrupting `r` is refused, but *which* refusal is not deterministic: the
-/// validator keys are random, so for some of them the mangled `r` still
-/// recovers a (wrong) pubkey — `UnknownValidator` — while for others recovery
-/// fails outright — `SignatureInvalid`. Both are correct; the property under
-/// test is that a corrupted signature never counts toward `bar`.
+/// A damaged `r` always fails, but not always in the same way. The validator
+/// keys are random. For some keys the damaged `r` still recovers a wrong
+/// public key, which gives `UnknownValidator`. For others the recovery
+/// fails, which gives `SignatureInvalid`. Both are correct. The test shows
+/// that a damaged signature never counts toward `bar`.
 #[test]
 fn verify_rejects_signature_is_corrupted() {
     let mut env = Env::bootstrapped();

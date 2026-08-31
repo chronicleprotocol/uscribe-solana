@@ -39,8 +39,8 @@ fn create_emits_created() {
     assert_eq!((ev.creator, ev.nonce), (anyone.pubkey(), 0));
 }
 
-/// Feeds live in their creator's address space, so two creators can use the
-/// same nonce without colliding — there is no shared counter to contend on.
+/// A consumer lives in its creator's address space. Thus two creators can
+/// use the same nonce. There is no shared counter.
 #[test]
 fn creators_have_independent_address_spaces() {
     let mut env = Env::bootstrapped();
@@ -56,7 +56,7 @@ fn creators_have_independent_address_spaces() {
     );
 }
 
-/// Reusing a nonce is refused rather than overwriting.
+/// A repeated nonce fails. It does not write over the account.
 #[test]
 fn a_nonce_cannot_be_reused() {
     let mut env = Env::bootstrapped();
@@ -247,7 +247,7 @@ fn offboard() {
     assert_eq!(ev.consumer, consumer.address);
 
     let age = env.next_age();
-    assert_err(env.poke(&consumer, age, E18), "FeedOffboarded");
+    assert_err(env.poke(&consumer, age, E18), "ConsumerOffboarded");
 }
 
 #[test]
@@ -264,8 +264,8 @@ fn onboard() {
     assert_eq!(env.consumer_state(&consumer).val, val);
 }
 
-/// Retiring a consumer must not reopen the replay window: a message signed while
-/// the consumer was live is still too old once it is back on.
+/// A retirement must not open the replay window again. A message signed
+/// while the consumer was in service is still too old after it returns.
 #[test]
 fn onboard_does_not_reset_the_replay_guard() {
     let mut env = Env::bootstrapped();
@@ -283,7 +283,7 @@ fn onboard_does_not_reset_the_replay_guard() {
     assert_eq!(env.consumer_state(&consumer).val, 61_000 * E18);
 }
 
-/// Retirement is the owner's power alone.
+/// Only the owner can retire a consumer.
 #[test]
 fn offboard_is_owner_gated() {
     let mut env = Env::bootstrapped();
@@ -293,8 +293,8 @@ fn offboard_is_owner_gated() {
     assert_err(env.offboard_as(&outsider, &consumer, true), "NotOwner");
 }
 
-/// Anyone may mint a consumer — but it is inert until the validator set signs for
-/// its `wat`, so creating one grants no power to publish a price.
+/// Anyone can mint a consumer. It holds no value until the validators sign
+/// for its `wat`. Thus a mint gives no power to publish a price.
 #[test]
 fn create_is_permissionless_but_the_feed_is_inert() {
     let mut env = Env::bootstrapped();

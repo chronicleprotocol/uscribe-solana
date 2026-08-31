@@ -9,12 +9,12 @@ pub enum CryptoError {
 
 pub type CryptoResult<T> = core::result::Result<T, CryptoError>;
 
-/// ECDSA signature in EVM format.
+/// An ECDSA signature in the EVM format.
 ///
-/// - Compact signatures (EIP-2098) are not supported.
+/// - A compact signature (EIP-2098) is not permitted.
 /// - `v` must be 27 or 28.
-/// - `s` must be low, that is, `s <= n/2`. Solana's `secp256k1_recover`
-///   rejects a signature with a high `s`.
+/// - `s` must be low, that is `s <= n/2`. Solana's `secp256k1_recover`
+///   refuses a high `s`.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Signature {
     pub v: u8,
@@ -22,7 +22,7 @@ pub struct Signature {
     pub s: [u8; 32],
 }
 
-/// Converts given public key to EVM-style address.
+/// Makes the EVM address of a public key.
 fn pubkey_to_address(pubkey: &[u8; 64]) -> [u8; 20] {
     let hash = keccak::hash(pubkey).to_bytes();
     let mut addr = [0u8; 20];
@@ -30,10 +30,9 @@ fn pubkey_to_address(pubkey: &[u8; 64]) -> [u8; 20] {
     addr
 }
 
-/// Recovers the EVM address that signed `sig` over `message`.
+/// Returns the EVM address that signed `message`.
 pub fn recover_evm_address(message: &[u8; 32], sig: &Signature) -> CryptoResult<[u8; 20]> {
-    // The EVM `v` is 27 or 28. The `secp256k1_recover` syscall wants a recovery
-    // id of 0 or 1.
+    // The EVM `v` is 27 or 28. The syscall needs a recovery id of 0 or 1.
     let recovery_id = sig
         .v
         .checked_sub(27)
@@ -44,14 +43,13 @@ pub fn recover_evm_address(message: &[u8; 32], sig: &Signature) -> CryptoResult<
     sig_bytes[..32].copy_from_slice(&sig.r);
     sig_bytes[32..].copy_from_slice(&sig.s);
 
-    // Recover the signer. This is the analogue of the EVM `ecrecover` opcode.
+    // Recover the signer. This does the same as the EVM `ecrecover` opcode.
     let pubkey = secp256k1_recover(message, recovery_id, &sig_bytes)
         .map_err(|_| CryptoError::SignatureInvalid)?;
     Ok(pubkey_to_address(&pubkey.to_bytes()))
 }
 
-/// The 32-byte ECDSA scheme tag: `b"ECDSA"` right-padded to 32 bytes with
-/// zeroes.
+/// The 32-byte scheme tag. It is `b"ECDSA"` with zeroes to the right.
 pub const SCHEME_ECDSA: [u8; 32] = {
     let mut s = [0u8; 32];
     s[0] = b'E';
@@ -62,10 +60,10 @@ pub const SCHEME_ECDSA: [u8; 32] = {
     s
 };
 
-/// The EIP-191-style prefix for the Chronicle Signed Message digest.
+/// The prefix of the Chronicle Signed Message digest. It follows EIP-191.
 const CHRONICLE_PREFIX: &[u8] = b"\x19Chronicle Signed Message:\n32";
 
-/// Returns the "Chronicle Signed Message" digest for given inputs.
+/// Returns the Chronicle Signed Message digest.
 pub fn chronicle_signed_message(
     scheme: &[u8; 32],
     wat: &[u8; 32],
@@ -79,8 +77,8 @@ pub fn chronicle_signed_message(
     inner[96..].copy_from_slice(&keccak::hash(proof_uri.as_bytes()).to_bytes());
     let inner_hash = keccak::hash(&inner).to_bytes();
 
-    // The prefix and the inner hash fit on the stack, so no heap allocation
-    // is necessary.
+    // The prefix and the inner hash fit on the stack. Thus the heap is not
+    // necessary.
     let mut outer = [0u8; CHRONICLE_PREFIX.len() + 32];
     outer[..CHRONICLE_PREFIX.len()].copy_from_slice(CHRONICLE_PREFIX);
     outer[CHRONICLE_PREFIX.len()..].copy_from_slice(&inner_hash);
@@ -105,7 +103,7 @@ mod tests {
         let proof_uri = "ipfs://test";
         let msg_hash = chronicle_signed_message(&scheme, &wat, payload, proof_uri);
 
-        // Verify against manually recomputed digest.
+        // Compare with a digest built by hand.
         let mut inner = Vec::new();
         inner.extend_from_slice(&scheme);
         inner.extend_from_slice(&wat);
@@ -115,7 +113,7 @@ mod tests {
         outer.extend_from_slice(&keccak::hash(&inner).to_bytes());
         assert_eq!(msg_hash, keccak::hash(&outer).to_bytes());
 
-        // Verify against golden vector computed using `cast keccak`.
+        // Compare with a known value from `cast keccak`.
         assert_eq!(
             msg_hash,
             [
@@ -136,7 +134,7 @@ mod proptests {
     }
 
     proptest! {
-        /// Verify digest is deterministic.
+        /// The digest of the same inputs does not change.
         #[test]
         fn digest_is_deterministic(
             wat: [u8; 32],
@@ -146,7 +144,7 @@ mod proptests {
             prop_assert_eq!(digest(&wat, &payload, &uri), digest(&wat, &payload, &uri));
         }
 
-        /// Verify digest binds every input field.
+        /// A change to any input changes the digest.
         #[test]
         fn digest_binds_every_field(
             wat: [u8; 32],
@@ -169,7 +167,8 @@ mod proptests {
             prop_assert_ne!(base, digest(&wat, &longer, &uri));
         }
 
-        /// Verify digest is secure against field boundary tweaks.
+        /// A move of the boundary between the payload and the URI changes
+        /// the digest.
         #[test]
         fn digest_binds_the_payload_uri_boundary(
             wat: [u8; 32],
@@ -178,7 +177,7 @@ mod proptests {
         ) {
             let split = digest(&wat, a.as_bytes(), &b);
             let joined = digest(&wat, format!("{a}{b}").as_bytes(), "");
-            prop_assert_ne!(split, joined, "re-splitting the pair must change the digest");
+            prop_assert_ne!(split, joined, "a new split must change the digest");
         }
     }
 }

@@ -124,8 +124,8 @@ pub fn gen_validators(count: usize) -> Vec<Validator> {
 
 // ── the poke flow ───────────────────────────────────────────────────────────
 
-/// Signatures per accumulate instruction — 65 bytes each against the
-/// 1232-byte packet cap.
+/// Signatures per accumulate instruction. Each one is 65 bytes, against a
+/// packet limit of 1232 bytes.
 ///
 /// Two limits, because the combined transaction carries `open` and `finalize`
 /// too: `open + accumulate(n) + finalize` measures 1180 bytes at n=8 and 1245

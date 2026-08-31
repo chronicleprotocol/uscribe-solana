@@ -1,5 +1,5 @@
 //! Scratch accumulation tests: pokes whose signature count exceeds what one
-//! transaction can carry (~12 of the 1232-byte packet), up to the maximum —
+//! transaction can carry, about 12 in a 1232-byte packet, up to the
 //! all 256 registry slots signing with `bar = 255` (`bar` is a `u8`).
 
 use solana_sdk::signature::Signer;
@@ -16,7 +16,7 @@ fn accumulate_all(env: &mut Env, wat: [u8; 32], sigs: &[verifier::crypto::Signat
 }
 
 /// The headline test: every one of the 256 registry slots holds a validator,
-/// `bar = 255` (max for a `u8`), and all 256 sign — accumulated across 22
+/// `bar = 255`, the largest a `u8` holds, and all 256 sign. It takes 22
 /// realistic transactions, then finalized as a single poke.
 #[test]
 fn poke_scratch_with_256_signatures_at_max_bar() {
@@ -145,7 +145,7 @@ fn finalize_requires_matching_message() {
     env.poke_accumulate(consumer.wat, vec![env.validators[0].sign(&digest)]).unwrap();
 
     // Finalizing a different message against this scratch must fail. The
-    // scratch is keyed on `(payer, wat)`, so the same account is reached — only
+    // A scratch belongs to one `(payer, wat)` pair. Thus the call reaches
     // the digest check stands between a relayer and poking a message the
     // validators never signed.
     let other_payload = encode_poke_data(2_000_000, 42 * E18);
@@ -287,7 +287,7 @@ fn reopening_discards_the_previous_accumulation() {
     assert_eq!(env.fetch::<verifier::PokeScratch>(&pda).signer_count(), 1);
 
     // Reopening for a second message resets the count, the signer set and the
-    // digest — the first signature is gone.
+    // digest. The first signature is gone.
     let second = digest_of(&consumer.wat, &encode_poke_data(2_000_000, 2 * E18), "ipfs://b");
     env.poke_open(consumer.wat, second).unwrap();
     let scratch: verifier::PokeScratch = env.fetch(&pda);
@@ -325,7 +325,7 @@ fn one_scratch_serves_repeated_pokes_of_a_feed() {
         assert_eq!(env.fetch::<uscribe_single_val_consumer::Consumer>(&consumer.address).age, age);
     }
 
-    // Still the one account, still funded — no rent churn across pokes.
+    // The same account, and it still holds its rent.
     assert!(env.svm.get_account(&pda).is_some_and(|a| a.lamports > 0));
 }
 
@@ -358,9 +358,10 @@ fn a_relayer_gets_one_scratch_per_feed() {
     assert_eq!(env.fetch::<uscribe_single_val_consumer::Consumer>(&btc.address).val, 2 * E18);
 }
 
-/// Every poke instruction that changes state emits, so a relayer's whole flow is
-/// followable from logs alone — which is the only way to debug one that stalls
-/// mid-accumulation. `poke_verify` is excluded: it is a read-only check.
+/// Each poke instruction that writes state makes an event. Thus the logs
+/// alone show a relayer's full flow. That is the only way to debug a poke
+/// that stops in the middle. `poke_verify` makes no event, because it reads
+/// only.
 #[test]
 fn every_state_changing_poke_instruction_emits() {
     let mut env = Env::bootstrapped();
@@ -383,8 +384,8 @@ fn every_state_changing_poke_instruction_emits() {
     assert_eq!(acc.added, expected, "the event names which validators signed");
     assert_eq!(acc.total_signatures, 2, "and the running total is two");
 
-    // `poke_verify` is a read-only check and deliberately silent — it returns
-    // the digest as return data rather than emitting.
+    // `poke_verify` reads only, and it makes no event. It gives the digest
+    // as return data.
     env.poke_verify(consumer.wat, &env.payer.pubkey()).unwrap();
 
     let meta = env.poke_finalize(consumer.address, consumer.wat, payload, uri.clone()).unwrap();

@@ -1,8 +1,8 @@
 //! # Chronicle val-reader
 //!
-//! Read a Chronicle price from a Solana program. `solana-program` is the
-//! only dependency; every address, discriminator and offset this needs is
-//! pinned here, and dev-dependency tests check them against the live programs.
+//! Read a Chronicle price from a Solana program. `solana-program` is the only
+//! dependency. This crate holds each address, discriminator and offset it
+//! needs. Tests compare them with the live programs.
 //!
 //! ```ignore
 //! use uscribe_val_reader::read;
@@ -10,8 +10,8 @@
 //! let ValueAge { val, age } = read(router)?;
 //! ```
 //!
-//! `val` is 18-decimal fixed point; `age` is the validator-signed unix
-//! timestamp the value was observed at.
+//! `val` is 18-decimal fixed point. `age` is the unix time of the value. The
+//! validators signed it.
 //!
 //! ## Which read
 //!
@@ -20,8 +20,8 @@
 //! | [`read`] | router | no CPI | this crate |
 //! | [`read_via_cpi`] | router + router program | one CPI | the router program |
 //!
-//! Prefer [`read`]. The CPI form exists for callers who would rather the
-//! router enforce than parse an account themselves.
+//! Use [`read`]. The CPI form is for a caller that prefers a CPI to a parse
+//! of the account.
 
 use solana_program::account_info::AccountInfo;
 use solana_program::instruction::{AccountMeta, Instruction};
@@ -30,27 +30,27 @@ use solana_program::program_error::ProgramError;
 use solana_program::pubkey;
 use solana_program::pubkey::Pubkey;
 
-/// The val-consumer router program.
-pub const VAL_CONSUMER_ROUTER_ID: Pubkey = pubkey!("Djgn79LQEdmzH5hXfUtzacw62kJGrJn6c4sGC4R2SNSr");
+/// The router program.
+pub const VAL_CONSUMER_ROUTER_ID: Pubkey = pubkey!("8wNEW9tmwNZ3tAtGBh7edZfkpWAXQBpU7xWinh7jVN2K");
 
 /// Seed prefix of a router PDA (`["router", creator, nonce]`).
 const ROUTER_SEED: &[u8] = b"router";
 
-/// Anchor discriminator of the router's `Router` account
-/// (`sha256("account:Router")[..8]`).
+/// Anchor discriminator of the `Router` account:
+/// `sha256("account:Router")[..8]`.
 const ROUTER_DISCRIMINATOR: [u8; 8] = [94, 226, 217, 169, 186, 4, 198, 7];
 
-/// Anchor discriminator of the router's `read_with_age` instruction
-/// (`sha256("global:read_with_age")[..8]`).
+/// Anchor discriminator of `read_with_age`:
+/// `sha256("global:read_with_age")[..8]`.
 const READ_WITH_AGE_DISCRIMINATOR: [u8; 8] = [9, 4, 74, 254, 89, 241, 83, 38];
 
-/// The val/age ABI, shared by routers and consumer stores: after the 8-byte
-/// discriminator both start `wat ++ val ++ age`. One parser serves both, and
-/// the offsets survive layout changes past the prefix.
+/// The val/age ABI. A router and a consumer both start with `wat ++ val ++
+/// age` after the 8-byte discriminator. Thus one parser reads both, and a
+/// change to the later fields does not move these offsets.
 const WAT_OFFSET: usize = 8;
 const VAL_OFFSET: usize = 40;
 const AGE_OFFSET: usize = 56;
-/// Minimum length of a conforming val/age account.
+/// The smallest val/age account.
 const PREFIX_END: usize = 64;
 
 // Router layout: <val/age prefix> ++ consumer_program ++ consumer ++ creator
@@ -62,14 +62,11 @@ const ROUTER_NONCE: usize = 160;
 const ROUTER_BUMP: usize = 168;
 const ROUTER_FIXED_END: usize = 169;
 
-/// Every linked value is 18-decimal fixed point. Fixed by the router, so this
-/// is a property of the interface, not of one consumer.
+/// Each value is 18-decimal fixed point. The router sets this. Thus it is a
+/// property of the interface, not of one consumer.
 pub const VAL_DECIMALS: u8 = 18;
 
 /// A consumer's latest `(val, age)`.
-///
-/// `val` is 18-decimal fixed point. `age` is the validator-signed unix
-/// timestamp the value was observed at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ValueAge {
     pub val: u128,
@@ -78,23 +75,23 @@ pub struct ValueAge {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadError {
-    /// Account not owned by the expected program.
+    /// The expected program does not own the account.
     InvalidOwner,
-    /// Router account has the wrong discriminator or is too short.
+    /// The router account is too short, or has the wrong discriminator.
     InvalidRoute,
-    /// Router account is not a canonical router PDA.
+    /// The account is not a router PDA.
     WrongRoute,
-    /// Account is too small to carry the val/age prefix.
+    /// The account is too small for the val/age prefix.
     NotValAgeStore,
     /// The router exists but holds no value.
     NoValue,
-    /// Account data could not be borrowed.
+    /// The account data is not available.
     AccountBorrowFailed,
-    /// The supplied router program account is not the router.
+    /// The given program account is not the router.
     WrongProgram,
     /// The router CPI failed.
     CpiFailed,
-    /// The router CPI returned no or malformed data.
+    /// The router CPI returned no data, or bad data.
     BadReturnData,
 }
 
@@ -104,10 +101,10 @@ impl From<ReadError> for ProgramError {
     }
 }
 
-/// **no-CPI** on-chain read of a consumer's mirrored `(val, age)`.
+/// Reads `(val, age)` from a router. No CPI is necessary.
 ///
-/// Errors with [`ReadError::NoValue`] while the router holds no value.
-/// Enforce your own staleness policy on the returned `age`.
+/// It fails with [`ReadError::NoValue`] while the router holds no value. Apply
+/// your own staleness limit to `age`.
 pub fn read(router: &AccountInfo) -> Result<ValueAge, ReadError> {
     let data = router.try_borrow_data().map_err(|_| ReadError::AccountBorrowFailed)?;
     let r = parse::router(&data, router.owner)?;
@@ -125,9 +122,8 @@ pub fn read(router: &AccountInfo) -> Result<ValueAge, ReadError> {
     Ok(ValueAge { val: r.val, age: r.age })
 }
 
-/// **CPI** on-chain read: invokes the router's `read_with_age` and parses the
-/// `ValueAge` return data. Same answer as [`read`], enforced by the router
-/// rather than by this crate.
+/// Reads `(val, age)` with a CPI to `read_with_age`. The answer is the same
+/// as [`read`], but the router does the checks.
 pub fn read_via_cpi<'info>(
     router_program: &AccountInfo<'info>,
     router: &AccountInfo<'info>,
@@ -149,13 +145,13 @@ pub fn read_via_cpi<'info>(
     parse::value_age(&data)
 }
 
-/// Parsers for callers holding raw account bytes — an RPC client, an indexer,
-/// or a program that already loaded the data. On-chain readers want the
-/// top-level functions instead: these skip the checks those perform.
+/// Parsers for a caller that has the raw account bytes: an RPC client, an
+/// indexer, or a program that loaded the data. A program that reads on-chain
+/// must use the functions above. These parsers do fewer checks.
 pub mod parse {
     use super::*;
 
-    /// A router: the mirrored value plus the consumer binding behind it.
+    /// A router: the copied value, and the consumer behind it.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct Router {
         pub wat: [u8; 32],
@@ -168,7 +164,7 @@ pub mod parse {
         pub bump: u8,
     }
 
-    /// Parses a router account, validating owner and discriminator.
+    /// Parses a router account. It checks the owner and the discriminator.
     pub fn router(data: &[u8], owner: &Pubkey) -> Result<Router, ReadError> {
         if owner != &VAL_CONSUMER_ROUTER_ID {
             return Err(ReadError::InvalidOwner);
@@ -190,10 +186,11 @@ pub mod parse {
         })
     }
 
-    /// Parses the val/age prefix out of a **consumer store**, validating it is
-    /// owned by `linked_program`; errors while the consumer has no value. For
-    /// reading a consumer directly — during a migration, say, to compare a new
-    /// consumer against the linked one before switching over.
+    /// Parses the val/age prefix of a consumer account. `linked_program` must
+    /// own it. It fails while the consumer holds no value.
+    ///
+    /// Use it to read a consumer directly. In a migration, this compares a new
+    /// consumer with the linked one before the change.
     pub fn store(
         data: &[u8],
         owner: &Pubkey,
@@ -213,9 +210,9 @@ pub mod parse {
         Ok(ValueAge { val, age })
     }
 
-    /// The `wat` of any val/age account — a router or a consumer store. After a
-    /// consumer migration a store's may differ from its router's (the router's
-    /// is the stable client-facing identity).
+    /// The `wat` of a val/age account: a router or a consumer. After a
+    /// migration the two can differ. The router's `wat` is the stable one for
+    /// a client.
     pub fn wat(data: &[u8]) -> Result<[u8; 32], ReadError> {
         if data.len() < PREFIX_END {
             return Err(ReadError::NotValAgeStore);
@@ -223,8 +220,8 @@ pub mod parse {
         Ok(data[WAT_OFFSET..VAL_OFFSET].try_into().unwrap())
     }
 
-    /// Parses the `ValueAge` return data of a `read_with_age` CPI
-    /// (Borsh: `val u128 LE ++ age u64 LE`).
+    /// Parses the return data of a `read_with_age` CPI. Borsh writes it as
+    /// `val u128 LE ++ age u64 LE`.
     pub fn value_age(data: &[u8]) -> Result<ValueAge, ReadError> {
         if data.len() < 24 {
             return Err(ReadError::BadReturnData);
@@ -236,8 +233,8 @@ pub mod parse {
     }
 }
 
-// Layout-pinning tests against the real program crates (dev-dependencies
-// only — integrators of this SDK never pull them).
+// These tests compare the constants above with the real program crates. The
+// crates are dev-dependencies. A user of this SDK does not get them.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -365,8 +362,8 @@ mod tests {
 
 }
 
-// Property tests: the parsers face untrusted account data, so the contract is
-// "never panic, and round-trip anything the programs actually write".
+// The parsers read account data that nobody can trust. Thus they must never
+// panic, and they must read back anything the programs write.
 #[cfg(test)]
 mod proptests {
     use super::*;
@@ -413,7 +410,7 @@ mod proptests {
 
     proptest! {
         /// Arbitrary bytes from an arbitrary account must never panic the
-        /// parsers — only ever yield a value or a `ReadError`.
+        /// parsers. They give a value or a `ReadError`.
         #[test]
         fn parsers_never_panic(data in prop::collection::vec(any::<u8>(), 0..200), which in 0..4u8) {
             let owner = Pubkey::new_unique();
@@ -474,8 +471,8 @@ mod proptests {
             prop_assert_eq!(parsed.bump, router.bump);
         }
 
-        /// The val/age prefix reads identically out of a router and a store —
-        /// the property that lets one parser serve both.
+        /// The val/age prefix reads the same from a router and a consumer.
+        /// Thus one parser reads both.
         #[test]
         fn router_and_store_prefixes_agree(wat: [u8; 32], val: u128, age in 1u64..=u64::MAX) {
             let owner = Pubkey::new_unique();
@@ -485,8 +482,8 @@ mod proptests {
             prop_assert_eq!(parse::wat(&router_bytes(wat, val, age)).unwrap(), wat);
         }
 
-        /// A router is only a router when the router owns it and the
-        /// discriminator matches — no byte pattern fakes one.
+        /// An account is a router only when the router program owns it and
+        /// the discriminator agrees. No other bytes can imitate one.
         #[test]
         fn router_rejects_wrong_owner_or_discriminator(
             data in prop::collection::vec(any::<u8>(), ROUTER_FIXED_END..200),

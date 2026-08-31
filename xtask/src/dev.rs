@@ -231,9 +231,9 @@ fn retry(within: Duration, mut f: impl FnMut() -> Result<()>) -> Result<()> {
     Err(last.unwrap_or_else(|| anyhow!("timed out")))
 }
 
-/// Variables `cargo run` injects into our environment. Left in place they
-/// leak into nested builds — Anchor's IDL build resolves a toolchain through
-/// them and fails with `toolchain '{toolchain}' is not installed`.
+/// The variables `cargo run` puts in the environment. They go into a nested
+/// build if they stay. Anchor's IDL build then reads a toolchain from them
+/// and fails with `toolchain '{toolchain}' is not installed`.
 const INHERITED_CARGO_VARS: [&str; 6] = [
     "RUSTUP_TOOLCHAIN",
     "RUSTC",
