@@ -3,18 +3,19 @@
 use anchor_lang::prelude::*;
 use solana_program::program::set_return_data;
 
-declare_id!("Djgn79LQEdmzH5hXfUtzacw62kJGrJn6c4sGC4R2SNSr");
+declare_id!("8wNEW9tmwNZ3tAtGBh7edZfkpWAXQBpU7xWinh7jVN2K");
 
-/// # Val-Consumer Router (uScribe router) + factory
+/// # Single-val router
 ///
-/// Mirrors the val-consumer factory: `init_factory` bootstraps a
-/// [`Factory`], `create` mints `Router` PDAs off its counter, seeded
-/// `["router", index]`. Note that a Router does not require that 
-/// the consumer it points to have the same `wat` value.
-/// 
+/// A router is a stable address for one price. It holds a pointer to a
+/// consumer, and a copy of that consumer's value. A reader needs the router
+/// account and nothing else.
+///
+/// `create` makes a router at `["router", creator, nonce]`. A router does not
+/// have to hold the same `wat` as the consumer it points to.
+///
 /// Roles:
-///     - `owner` - governs the factory: repoints live routers to a different
-///                 consumer.
+///     - `owner` - points a live router at a different consumer.
 ///
 /// author Chronicle Labs, Inc
 /// security-contact security@chroniclelabs.org
@@ -25,8 +26,7 @@ pub mod uscribe_single_val_router {
     //------------------------------------------------------------------------------
     // Init
 
-    /// Bootstraps the router factory.
-    /// Only callable by this program's upgrade authority.
+    /// Starts the factory. Only the program upgrade authority can do this.
     pub fn init_factory(ctx: Context<InitFactory>, owner: Pubkey) -> Result<()> {
         let f = &mut ctx.accounts.factory;
         f.owner = owner;
@@ -39,10 +39,7 @@ pub mod uscribe_single_val_router {
     // Role Management
 
 
-    /// Hands the owner role to a new key.
-    /// Only callable by the owner.
-    /// 
-    /// `new_owner`: The new factory owner.
+    /// Gives the owner role to `new_owner`. Only the owner can do this.
     pub fn set_owner(ctx: Context<SetOwner>, new_owner: Pubkey) -> Result<()> {
         let f = &mut ctx.accounts.factory;
         emit!(OwnerUpdated { old_owner: f.owner, new_owner });
@@ -53,15 +50,15 @@ pub mod uscribe_single_val_router {
     //------------------------------------------------------------------------------
     // Router Management
 
-    /// Mints a router at `["router", creator, nonce]`, pointing at the consumer
-    /// `(program, store)`. Many routers per wat are possible.
+    /// Makes a router at `["router", creator, nonce]` for one consumer. A
+    /// creator can make many routers for the same `wat`.
     ///
-    /// Permissionless, but seeded on the **creator**, who must sign: a caller
-    /// owns their own address space, so the address they are about to mint at
-    /// cannot be squatted, and no shared counter serializes minting.
+    /// Anyone can do this, but the creator must sign. The seeds hold the
+    /// creator. Thus no other key can take the address, and no shared counter
+    /// puts mints in sequence.
     ///
-    /// `wat`:   The consumer identifier (keccak256(name)) to router.
-    /// `nonce`: The creator's salt, distinguishing their routers.
+    /// `wat`:   The consumer identifier, `keccak256(name)`.
+    /// `nonce`: The creator's salt. It keeps their routers apart.
     pub fn create(ctx: Context<Create>, wat: [u8; 32], nonce: u64) -> Result<()> {
         let creator = ctx.accounts.creator.key();
         let router = &mut ctx.accounts.router;
@@ -82,8 +79,10 @@ pub mod uscribe_single_val_router {
         Ok(())
     }
 
-    /// Points an existing router at a different consumer, moving every reader
-    /// of that router at once. Only callable by the owner.
+    /// Points a router at a different consumer.
+    ///
+    /// The old consumer keeps its link, but the router refuses its value from
+    /// now on.
     pub fn set_consumer(ctx: Context<SetConsumer>) -> Result<()> {
         let router = &mut ctx.accounts.router;
         router.consumer_program = ctx.accounts.consumer_program.key();
@@ -103,15 +102,13 @@ pub mod uscribe_single_val_router {
 
     /// Copies the consumer's value into the router.
     ///
-    /// The router reads the consumer account directly. The val/age ABI puts
-    /// `wat`, `val` and `age` at known offsets. Thus no CPI is necessary.
+    /// The router reads the consumer account. The val/age ABI puts `val` and
+    /// `age` at known offsets. Thus no CPI is necessary.
     ///
-    /// This instruction is permissionless. The account constraints are the
-    /// authority, not the caller: the caller must give the consumer that the
-    /// router points to, and the consumer program must own that account.
-    /// Any other account is an error.
+    /// Anyone can do this. The account constraints are the authority, not the
+    /// caller. The caller must give the consumer that the router points to.
     ///
-    /// An event occurs only when `age` changes. This keeps the logs clean.
+    /// An event occurs only when `age` changes.
     pub fn pull(ctx: Context<Pull>) -> Result<()> {
         let data = ctx.accounts.consumer.try_borrow_data()?;
         require!(data.len() >= VAL_AGE_END, RouterError::NotValAgeConsumer);
@@ -139,8 +136,8 @@ pub mod uscribe_single_val_router {
     //------------------------------------------------------------------------------
     // Read Interface
 
-    /// `readWithAge()` - `(val, age)` as return data, for callers
-    /// who would rather the router enforce than parse the account themselves.
+    /// Returns `(val, age)` as return data, for a caller that prefers a CPI
+    /// to a parse of the account.
     pub fn read_with_age(ctx: Context<ReadWithAge>) -> Result<()> {
         let router = &ctx.accounts.router;
         require!(router.age != 0, RouterError::NoValue);
@@ -157,7 +154,7 @@ pub mod uscribe_single_val_router {
 #[account]
 #[derive(InitSpace)]
 pub struct Factory {
-    /// Repoints live routers (`set_consumer`) and hands the role on.
+    /// Points live routers at a different consumer, and hands the role on.
     pub owner: Pubkey,
     pub bump: u8,
 }
@@ -166,34 +163,33 @@ impl Factory {
     pub const SEED: &'static [u8] = b"factory";
 }
 
-/// A pointer to a consumer, and a copy of its value. A client derives
-/// `["router", creator, nonce]`
-/// and read the price straight out of it, with no second account and no CPI.
+/// A pointer to a consumer, and a copy of its value. A client reads the
+/// price out of this one account. No second account and no CPI are
+/// necessary.
 #[account]
 #[derive(InitSpace)]
 pub struct Router {
     /// The consumer identifier (keccak256(name)).
     pub wat: [u8; 32],
-    /// Mirrored value, [`Router::DECIMALS`] fixed point. Zero until the first
-    /// `refresh`.
+    /// The copied value, [`Router::DECIMALS`] fixed point. Zero until the
+    /// first `pull`.
     pub val: u128,
-    /// Mirrored validator-signed timestamp. Zero means "never refreshed".
+    /// The copied timestamp, signed by the validators. Zero means "no value".
     pub age: u64,
     /// The program that owns the active consumer.
     pub consumer_program: Pubkey,
     /// The active consumer account.
     pub consumer: Pubkey,
-    /// Who minted this router. Part of the PDA seeds, so a router's address is
-    /// unreachable to anyone else.
+    /// The key that made this router. It is part of the PDA seeds. Thus no
+    /// other key can take the address.
     pub creator: Pubkey,
-    /// The creator's chosen salt, so one creator can mint many routers.
+    /// The creator's salt. It lets one creator make many routers.
     pub nonce: u64,
     pub bump: u8,
 }
 
-/// The val/age ABI. Each routable consumer account starts with the 8-byte
-/// discriminator, then `wat`, then `val`, then `age`. The router reads the
-/// last two at these offsets.
+/// The val/age ABI. A consumer account starts with the 8-byte discriminator,
+/// then `wat`, then `val`, then `age`. The router reads the last two here.
 const VAL_OFFSET: usize = 40;
 const AGE_OFFSET: usize = 56;
 const VAL_AGE_END: usize = 64;
@@ -203,7 +199,7 @@ impl Router {
     pub const DECIMALS: u8 = 18;
 }
 
-/// `readWithAge()` return value.
+/// The return value of `read_with_age`.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
 pub struct ValueAge {
     pub val: u128,
@@ -223,7 +219,7 @@ pub struct InitFactory<'info> {
         bump,
     )]
     pub factory: Account<'info, Factory>,
-    /// Must be this program's upgrade authority, only the deployer bootstraps.
+    /// Must be this program's upgrade authority. Only the deployer starts it.
     #[account(mut)]
     pub payer: Signer<'info>,
     #[account(constraint = program.programdata_address()? == Some(program_data.key()) @ RouterError::NotUpgradeAuthority)]
@@ -255,20 +251,20 @@ pub struct Create<'info> {
         bump,
     )]
     pub router: Account<'info, Router>,
-    /// Must sign: without this anyone could mint into another key's address
-    /// space.
+    /// Must sign. Without this, any key could mint into another key's
+    /// address space.
     pub creator: Signer<'info>,
 
-    /// The consumer program to router to.
-    /// CHECK: constrained `executable`; further pinned by owning `consumer_store`.
+    /// The program that owns the consumer.
+    /// CHECK: must be executable, and must own `consumer`.
     #[account(executable)]
     pub consumer_program: UncheckedAccount<'info>,
-    /// The consumer to router to. Required to be **owned by `consumer_program`**.
-    /// CHECK: validated by the `owner` constraint.
+    /// The consumer this router points to.
+    /// CHECK: the `owner` constraint checks it.
     #[account(owner = consumer_program.key())]
     pub consumer: UncheckedAccount<'info>,
 
-    /// Pays the router's rent. Unconstrained: minting is permissionless.
+    /// Pays the rent. Anyone can mint, thus this key has no constraint.
     #[account(mut)]
     pub payer: Signer<'info>,
     pub system_program: Program<'info, System>,
@@ -285,7 +281,7 @@ pub struct SetConsumer<'info> {
     )]
     pub router: Account<'info, Router>,
 
-    /// CHECK: constrained `executable`; further pinned by owning `consumer_store`.
+    /// CHECK: must be executable, and must own `consumer`.
     #[account(executable)]
     pub consumer_program: UncheckedAccount<'info>,
     /// CHECK: validated by the `owner` constraint.
@@ -313,8 +309,8 @@ pub struct Pull<'info> {
     pub consumer: UncheckedAccount<'info>,
 }
 
-/// One account. The val-reader SDK's `read_via_cpi` builds this instruction by
-/// hand, so the shape is ABI.
+/// One account. The val-reader SDK builds this instruction by hand. Thus the
+/// shape is an ABI.
 #[derive(Accounts)]
 pub struct ReadWithAge<'info> {
     #[account(
@@ -365,12 +361,8 @@ pub struct Pulled {
 pub enum RouterError {
     #[msg("Initializer is not the program upgrade authority")]
     NotUpgradeAuthority,
-    #[msg("Routed consumer returned no data")]
-    NoReturnData,
     #[msg("Caller is not the router owner")]
     NotOwner,
-    #[msg("Routed consumer's return data is malformed")]
-    BadReturnData,
     #[msg("Router holds no value")]
     NoValue,
     #[msg("Account is too small to hold a val/age prefix")]

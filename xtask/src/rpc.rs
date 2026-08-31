@@ -107,7 +107,7 @@ impl Rpc {
 /// Loads the deployer keypair and prints its public key.
 ///
 /// The print is the cheap check that you are about to sign as who you think you
-/// are — worth having in front of an irreversible step like `set-owner`.
+/// are. Check it before a step you cannot undo, such as `set-owner`.
 pub fn resolve_signer(path: &str) -> Result<Keypair> {
     let signer = load_keypair(path)?;
     println!("  signer    {}", signer.pubkey());

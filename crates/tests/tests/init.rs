@@ -46,7 +46,8 @@ fn val_init_factory_rejects_config_not_owned_by_verifier() {
         env.factory_owner.pubkey(),
         env.payer.pubkey(),
     );
-    // Account 2 is `verifier_config`; the outsider's account is system-owned.
+    // Account 2 is `verifier_config`. The system program owns the outsider's
+    // account.
     ix.accounts[2].pubkey = env.outsider.pubkey();
     assert_err(env.send(ix, &[]), "ConstraintOwner");
 }

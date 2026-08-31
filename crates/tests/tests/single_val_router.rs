@@ -24,8 +24,8 @@ fn create() {
     assert_eq!(r.creator, env.payer.pubkey());
 }
 
-/// A creator owns their own address space, so two routers only need two
-/// nonces — no shared counter, and nothing another key can move.
+/// A creator owns their address space. Two routers need only two nonces.
+/// There is no shared counter, and no other key can move it.
 #[test]
 fn a_creator_can_mint_many_routers() {
     let mut env = Env::bootstrapped();
@@ -37,7 +37,7 @@ fn a_creator_can_mint_many_routers() {
     assert_eq!(env.router_of(&b).consumer, consumer.address);
 }
 
-/// Reusing a nonce is refused rather than overwriting.
+/// A repeated nonce fails. It does not write over the account.
 #[test]
 fn a_nonce_cannot_be_reused() {
     let mut env = Env::bootstrapped();
@@ -50,7 +50,7 @@ fn a_nonce_cannot_be_reused() {
         .is_err());
 }
 
-/// Nobody can mint into another key's address space.
+/// No key can mint into another key's address space.
 #[test]
 fn create_requires_the_creator_to_sign() {
     let mut env = Env::bootstrapped();
@@ -72,7 +72,8 @@ fn create_requires_the_creator_to_sign() {
         .to_account_metas(None),
         data: uscribe_single_val_router::instruction::Create { wat: consumer.wat, nonce: 42 }.data(),
     };
-    // Strip the creator's signature: the runtime, not a constraint, refuses.
+    // Remove the creator's signature. The runtime refuses it, not a
+    // constraint.
     ix.accounts[2].is_signer = false;
     assert_err(env.send(ix, &[&outsider]), "AccountNotSigner");
 }
@@ -107,7 +108,7 @@ fn create_is_owner_gated() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let outsider = env.outsider.insecure_clone();
-    // Minting a router is permissionless — a stranger may do it and pay rent.
+    // Anyone can mint a router. A stranger can do it and pay the rent.
     env.create_router_as(&outsider, consumer.wat, uscribe_single_val_consumer::ID, consumer.address, 0)
         .unwrap();
 }
@@ -131,8 +132,9 @@ fn set_consumer() {
     assert_eq!(r.consumer, consumer.address);
 }
 
-/// Repointing a live router moves every reader at once, so it is the owner's
-/// power alone — anyone may mint a router, but nobody else may redirect one.
+/// A change to a live router moves every reader at the same time. Thus only
+/// the owner can do it. Anyone can mint a router, but no other key can point
+/// one somewhere else.
 #[test]
 fn set_consumer_is_owner_gated() {
     let mut env = Env::bootstrapped();
@@ -187,7 +189,7 @@ fn poke_pushes_into_the_router() {
     assert_eq!((ev.val, ev.age), (val, age));
 }
 
-/// An unbound consumer is pokable on its own — a router is optional.
+/// A consumer with no router still takes pokes. A router is optional.
 #[test]
 fn a_consumer_with_no_router_pokes_alone() {
     let mut env = Env::bootstrapped();
@@ -200,8 +202,8 @@ fn a_consumer_with_no_router_pokes_alone() {
     assert_eq!(env.router_of(&router).age, 0, "nothing was pushed");
 }
 
-/// Once bound, the router is not optional: a poke that leaves it out is
-/// refused rather than silently letting the mirror fall behind.
+/// After `init_router`, the router is not optional. A poke without it fails.
+/// Thus the router cannot fall behind without notice.
 #[test]
 fn a_bound_feed_refuses_a_poke_without_its_router() {
     let mut env = Env::bootstrapped();
@@ -213,7 +215,7 @@ fn a_bound_feed_refuses_a_poke_without_its_router() {
     assert_eq!(env.consumer_state(&consumer).age, 0, "the poke did not land either");
 }
 
-/// And the poker cannot substitute a different router for the bound one.
+/// The poker cannot give a different router.
 #[test]
 fn a_bound_feed_refuses_a_substituted_router() {
     let mut env = Env::bootstrapped();
@@ -238,7 +240,8 @@ fn init_router_is_creator_only() {
     env.init_router(&consumer, router).unwrap();
 }
 
-/// Binding is once only: a live consumer's mirror cannot be silently redirected.
+/// `init_router` works one time only. Thus no key can move a live
+/// consumer's router without notice.
 #[test]
 fn init_router_is_one_shot() {
     let mut env = Env::bootstrapped();
@@ -251,8 +254,8 @@ fn init_router_is_one_shot() {
     assert_eq!(env.consumer_state(&consumer).router, a);
 }
 
-/// Migration still works without rebinding: governance repoints the router and
-/// binds the *new* consumer, which is still unbound.
+/// A migration does not need a second `init_router`. The owner points the
+/// router at the new consumer, and that consumer sets the router itself.
 #[test]
 fn a_migration_links_the_new_consumer_not_the_old_one() {
     let mut env = Env::bootstrapped();
@@ -263,9 +266,8 @@ fn a_migration_links_the_new_consumer_not_the_old_one() {
     let (age, val) = (env.next_age(), 20 * E18);
     env.poke_with_router(&old, age, val, router).unwrap();
 
-    // The replacement is bound up front, while the router still points at the
-    // old consumer — so the flip itself is one governance action and nothing has
-    // to happen afterwards.
+    // The new consumer sets the router first, while the router still points
+    // to the old one. Thus the change is one step by the owner.
     env.init_router(&new, router).unwrap();
     let owner = env.factory_owner.insecure_clone();
     env.set_consumer_as(&owner, router, new.address).unwrap();
@@ -283,8 +285,8 @@ fn a_migration_links_the_new_consumer_not_the_old_one() {
     assert_eq!(env.router_of(&router).val, val2);
 }
 
-/// A consumer may bind a router that does not point at it *yet* — that is what
-/// lets a replacement consumer be prepared before governance flips the router.
+/// A consumer can set a router that does not point to it yet. Thus a new
+/// consumer is ready before the owner moves the router.
 #[test]
 fn init_router_accepts_a_router_that_does_not_point_here_yet() {
     let mut env = Env::bootstrapped();
@@ -295,7 +297,7 @@ fn init_router_accepts_a_router_that_does_not_point_here_yet() {
     assert_eq!(env.consumer_state(&other).router, router);
 }
 
-/// It must belong to the router, though.
+/// The account must belong to the router program.
 #[test]
 fn init_router_rejects_a_foreign_account() {
     let mut env = Env::bootstrapped();
@@ -303,18 +305,18 @@ fn init_router_rejects_a_foreign_account() {
     assert_err(env.init_router(&consumer, val_factory()), "NotRouter");
 }
 
-/// Binding is the owner's call. It cannot be left open: minting a router is
-/// permissionless, so anyone can produce a router that satisfies `init_router`'s
-/// own checks. Binding to it would starve the intended router *and*, because a
-/// bound consumer requires its router on every poke, kill the consumer outright.
+/// Only the creator can call `init_router`. It cannot be open: anyone can
+/// mint a router that passes its checks. A different router would starve the
+/// correct one. It would also stop every poke, because a poke must carry the
+/// router that is set.
 #[test]
 fn init_router_is_owner_gated_against_frontrunning() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let good = env.create_router(&consumer);
 
-    // The attacker mints a router of their own pointing at the same store —
-    // permissionless, and it passes every check `init_router` makes.
+    // The attacker mints a router that points to the same consumer. Anyone
+    // can do this, and it passes each check in `init_router`.
     let outsider = env.outsider.insecure_clone();
     env.create_router_as(
         &outsider,
@@ -330,9 +332,9 @@ fn init_router_is_owner_gated_against_frontrunning() {
     assert_err(env.init_router_as(&outsider, &consumer, evil), "NotCreator");
     assert_eq!(env.consumer_state(&consumer).router, Pubkey::default());
 
-    // Governance binds the router it meant to, and the consumer works.
+    // The creator sets the correct router, and the consumer works.
     env.init_router(&consumer, good).unwrap();
-    // And it cannot be moved afterwards, by anyone.
+    // No key can move it after that.
     assert_err(env.init_router(&consumer, evil), "AlreadyBound");
     let (age, val) = (env.next_age(), 42 * E18);
     env.poke_with_router(&consumer, age, val, good).unwrap();
@@ -356,10 +358,9 @@ fn the_mirror_tracks_the_consumer() {
     }
 }
 
-/// Pointing a router at a different consumer ends the old link. The old
-/// consumer keeps its `router` field, but the router no longer accepts its
-/// value. Its pokes fail from that point, which is loud rather than silent:
-/// a superseded consumer must not look healthy.
+/// A change of consumer ends the old link. The old consumer keeps its
+/// `router` field, but the router refuses its value. Its pokes fail from that
+/// point. This is on purpose: an old consumer must not look healthy.
 #[test]
 fn a_repointed_router_ends_the_old_link() {
     let mut env = Env::bootstrapped();
@@ -383,8 +384,8 @@ fn a_repointed_router_ends_the_old_link() {
     assert_eq!((r.val, r.age), (val, age), "the router is untouched");
 }
 
-/// A pull is permissionless. The account constraints are the authority: the
-/// router reads the consumer that the router points to, and nothing else.
+/// Anyone can pull. The account constraints are the authority. The router
+/// reads the consumer it points to, and nothing else.
 #[test]
 fn pull_is_permissionless_but_reads_only_the_linked_consumer() {
     let mut env = Env::bootstrapped();
@@ -405,13 +406,13 @@ fn pull_is_permissionless_but_reads_only_the_linked_consumer() {
     let r = env.router_of(&router);
     assert_eq!((r.val, r.age), (val, age));
 
-    // Another consumer's account is refused. The caller must give the
-    // consumer that the router points to.
+    // Another consumer's account fails. The caller must give the consumer
+    // the router points to.
     assert_err(env.pull(router, other.address), "ConstraintAddress");
 }
 
-/// A retirement must reach the router. `offboard` tells the router to pull,
-/// so a reader of the router sees the zero at once.
+/// A retirement must reach the router. `offboard` tells the router to pull.
+/// Thus a reader sees the zero at once.
 #[test]
 fn offboarding_reaches_the_router() {
     let mut env = Env::bootstrapped();
@@ -428,7 +429,7 @@ fn offboarding_reaches_the_router() {
     assert_eq!(r.val, 0, "the router shows the retirement");
     assert_eq!(r.age, age, "the replay guard stays");
 
-    // Back in service, the router follows again.
+    // The consumer returns to service, and the router follows again.
     env.offboard_with_router(&owner, &consumer, true, None).unwrap();
     let fresh = env.next_age();
     env.poke_with_router(&consumer, fresh, 14 * E18, router).unwrap();

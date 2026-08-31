@@ -1,6 +1,6 @@
-//! Smoke test against a running validator: initialize the three programs,
-//! mint a consumer and a router, poke it with a real Chronicle Signed Message,
-//! read it back, and do an offboard and an onboard.
+//! A smoke test against a running validator. It starts the three programs,
+//! mints a consumer and a router, pokes it with a real Chronicle Signed
+//! Message, reads it back, then does an offboard and an onboard.
 
 use anchor_lang::{InstructionData, ToAccountMetas};
 use anyhow::{bail, Result};
@@ -144,8 +144,8 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     println!("\n[3] Creating a consumer and its router…");
     let wat = chain::wat_of(&args.consumer_name);
     let wat2 = chain::wat_of("BTC/USD");
-    // Addresses live in the creator's own space, so they are known up front
-    // and cannot be squatted between now and the transaction landing.
+    // An address lives in the creator's own space. Thus it is known before
+    // the call, and no other key can take it.
     let store = chain::val_store(&programs.val, &anyone.pubkey(), 0);
     let store2 = chain::val_store(&programs.val, &anyone.pubkey(), 1);
     let router = chain::router(&programs.router, &anyone.pubkey(), 0);
@@ -195,9 +195,9 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
         &anyone,
         &[],
     )?;
-    // The router exists now. Thus the consumer can point to a real account,
-    // not to an address predicted before the fact.
-    // Owner-gated — see `init_router`.
+    // The router exists now. Thus the consumer points to a real account, not
+    // to an address computed before the fact.
+    // Only the creator can do this. See `init_router`.
     let bind_ix = |creator: &Keypair| Instruction {
         program_id: programs.val,
         accounts: uscribe_single_val_consumer::accounts::InitRouter {
@@ -277,7 +277,7 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     let digest2 = chain::digest_of(&wat2, &payload2, &proof_uri);
     let sigs2: Vec<_> = validators.iter().map(|v| v.sign(&digest2)).collect();
 
-    // store2 has no router, thus both optional accounts are `None`.
+    // The second consumer has no router. Thus both accounts are `None`.
     let role_ix = |onboard: bool| {
         if onboard {
             Instruction {
