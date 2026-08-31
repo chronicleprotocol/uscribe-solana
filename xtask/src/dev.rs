@@ -265,7 +265,7 @@ fn run(cmd: &mut Command) -> Result<()> {
     }
 }
 
-fn step(msg: &str) {
+pub fn step(msg: &str) {
     println!(">> {msg}");
 }
 

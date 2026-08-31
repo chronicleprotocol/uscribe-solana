@@ -18,6 +18,7 @@
 //! cargo xtask set-owner --program verifier --new-owner <VAULT>
 //! cargo xtask set-upgrade-authority --new-authority <VAULT>
 //! cargo xtask status
+//! cargo xtask verify             # a repeatable build, then compare
 //! ```
 //! 
 use anyhow::Result;
@@ -63,6 +64,8 @@ enum Command {
         #[arg(long)]
         skip_build: bool,
     },
+    /// Build each program in a fixed image and compare it with the manifest.
+    Verify(cmd::verify::Args),
 
     // ── deployment ──────────────────────────────────────────────────────────
     /// Create a Squads multisig; prints the vault to use as owner.
@@ -85,6 +88,7 @@ enum Command {
     E2e(cmd::e2e::Args),
     /// Read a consumer through its router. No program call is necessary.
     Read(cmd::read::Args),
+
 }
 
 fn main() -> Result<()> {
@@ -98,6 +102,7 @@ fn main() -> Result<()> {
         Command::Test { skip_build } => return dev::test(&repo, skip_build),
         Command::Idl => return dev::idl(&repo),
         Command::Localnet { skip_build } => return dev::localnet(&repo, skip_build),
+        Command::Verify(args) => return cmd::verify::run(&repo, args),
         _ => {}
     }
 
@@ -108,7 +113,7 @@ fn main() -> Result<()> {
     let payer = rpc::resolve_signer(&keypair_path)?;
 
     match cli.command {
-        Command::DeployMultisig(args) => cmd::deploy::multisig(&rpc, &payer, args),
+        Command::DeployMultisig(args) => cmd::deploy::multisig(&rpc, &payer, args).map(|_| ()),
         Command::Deploy => cmd::deploy::programs(&cli.rpc_url, &keypair_path, &repo),
         Command::SetUpgradeAuthority(args) => {
             cmd::deploy::upgrade_authority(&cli.rpc_url, &keypair_path, args)
@@ -117,10 +122,14 @@ fn main() -> Result<()> {
         Command::InitConsumer => cmd::deploy::consumer(&rpc, &payer),
         Command::InitRouter => cmd::deploy::router(&rpc, &payer),
         Command::SetOwner(args) => cmd::deploy::set_owner(&rpc, &payer, args),
-        Command::Status => cmd::deploy::status(&rpc),
+        Command::Status => cmd::deploy::status(&rpc).map(|_| ()),
         Command::E2e(args) => cmd::e2e::run(&rpc, &payer, args),
         Command::Read(args) => cmd::read::run(&rpc, args),
-        Command::Build | Command::Test { .. } | Command::Idl | Command::Localnet { .. } => {
+        Command::Build
+        | Command::Test { .. }
+        | Command::Idl
+        | Command::Localnet { .. }
+        | Command::Verify(_) => {
             unreachable!("development commands return early")
         }
     }

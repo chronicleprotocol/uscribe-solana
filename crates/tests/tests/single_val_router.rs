@@ -358,6 +358,26 @@ fn the_mirror_tracks_the_consumer() {
     }
 }
 
+/// An offboard of a consumer with a router must carry the router accounts.
+/// If it does not, the call fails. Thus a retirement cannot stay hidden from
+/// a reader of the router.
+#[test]
+fn offboard_without_the_router_accounts_fails() {
+    let mut env = Env::bootstrapped();
+    let consumer = env.create_consumer("ETH/USD");
+    let router = env.create_with_router(&consumer);
+    let (age, val) = (env.next_age(), 12 * E18);
+    env.poke_with_router(&consumer, age, val, router).unwrap();
+
+    let owner = env.factory_owner.insecure_clone();
+    assert_err(
+        env.offboard_with_router(&owner, &consumer, false, None),
+        "RouterMissing",
+    );
+    assert!(!env.consumer_state(&consumer).offboarded, "nothing changed");
+    assert_eq!(env.router_of(&router).val, val, "the router still holds it");
+}
+
 /// A change of consumer ends the old link. The old consumer keeps its
 /// `router` field, but the router refuses its value. Its pokes fail from that
 /// point. This is on purpose: an old consumer must not look healthy.
@@ -382,6 +402,31 @@ fn a_repointed_router_ends_the_old_link() {
     );
     let r = env.router_of(&router);
     assert_eq!((r.val, r.age), (val, age), "the router is untouched");
+}
+
+/// A pull with no change to `age` writes the same data, but makes no event.
+/// Thus the logs stay clean.
+#[test]
+fn a_pull_at_the_same_age_makes_no_event() {
+    let mut env = Env::bootstrapped();
+    let consumer = env.create_consumer("ETH/USD");
+    let router = env.create_with_router(&consumer);
+    let (age, val) = (env.next_age(), 42 * E18);
+    env.poke_with_router(&consumer, age, val, router).unwrap();
+
+    // A second pull reads the same consumer at the same age.
+    let meta = env.pull(router, consumer.address).unwrap();
+    assert!(
+        events_of::<Pulled>(&meta).is_empty(),
+        "a pull at an unchanged age must make no event"
+    );
+    let r = env.router_of(&router);
+    assert_eq!((r.val, r.age), (val, age), "the value is still correct");
+
+    // A new poke moves `age`, thus the event returns.
+    let next = env.next_age();
+    let meta = env.poke_with_router(&consumer, next, 43 * E18, router).unwrap();
+    assert_eq!(events_of::<Pulled>(&meta).len(), 1);
 }
 
 /// Anyone can pull. The account constraints are the authority. The router

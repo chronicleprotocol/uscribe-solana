@@ -1,6 +1,7 @@
 pub mod deploy;
 pub mod e2e;
 pub mod read;
+pub mod verify;
 
 /// The three deployed program ids, read from `target/deploy/*-keypair.json`.
 pub struct Programs {

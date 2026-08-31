@@ -259,6 +259,110 @@ mod tests {
         }
     }
 
+    /// Builds a router account the way the program writes it, at its own PDA.
+    fn router_account(val: u128, age: u64) -> (Pubkey, Vec<u8>) {
+        let creator = Pubkey::new_unique();
+        let nonce = 11u64;
+        let (key, bump) = Pubkey::find_program_address(
+            &[ROUTER_SEED, creator.as_ref(), &nonce.to_le_bytes()],
+            &VAL_CONSUMER_ROUTER_ID,
+        );
+        let router = uscribe_single_val_router::Router {
+            wat: [3u8; 32],
+            val,
+            age,
+            consumer_program: Pubkey::new_unique(),
+            consumer: Pubkey::new_unique(),
+            creator,
+            nonce,
+            bump,
+        };
+        (
+            key,
+            account_bytes(uscribe_single_val_router::Router::DISCRIMINATOR, &router),
+        )
+    }
+
+    /// `read` gives the value of a router account at its own PDA.
+    #[test]
+    fn read_accepts_a_router_at_its_own_pda() {
+        let (key, mut data) = router_account(42 * 10u128.pow(18), 1_784_620_000);
+        let mut lamports = 1u64;
+        let info = AccountInfo::new(
+            &key,
+            false,
+            false,
+            &mut lamports,
+            &mut data,
+            &VAL_CONSUMER_ROUTER_ID, false);
+        assert_eq!(
+            read(&info).unwrap(),
+            ValueAge { val: 42 * 10u128.pow(18), age: 1_784_620_000 }
+        );
+    }
+
+    /// A different program must not own the account.
+    #[test]
+    fn read_rejects_a_foreign_owner() {
+        let (key, mut data) = router_account(1, 2);
+        let mut lamports = 1u64;
+        let other = Pubkey::new_unique();
+        let info =
+            AccountInfo::new(&key, false, false, &mut lamports, &mut data, &other, false);
+        assert_eq!(read(&info), Err(ReadError::InvalidOwner));
+    }
+
+    /// The bytes can be correct while the address is not the PDA of the seeds
+    /// inside them. `read` refuses that account.
+    #[test]
+    fn read_rejects_an_address_that_is_not_the_pda() {
+        let (_, mut data) = router_account(1, 2);
+        let wrong = Pubkey::new_unique();
+        let mut lamports = 1u64;
+        let info = AccountInfo::new(
+            &wrong,
+            false,
+            false,
+            &mut lamports,
+            &mut data,
+            &VAL_CONSUMER_ROUTER_ID, false);
+        assert_eq!(read(&info), Err(ReadError::WrongRoute));
+    }
+
+    /// A router with no value gives `NoValue`, not a zero price.
+    #[test]
+    fn read_rejects_a_router_with_no_value() {
+        let (key, mut data) = router_account(0, 0);
+        let mut lamports = 1u64;
+        let info = AccountInfo::new(
+            &key,
+            false,
+            false,
+            &mut lamports,
+            &mut data,
+            &VAL_CONSUMER_ROUTER_ID, false);
+        assert_eq!(read(&info), Err(ReadError::NoValue));
+    }
+
+    /// `read_via_cpi` checks the program account before it makes the CPI.
+    #[test]
+    fn read_via_cpi_rejects_a_program_that_is_not_the_router() {
+        let not_router = Pubkey::new_unique();
+        let key = Pubkey::new_unique();
+        let (mut l1, mut l2) = (1u64, 1u64);
+        let (mut d1, mut d2) = (vec![], vec![]);
+        let program =
+            AccountInfo::new(&not_router, false, false, &mut l1, &mut d1, &not_router, true);
+        let router = AccountInfo::new(
+            &key,
+            false,
+            false,
+            &mut l2,
+            &mut d2,
+            &VAL_CONSUMER_ROUTER_ID, false);
+        assert_eq!(read_via_cpi(&program, &router), Err(ReadError::WrongProgram));
+    }
+
     #[test]
     fn router_discriminator_matches() {
         assert_eq!(uscribe_single_val_router::Router::DISCRIMINATOR, ROUTER_DISCRIMINATOR);

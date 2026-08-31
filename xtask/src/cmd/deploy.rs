@@ -29,28 +29,18 @@ fn parse_keys(list: &str) -> Result<Vec<Pubkey>> {
         .collect()
 }
 
-/// Validator addresses. Two in the same registry slot fail. The slot is
-/// `addr[0]`.
-fn parse_validators(inline: &Option<String>, file: &Option<String>) -> Result<Vec<[u8; 20]>> {
-    let hexes: Vec<String> = match (inline, file) {
-        (Some(list), _) => list
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect(),
-        (None, Some(path)) => {
-            let raw = std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
-            let parsed: serde_json::Value = serde_json::from_str(&raw)?;
-            parsed["validators"]
-                .as_array()
-                .context("expected a `validators` array")?
-                .iter()
-                .map(|v| v["address"].as_str().unwrap_or_default().to_string())
-                .collect()
-        }
-        (None, None) => bail!("pass --validators or --validators-file"),
-    };
+/// Validator addresses from a list with commas between. Two addresses in the
+/// same registry slot fail. The slot is `addr[0]`.
+fn parse_validators(list: &str) -> Result<Vec<[u8; 20]>> {
+    let hexes: Vec<String> = list
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    if hexes.is_empty() {
+        bail!("--validators is empty");
+    }
 
     let mut out = vec![];
     for h in &hexes {
@@ -83,20 +73,20 @@ fn decode_hex(s: &str) -> Result<Vec<u8>> {
 
 #[derive(Args)]
 pub struct MultisigArgs {
-    /// Comma-separated member pubkeys. The deployer is not added implicitly.
+    /// The member keys, with commas between. The deployer is not a member.
     #[arg(long, env = "MEMBERS")]
-    members: String,
-    /// Approvals required to execute.
-    #[arg(long, default_value_t = 1)]
-    threshold: u16,
-    /// Seconds between approval and execution.
-    #[arg(long, default_value_t = 0)]
-    time_lock: u32,
+    pub members: String,
+    /// The number of approvals an execution needs.
+    #[arg(long, env = "THRESHOLD", default_value_t = 1)]
+    pub threshold: u16,
+    /// The seconds between an approval and an execution.
+    #[arg(long, env = "TIME_LOCK", default_value_t = 0)]
+    pub time_lock: u32,
 }
 
 /// Makes a Squads multisig and prints its vault. Each role and each upgrade
 /// authority must point to that address.
-pub fn multisig(rpc: &Rpc, payer: &Keypair, args: MultisigArgs) -> Result<()> {
+pub fn multisig(rpc: &Rpc, payer: &Keypair, args: MultisigArgs) -> Result<Pubkey> {
     let members = parse_keys(&args.members)?;
     if members.is_empty() {
         bail!("--members must list at least one pubkey");
@@ -130,31 +120,28 @@ pub fn multisig(rpc: &Rpc, payer: &Keypair, args: MultisigArgs) -> Result<()> {
         args.time_lock
     ));
     println!("  multisig  {address}");
-    println!("  vault     {vault}   <- use this as owner / upgrade authority");
+    println!("  vault     {vault}   <- use this as owner and upgrade authority");
     println!("  createKey {}", create_key.pubkey());
-    Ok(())
+    Ok(vault)
 }
 
 // ── 2. the verifier ─────────────────────────────────────────────────────────
 
 #[derive(Args)]
 pub struct VerifierArgs {
-    /// Signature threshold for a valid poke.
+    /// The number of signatures a poke needs.
     #[arg(long, env = "BAR", default_value_t = 1)]
-    bar: u8,
-    /// Comma-separated 0x… 20-byte validator addresses.
+    pub bar: u8,
+    /// The validator addresses, 20 bytes each, in hex, with commas between.
     #[arg(long, env = "VALIDATORS")]
-    validators: Option<String>,
-    /// A JSON file of `{ "validators": [{ "address": "0x…" }] }`.
-    #[arg(long, env = "VALIDATORS_FILE")]
-    validators_file: Option<String>,
+    pub validators: String,
 }
 
 /// Calls `initialize` with the deployer as owner, then `lift`. Give the owner
 /// role to the vault after that, with `set-owner`.
 pub fn verifier(rpc: &Rpc, payer: &Keypair, args: VerifierArgs) -> Result<()> {
     let programs = Programs::load()?;
-    let validators = parse_validators(&args.validators, &args.validators_file)?;
+    let validators = parse_validators(&args.validators)?;
     let config = chain::verifier_config(&programs.verifier);
 
     if rpc.exists(&config) {
@@ -280,12 +267,12 @@ pub fn router(rpc: &Rpc, payer: &Keypair) -> Result<()> {
 
 #[derive(Args)]
 pub struct SetOwnerArgs {
-    /// verifier | consumer | router
+    /// One of: verifier, consumer, router.
     #[arg(long)]
-    program: String,
-    /// Usually a Squads vault.
+    pub program: String,
+    /// The new owner. Use a Squads vault.
     #[arg(long)]
-    new_owner: String,
+    pub new_owner: String,
 }
 
 /// Gives a program's owner role away. The current owner signs. This is a
@@ -333,10 +320,28 @@ pub fn set_owner(rpc: &Rpc, payer: &Keypair, args: SetOwnerArgs) -> Result<()> {
 
 // ── status ──────────────────────────────────────────────────────────────────
 
-/// Prints what is on chain and who holds each role. Run it after the
-/// runbook, and before you give the upgrade authority away.
-pub fn status(rpc: &Rpc) -> Result<()> {
+/// What `status` found. It prints this and returns it, thus a test can make
+/// assertions on the data a user reads.
+#[derive(Debug)]
+pub struct Status {
+    pub verifier_owner: Option<Pubkey>,
+    pub bar: Option<u8>,
+    pub consumer_owner: Option<Pubkey>,
+    pub router_owner: Option<Pubkey>,
+    pub upgrade_authorities: Vec<(String, Option<Pubkey>)>,
+}
+
+/// Prints what is on chain and who holds each role. Run it after the runbook,
+/// and before you give the upgrade authority away.
+pub fn status(rpc: &Rpc) -> Result<Status> {
     let programs = Programs::load()?;
+    let mut out = Status {
+        verifier_owner: None,
+        bar: None,
+        consumer_owner: None,
+        router_owner: None,
+        upgrade_authorities: vec![],
+    };
     println!("programs");
     for (name, id) in [
         ("verifier", programs.verifier),
@@ -344,9 +349,9 @@ pub fn status(rpc: &Rpc) -> Result<()> {
         ("router", programs.router),
     ] {
         let deployed = if rpc.exists(&id) { "deployed" } else { "MISSING" };
-        let authority = rpc::upgrade_authority(rpc, &id)
-            .map(|a| a.map_or("none (immutable)".to_string(), |k| k.to_string()))
-            .unwrap_or_else(|_| "unknown".to_string());
+        let found = rpc::upgrade_authority(rpc, &id).unwrap_or(None);
+        out.upgrade_authorities.push((name.to_string(), found));
+        let authority = found.map_or("none (immutable)".to_string(), |k| k.to_string());
         println!("  {name:<9} {id}  [{deployed}, upgrade authority {authority}]");
     }
 
@@ -357,6 +362,8 @@ pub fn status(rpc: &Rpc) -> Result<()> {
         // zero-copy layout: discriminator ++ validators[256][20] ++ owner ++ bar ++ bump
         let at = 8 + 256 * 20;
         let owner = Pubkey::try_from(&data[at..at + 32])?;
+        out.verifier_owner = Some(owner);
+        out.bar = Some(data[at + 32]);
         println!("  verifier owner      {owner}  (bar {})", data[at + 32]);
     } else {
         println!("  verifier            not initialized");
@@ -365,6 +372,7 @@ pub fn status(rpc: &Rpc) -> Result<()> {
     let factory = chain::val_factory(&programs.val);
     if rpc.exists(&factory) {
         let f: uscribe_single_val_consumer::Factory = rpc.fetch(&factory)?;
+        out.consumer_owner = Some(f.owner);
         println!("  consumer owner      {}", f.owner);
     } else {
         println!("  consumer factory    not initialized");
@@ -373,11 +381,12 @@ pub fn status(rpc: &Rpc) -> Result<()> {
     let router_factory = chain::router_factory(&programs.router);
     if rpc.exists(&router_factory) {
         let f: uscribe_single_val_router::Factory = rpc.fetch(&router_factory)?;
+        out.router_owner = Some(f.owner);
         println!("  router owner        {}", f.owner);
     } else {
         println!("  router factory      not initialized");
     }
-    Ok(())
+    Ok(out)
 }
 
 //------------------------------------------------------------------------------
