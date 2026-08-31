@@ -56,6 +56,38 @@ fn creators_have_independent_address_spaces() {
     );
 }
 
+/// No key can mint into another key's address space. The seeds hold the
+/// creator, thus the creator must sign.
+#[test]
+fn create_requires_the_creator_to_sign() {
+    let mut env = Env::bootstrapped();
+    let victim = Keypair::new().pubkey();
+    let outsider = env.outsider.insecure_clone();
+
+    let mut ix = Instruction {
+        program_id: uscribe_single_val_consumer::ID,
+        accounts: anchor_lang::ToAccountMetas::to_account_metas(
+            &uscribe_single_val_consumer::accounts::Create {
+                factory: val_factory(),
+                child: consumer_pda(&victim, 42),
+                creator: victim,
+                payer: outsider.pubkey(),
+                system_program: solana_sdk_ids::system_program::ID,
+            },
+            None,
+        ),
+        data: uscribe_single_val_consumer::instruction::Create {
+            name: "ETH/USD".into(),
+            nonce: 42,
+        }
+        .data(),
+    };
+    // Remove the creator's signature. The runtime refuses it, not a
+    // constraint.
+    ix.accounts[2].is_signer = false;
+    assert_err(env.send(ix, &[&outsider]), "AccountNotSigner");
+}
+
 /// A repeated nonce fails. It does not write over the account.
 #[test]
 fn a_nonce_cannot_be_reused() {

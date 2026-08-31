@@ -1,0 +1,54 @@
+# What each program is, and what it must hash to.
+#
+# `cargo xtask verify` builds each program in its image, then compares the
+# result with the hash here. A hash is the SHA-256 of the ELF, with the
+# trailing zeroes removed.
+#
+# After a change to the code, the build gives a new hash. Read it from the
+# output of `cargo xtask verify`, then put it here. This is on purpose: a
+# person decides what the record says, not a tool.
+
+[toolchain]
+rust = "1.97.1"
+agave = "4.1.1"
+platform_tools = "1.54"
+sbpf_arch = "v3"
+image = "uscribe-solana-verify:4.1.1"
+
+[[program]]
+name = "verifier"
+crate = "programs/verifier"
+artifact = "verifier.so"
+id = "HPFzGtBt6xw4hyKUXWLDJZe3ijbogAcFVVntGZmdhQtf"
+hash = "c6251bfff6658b58595ba8020a65b84570a54b2a6d11199a59f345af76ab737a"
+
+[[program]]
+name = "single_val_consumer"
+crate = "programs/uscribes/single_val/consumer"
+artifact = "uscribe_single_val_consumer.so"
+id = "8ZhqcHyKqBhwXCCYktVcoZLNSAfMFLv6Vw3rYoNKFs5P"
+hash = "704ee78927918d11ff041f19a0e52d2fc70747b1bf6d1983575e1b1f54a1b9d2"
+
+[[program]]
+name = "single_val_router"
+crate = "programs/uscribes/single_val/router"
+artifact = "uscribe_single_val_router.so"
+id = "8wNEW9tmwNZ3tAtGBh7edZfkpWAXQBpU7xWinh7jVN2K"
+hash = "ec12f20de59a71594ea2e9e05bed03e0f686f7a825b2d96507ca6194b8a4e573"
+
+# A program somebody else wrote, which this system depends on. `verify` gets
+# its bytes from its own image, not from `target/deploy`.
+[[external]]
+name = "squads_multisig"
+id = "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf"
+repo = "https://github.com/Squads-Protocol/v4"
+rev = "3742e5521a3e833f24a4c6bc024dd1aa5385d010"
+dockerfile = "verify/squads/Dockerfile"
+artifact = "squads_multisig_program.so"
+hash = "5bdb733d10c170fbe08912d258bca0bd15dc52ae4919b7db162f44fa0608516b"
+# Note: this is what the source at `rev` builds to in the image above. The
+# bytes on chain hash to
+# d48660833989ecea3145ff726164fe640bd90696f03ce00dfd0cda258cbf2fac, which is
+# a different value. OtterSec's registry reports the same difference, thus the
+# deployed program does not come from a plain `anchor build` of that commit.
+# The program is frozen: it has no upgrade authority, thus it cannot change.

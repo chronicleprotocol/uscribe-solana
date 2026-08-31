@@ -6,13 +6,14 @@ use anchor_lang::{InstructionData, ToAccountMetas};
 use anyhow::{bail, Result};
 use clap::Args as ClapArgs;
 use solana_sdk::instruction::Instruction;
+use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::{Keypair, Signer};
 use solana_sdk_ids::system_program;
 use uscribe_val_reader::parse;
 
-use super::{ok, Programs};
+use super::{deploy, ok, Programs};
 use crate::chain;
-use crate::rpc::{self, Rpc};
+use crate::rpc::Rpc;
 
 #[derive(ClapArgs)]
 pub struct Args {
@@ -26,6 +27,11 @@ pub struct Args {
     price: u128,
 }
 
+/// Bytes as lower-case hex.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 macro_rules! check {
     ($cond:expr, $($arg:tt)*) => {
         if $cond { ok(&format!($($arg)*)) } else { bail!("ASSERT FAILED: {}", format!($($arg)*)) }
@@ -35,6 +41,7 @@ macro_rules! check {
 pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     let programs = Programs::load()?;
     let verifier_config = chain::verifier_config(&programs.verifier);
+
     let expected_val = args.price * 10u128.pow(18);
 
     println!("Programs:");
@@ -49,99 +56,78 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
         rpc.airdrop(&key.pubkey(), 5.0)?;
     }
 
-    // ══ 1. bootstrap ════════════════════════════════════════════════════════
-    println!("\n[1] Initializing programs…");
-    rpc.send(
-        &[Instruction {
-            program_id: programs.verifier,
-            accounts: verifier::accounts::Initialize {
-                config: verifier_config,
-                payer: deployer.pubkey(),
-                program: programs.verifier,
-                program_data: rpc::program_data_address(&programs.verifier),
-                system_program: system_program::ID,
-            }
-            .to_account_metas(None),
-            data: verifier::instruction::Initialize {
-                owner: deployer.pubkey(),
-                bar: args.bar,
-            }
-            .data(),
-        }],
-        deployer,
-        &[],
-    )?;
-    ok(&format!("verifier.initialize (bar = {})", args.bar));
+    // ══ 1. the runbook: multisig, init, hand over, status ═══════════════════
+    //
+    // These are the same functions `cargo xtask` runs for a real deployment.
+    // The test calls them, thus the runbook itself is under test.
+    println!("\n[1] Running the deployment steps…");
 
-    rpc.send(
-        &[Instruction {
-            program_id: programs.val,
-            accounts: uscribe_single_val_consumer::accounts::InitFactory {
-                factory: chain::val_factory(&programs.val),
-                verifier_program: programs.verifier,
-                verifier_config,
-                router_program: programs.router,
-                payer: deployer.pubkey(),
-                program: programs.val,
-                program_data: rpc::program_data_address(&programs.val),
-                verifier_program_data: rpc::program_data_address(&programs.verifier),
-                system_program: system_program::ID,
-            }
-            .to_account_metas(None),
-            data: uscribe_single_val_consumer::instruction::InitFactory {
-                owner: owner.pubkey(),
-            }
-            .data(),
-        }],
+    // Step 3 of the runbook. The validator has Squads v4 from mainnet.
+    let members: Vec<String> = (0..3).map(|_| Keypair::new().pubkey().to_string()).collect();
+    let vault = deploy::multisig(
+        rpc,
         deployer,
-        &[],
+        deploy::MultisigArgs {
+            members: members.join(","),
+            threshold: 2,
+            time_lock: 0,
+        },
     )?;
-    ok("val.init_factory (owner governs; minting is permissionless)");
+    check!(vault != Pubkey::default(), "deploy-multisig made a vault");
 
-    rpc.send(
-        &[Instruction {
-            program_id: programs.router,
-            accounts: uscribe_single_val_router::accounts::InitFactory {
-                factory: chain::router_factory(&programs.router),
-                payer: deployer.pubkey(),
-                program: programs.router,
-                program_data: rpc::program_data_address(&programs.router),
-                system_program: system_program::ID,
-            }
-            .to_account_metas(None),
-            data: uscribe_single_val_router::instruction::InitFactory {
-                owner: owner.pubkey(),
-            }
-            .data(),
-        }],
-        deployer,
-        &[],
-    )?;
-    ok("router.init_factory (owner governs; minting is permissionless)");
-
-    // ══ 2. lift a validator ═════════════════════════════════════════════════
-    println!("\n[2] Lifting a validator…");
+    // Steps 5, 6 and 7. Each one makes the deployer the first owner.
     let validators = chain::gen_validators(args.bar as usize);
-    rpc.send(
-        &[Instruction {
-            program_id: programs.verifier,
-            accounts: verifier::accounts::OwnerOnly {
-                config: verifier_config,
-                authority: deployer.pubkey(),
-            }
-            .to_account_metas(None),
-            data: verifier::instruction::Lift {
-                validators: validators.iter().map(|v| v.addr).collect(),
-            }
-            .data(),
-        }],
+    let addresses: Vec<String> = validators
+        .iter()
+        .map(|v| format!("0x{}", hex(&v.addr)))
+        .collect();
+    deploy::verifier(
+        rpc,
         deployer,
-        &[],
+        deploy::VerifierArgs {
+            bar: args.bar,
+            validators: addresses.join(","),
+        },
     )?;
-    ok(&format!("{} validator(s) lifted", validators.len()));
+    deploy::consumer(rpc, deployer)?;
+    deploy::router(rpc, deployer)?;
+    ok("init-verifier, init-consumer and init-router");
 
-    // ══ 3. consumer + router ═════════════════════════════════════════════════════
-    println!("\n[3] Creating a consumer and its router…");
+    // Step 8. The owner role goes to a key this test can sign with. A real
+    // deployment gives it to the vault above.
+    for program in ["verifier", "consumer", "router"] {
+        deploy::set_owner(
+            rpc,
+            deployer,
+            deploy::SetOwnerArgs {
+                program: program.to_string(),
+                new_owner: owner.pubkey().to_string(),
+            },
+        )?;
+    }
+    ok("set-owner moved all three roles");
+
+    // Step 10.
+    println!();
+    let status = deploy::status(rpc)?;
+    check!(status.bar == Some(args.bar), "status reports bar = {}", args.bar);
+    check!(
+        status.verifier_owner == Some(owner.pubkey())
+            && status.consumer_owner == Some(owner.pubkey())
+            && status.router_owner == Some(owner.pubkey()),
+        "status reports the new owner for all three programs"
+    );
+    check!(
+        status.upgrade_authorities.len() == 3
+            && status
+                .upgrade_authorities
+                .iter()
+                .all(|(_, a)| *a == Some(deployer.pubkey())),
+        "status reports the deployer as each upgrade authority"
+    );
+
+    // ══ 2. consumer + router ═════════════════════════════════════════════════════
+    println!("\n[2] Creating a consumer and its router…");
     let wat = chain::wat_of(&args.consumer_name);
     let wat2 = chain::wat_of("BTC/USD");
     // An address lives in the creator's own space. Thus it is known before
@@ -227,8 +213,8 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
         args.consumer_name
     );
 
-    // ══ 4. poke ═════════════════════════════════════════════════════════════
-    println!("\n[4] Poking the consumer…");
+    // ══ 3. poke ═════════════════════════════════════════════════════════════
+    println!("\n[3] Poking the consumer…");
     let age = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs();
@@ -260,8 +246,8 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
         "the consumer holds the verifier it was bound to (program and config)"
     );
 
-    // ══ 5. read ═════════════════════════════════════════════════════════════
-    println!("\n[5] Reading the consumer…");
+    // ══ 4. read ═════════════════════════════════════════════════════════════
+    println!("\n[4] Reading the consumer…");
     let router_data = rpc.account_data(&router)?;
     let parsed =
         parse::router(&router_data, &programs.router).map_err(|e| anyhow::anyhow!("{e:?}"))?;
@@ -271,8 +257,8 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     );
     check!(parsed.consumer == store, "the router resolves to the minted consumer");
 
-    // ══ 6. offboard / onboard ═══════════════════════════════════════════════
-    println!("\n[6] Offboarding and re-onboarding BTC/USD…");
+    // ══ 5. offboard and onboard ═══════════════════════════════════════════════
+    println!("\n[5] Retiring and reviving BTC/USD…");
     let payload2 = chain::encode_poke_data(age, expected_val);
     let digest2 = chain::digest_of(&wat2, &payload2, &proof_uri);
     let sigs2: Vec<_> = validators.iter().map(|v| v.sign(&digest2)).collect();
@@ -341,8 +327,8 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
         "the consumer accepts pokes again"
     );
 
-    // ══ 7. the mirror ═══════════════════════════════════════════════════════
-    println!("\n[7] Checking that the router follows the consumer…");
+    // ══ 6. the router follows ═══════════════════════════════════════════════════════
+    println!("\n[6] Checking that the router follows the consumer…");
     let mirrored: uscribe_single_val_router::Router = rpc.fetch(&router)?;
     check!(
         mirrored.val == expected_val && mirrored.age == age,
