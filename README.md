@@ -10,6 +10,7 @@ The `verifier` program after validating an oracle update forwards the update to 
 
 The existing (val,age) `consumer` is also paired with a `router` which is the contract that should be read by the client. The `router` has a the `consumer` it reads from set in config, with this value being updatable by an owner. The `consumer` implementation also has its respective `router` stored and when poked it will call `pull` on the router such that the `router` and `consumer` are always in-sync. This mechanism allows for two consumers to be poked in parallel, representing the current and upgraded data model for testing. Once required the `router` can be pointed at the new `consumer` without any changes required by those reading from the `router` as an oracle. Since the `router` always stores the current (val,age) pair itself, a reader of the oracle only needs to reference the `router` in a transaction that reads the oracle and so requires no awareness of the current `consumer`.
 
+
 ## SDK (Reading Oracles)
 
 The SDK provides two methods for reading:
@@ -17,6 +18,8 @@ The SDK provides two methods for reading:
 - Non CPI: reads the router account directly. It returns the copied val/age pair. It gives an error if the router holds no value.
 
 - CPI: calls the router's `read_with_age`. Use this if you prefer the router to do the checks.
+
+See [sdk/Integration.md](sdk/Integration.md) for docs on SDK usage. 
 
 ## Governance
 

@@ -54,16 +54,22 @@ const AGE_OFFSET: usize = 56;
 const PREFIX_END: usize = 64;
 
 // Router layout: <val/age prefix> ++ consumer_program ++ consumer ++ creator
-// ++ nonce ++ bump.
+// ++ nonce ++ bump ++ decimals ++ name.
+//
+// `name` is a Borsh string: four bytes of length, then the bytes. It comes
+// last, thus a change to its length moves nothing before it.
 const ROUTER_PROGRAM: usize = 64;
 const ROUTER_CONSUMER: usize = 96;
 const ROUTER_CREATOR: usize = 128;
 const ROUTER_NONCE: usize = 160;
 const ROUTER_BUMP: usize = 168;
-const ROUTER_FIXED_END: usize = 169;
+const ROUTER_DECIMALS: usize = 169;
+const ROUTER_NAME_LEN: usize = 170;
+const ROUTER_FIXED_END: usize = 174;
 
-/// Each value is 18-decimal fixed point. The router sets this. Thus it is a
-/// property of the interface, not of one consumer.
+/// Each value is 18-decimal fixed point. The router keeps the same number in
+/// its account, thus a client that cannot read this constant can still see
+/// the scale.
 pub const VAL_DECIMALS: u8 = 18;
 
 /// A consumer's latest `(val, age)`.
@@ -152,7 +158,7 @@ pub mod parse {
     use super::*;
 
     /// A router: the copied value, and the consumer behind it.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct Router {
         pub wat: [u8; 32],
         pub val: u128,
@@ -162,6 +168,10 @@ pub mod parse {
         pub creator: Pubkey,
         pub nonce: u64,
         pub bump: u8,
+        /// The decimal places of `val`.
+        pub decimals: u8,
+        /// The pair name, for example `ETH/USD`.
+        pub name: String,
     }
 
     /// Parses a router account. It checks the owner and the discriminator.
@@ -183,6 +193,18 @@ pub mod parse {
             creator: Pubkey::new_from_array(data[ROUTER_CREATOR..ROUTER_NONCE].try_into().unwrap()),
             nonce: u64::from_le_bytes(data[ROUTER_NONCE..ROUTER_BUMP].try_into().unwrap()),
             bump: data[ROUTER_BUMP],
+            decimals: data[ROUTER_DECIMALS],
+            name: {
+                let len = u32::from_le_bytes(
+                    data[ROUTER_NAME_LEN..ROUTER_FIXED_END].try_into().unwrap(),
+                ) as usize;
+                let end = ROUTER_FIXED_END
+                    .checked_add(len)
+                    .filter(|e| *e <= data.len())
+                    .ok_or(ReadError::InvalidRoute)?;
+                String::from_utf8(data[ROUTER_FIXED_END..end].to_vec())
+                    .map_err(|_| ReadError::InvalidRoute)?
+            },
         })
     }
 
@@ -256,6 +278,8 @@ mod tests {
             creator: Pubkey::new_unique(),
             nonce: 5,
             bump: 254,
+            decimals: 18,
+            name: "ETH/USD".into(),
         }
     }
 
@@ -276,6 +300,8 @@ mod tests {
             creator,
             nonce,
             bump,
+            decimals: 18,
+            name: "ETH/USD".into(),
         };
         (
             key,
@@ -409,7 +435,8 @@ mod tests {
     fn router_layout_matches() {
         let router = a_router();
         let data = account_bytes(uscribe_single_val_router::Router::DISCRIMINATOR, &router);
-        assert_eq!(data.len(), ROUTER_FIXED_END);
+        // The name comes last, thus the account is longer by its bytes.
+        assert_eq!(data.len(), ROUTER_FIXED_END + router.name.len());
         let parsed = parse::router(&data, &VAL_CONSUMER_ROUTER_ID).unwrap();
         assert_eq!(parsed.wat, router.wat);
         assert_eq!(parsed.val, router.val);
@@ -419,6 +446,20 @@ mod tests {
         assert_eq!(parsed.creator, router.creator);
         assert_eq!(parsed.nonce, router.nonce);
         assert_eq!(parsed.bump, router.bump);
+        assert_eq!(parsed.decimals, router.decimals);
+        assert_eq!(parsed.name, router.name);
+    }
+
+    /// A reader that holds the router account alone can still say which pair
+    /// it is, and at what scale. `wat` is a hash, thus it cannot give this.
+    #[test]
+    fn a_router_names_its_pair() {
+        let mut router = a_router();
+        router.name = "BTC/USD".into();
+        let data = account_bytes(uscribe_single_val_router::Router::DISCRIMINATOR, &router);
+        let parsed = parse::router(&data, &VAL_CONSUMER_ROUTER_ID).unwrap();
+        assert_eq!(parsed.name, "BTC/USD");
+        assert_eq!(parsed.decimals, VAL_DECIMALS);
     }
 
     /// A router and a consumer store expose the same `wat ++ val ++ age`
@@ -506,6 +547,8 @@ mod proptests {
             creator: Pubkey::new_unique(),
             nonce: 7,
             bump: 254,
+            decimals: 18,
+            name: "ETH/USD".into(),
         };
         let mut data = uscribe_single_val_router::Router::DISCRIMINATOR.to_vec();
         router.serialize(&mut data).unwrap();
@@ -560,6 +603,8 @@ mod proptests {
                 creator: Pubkey::new_unique(),
                 nonce,
                 bump,
+                decimals: 18,
+                name: "ETH/USD".into(),
             };
             let mut data = uscribe_single_val_router::Router::DISCRIMINATOR.to_vec();
             router.serialize(&mut data).unwrap();

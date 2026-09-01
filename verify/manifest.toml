@@ -34,7 +34,7 @@ name = "single_val_router"
 crate = "programs/uscribes/single_val/router"
 artifact = "uscribe_single_val_router.so"
 id = "8wNEW9tmwNZ3tAtGBh7edZfkpWAXQBpU7xWinh7jVN2K"
-hash = "ec12f20de59a71594ea2e9e05bed03e0f686f7a825b2d96507ca6194b8a4e573"
+hash = "ba0089474a524a5bbc5deb289e3442ef2e55bf137f3407a499e0bb6f52ea1885"
 
 # A program somebody else wrote, which this system depends on. `verify` gets
 # its bytes from its own image, not from `target/deploy`.

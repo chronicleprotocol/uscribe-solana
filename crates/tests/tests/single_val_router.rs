@@ -43,10 +43,10 @@ fn a_nonce_cannot_be_reused() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let payer = env.payer.insecure_clone();
-    env.create_router_as(&payer, consumer.wat, uscribe_single_val_consumer::ID, consumer.address, 7)
+    env.create_router_as(&payer, &consumer.name, uscribe_single_val_consumer::ID, consumer.address, 7)
         .unwrap();
     assert!(env
-        .create_router_as(&payer, consumer.wat, uscribe_single_val_consumer::ID, consumer.address, 7)
+        .create_router_as(&payer, &consumer.name, uscribe_single_val_consumer::ID, consumer.address, 7)
         .is_err());
 }
 
@@ -70,7 +70,7 @@ fn create_requires_the_creator_to_sign() {
             system_program: system_program::ID,
         }
         .to_account_metas(None),
-        data: uscribe_single_val_router::instruction::Create { wat: consumer.wat, nonce: 42 }.data(),
+        data: uscribe_single_val_router::instruction::Create { name: consumer.name.clone(), nonce: 42 }.data(),
     };
     // Remove the creator's signature. The runtime refuses it, not a
     // constraint.
@@ -86,7 +86,7 @@ fn create_rejects_store_not_owned_by_consumer_program() {
     // The outsider's account is system-owned, not the val consumer's.
     let outsider_key = env.outsider.pubkey();
     assert_err(
-        env.create_router_as(&owner, consumer.wat, uscribe_single_val_consumer::ID, outsider_key, 0),
+        env.create_router_as(&owner, &consumer.name, uscribe_single_val_consumer::ID, outsider_key, 0),
         "ConstraintOwner",
     );
 }
@@ -98,7 +98,7 @@ fn create_rejects_non_executable_consumer_program() {
     let owner = env.factory_owner.insecure_clone();
     let outsider_key = env.outsider.pubkey();
     assert_err(
-        env.create_router_as(&owner, consumer.wat, outsider_key, consumer.address, 0),
+        env.create_router_as(&owner, &consumer.name, outsider_key, consumer.address, 0),
         "ConstraintExecutable",
     );
 }
@@ -109,7 +109,7 @@ fn create_is_owner_gated() {
     let consumer = env.create_consumer("ETH/USD");
     let outsider = env.outsider.insecure_clone();
     // Anyone can mint a router. A stranger can do it and pay the rent.
-    env.create_router_as(&outsider, consumer.wat, uscribe_single_val_consumer::ID, consumer.address, 0)
+    env.create_router_as(&outsider, &consumer.name, uscribe_single_val_consumer::ID, consumer.address, 0)
         .unwrap();
 }
 
@@ -320,7 +320,7 @@ fn init_router_is_owner_gated_against_frontrunning() {
     let outsider = env.outsider.insecure_clone();
     env.create_router_as(
         &outsider,
-        wat_of("TOTALLY/DIFFERENT"),
+        "TOTALLY/DIFFERENT",
         uscribe_single_val_consumer::ID,
         consumer.address,
         0,
