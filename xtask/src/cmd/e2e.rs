@@ -176,7 +176,11 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
-            data: uscribe_single_val_router::instruction::Create { wat, nonce: 0 }.data(),
+            data: uscribe_single_val_router::instruction::Create {
+                name: args.consumer_name.clone(),
+                nonce: 0,
+            }
+            .data(),
         }],
         &anyone,
         &[],
@@ -211,6 +215,10 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
         router_account.consumer_program == programs.val && router_account.consumer == store,
         "the router points to {}",
         args.consumer_name
+    );
+    check!(
+        router_account.name == args.consumer_name && router_account.decimals == 18,
+        "the router names its pair and its scale, thus one account is enough"
     );
 
     // ══ 3. poke ═════════════════════════════════════════════════════════════

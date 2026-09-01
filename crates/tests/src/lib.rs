@@ -176,6 +176,7 @@ fn router_metas(router: Option<Pubkey>) -> Vec<solana_sdk::instruction::AccountM
 
 /// A handle to a consumer. A test needs it to poke and to read.
 pub struct Consumer {
+    pub name: String,
     pub wat: [u8; 32],
     pub creator: Pubkey,
     pub nonce: u64,
@@ -643,6 +644,7 @@ impl Env {
         let nonce = self.next_nonce();
         self.create_consumer_as(creator, name, nonce).unwrap();
         Consumer {
+            name: name.to_string(),
             wat: wat_of(name),
             creator: creator.pubkey(),
             nonce,
@@ -818,7 +820,7 @@ impl Env {
     pub fn create_router_as(
         &mut self,
         creator: &Keypair,
-        wat: [u8; 32],
+        name: &str,
         consumer_program: Pubkey,
         consumer: Pubkey,
         nonce: u64,
@@ -835,7 +837,11 @@ impl Env {
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
-            data: uscribe_single_val_router::instruction::Create { wat, nonce }.data(),
+            data: uscribe_single_val_router::instruction::Create {
+                name: name.to_string(),
+                nonce,
+            }
+            .data(),
         };
         let c = creator.insecure_clone();
         self.send(ix, &[&c])
@@ -849,8 +855,14 @@ impl Env {
 
     pub fn create_router_for(&mut self, creator: &Keypair, consumer: &Consumer) -> Pubkey {
         let nonce = self.next_nonce();
-        self.create_router_as(creator, consumer.wat, uscribe_single_val_consumer::ID, consumer.address, nonce)
-            .unwrap();
+        self.create_router_as(
+            creator,
+            &consumer.name,
+            uscribe_single_val_consumer::ID,
+            consumer.address,
+            nonce,
+        )
+        .unwrap();
         router_pda(&creator.pubkey(), nonce)
     }
 

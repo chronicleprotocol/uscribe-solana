@@ -1,6 +1,7 @@
 #![allow(deprecated)] // anchor-lang 0.31 #[program] macro uses AccountInfo::realloc
 
 use anchor_lang::prelude::*;
+use solana_program::keccak;
 use solana_program::program::set_return_data;
 
 declare_id!("8wNEW9tmwNZ3tAtGBh7edZfkpWAXQBpU7xWinh7jVN2K");
@@ -57,19 +58,25 @@ pub mod uscribe_single_val_router {
     /// creator. Thus no other key can take the address, and no shared counter
     /// puts mints in sequence.
     ///
-    /// `wat`:   The consumer identifier, `keccak256(name)`.
+    /// `name`:  The pair name, for example `ETH/USD`. 128 bytes at most.
+    ///          The `wat` comes from it, thus the two cannot disagree.
     /// `nonce`: The creator's salt. It keeps their routers apart.
-    pub fn create(ctx: Context<Create>, wat: [u8; 32], nonce: u64) -> Result<()> {
+    pub fn create(ctx: Context<Create>, name: String, nonce: u64) -> Result<()> {
+        require!(!name.is_empty() && name.len() <= MAX_NAME, RouterError::BadName);
+        let wat = keccak::hash(name.as_bytes()).to_bytes();
         let creator = ctx.accounts.creator.key();
         let router = &mut ctx.accounts.router;
         router.creator = creator;
         router.nonce = nonce;
         router.wat = wat;
+        router.decimals = Router::DECIMALS;
+        router.name = name.clone();
         router.consumer_program = ctx.accounts.consumer_program.key();
         router.consumer = ctx.accounts.consumer.key();
         router.bump = ctx.bumps.router;
         emit!(Created {
             wat,
+            name,
             consumer_program: router.consumer_program,
             consumer: router.consumer,
             router: router.key(),
@@ -186,7 +193,18 @@ pub struct Router {
     /// The creator's salt. It lets one creator make many routers.
     pub nonce: u64,
     pub bump: u8,
+    /// The decimal places of `val`. Always [`Router::DECIMALS`]. It is here,
+    /// and not only a constant, so a client that reads the account alone can
+    /// see the scale.
+    pub decimals: u8,
+    /// The pair name, for example `ETH/USD`. A reader cannot get it back from
+    /// `wat`, because `wat` is a hash. Thus the name is here as well.
+    #[max_len(MAX_NAME)]
+    pub name: String,
 }
+
+/// The largest pair name.
+pub const MAX_NAME: usize = 128;
 
 /// The val/age ABI. A consumer account starts with the 8-byte discriminator,
 /// then `wat`, then `val`, then `age`. The router reads the last two here.
@@ -238,7 +256,7 @@ pub struct SetOwner<'info> {
 }
 
 #[derive(Accounts)]
-#[instruction(wat: [u8; 32], nonce: u64)]
+#[instruction(name: String, nonce: u64)]
 pub struct Create<'info> {
     #[account(seeds = [Factory::SEED], bump = factory.bump)]
     pub factory: Account<'info, Factory>,
@@ -332,6 +350,7 @@ pub struct OwnerUpdated {
 #[event]
 pub struct Created {
     pub wat: [u8; 32],
+    pub name: String,
     pub consumer_program: Pubkey,
     pub consumer: Pubkey,
     pub router: Pubkey,
@@ -367,4 +386,6 @@ pub enum RouterError {
     NoValue,
     #[msg("Account is too small to hold a val/age prefix")]
     NotValAgeConsumer,
+    #[msg("Router name is empty or too long")]
+    BadName,
 }
