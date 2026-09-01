@@ -10,7 +10,7 @@ use anchor_lang::solana_program::instruction::{AccountMeta, Instruction};
 use anchor_lang::solana_program::program::invoke;
 use consumer_interface::PokeArgs;
 
-declare_id!("8ZhqcHyKqBhwXCCYktVcoZLNSAfMFLv6Vw3rYoNKFs5P");
+declare_id!("12GQBmek8oyDSCcQdA9RvdtbSeT2AvjuR4WzFohiNhJe");
 
 /// Anchor discriminator of the router's `pull`: `sha256("global:pull")[..8]`.
 /// A test compares it with the router crate.
@@ -186,8 +186,9 @@ pub mod uscribe_single_val_consumer {
 
     /// Takes a poke that the verifier checked.
     ///
-    /// `payload` is uScribe's `abi.encode(PokeData { uint48 age, uint128 val })`.
-    /// That is two 32-byte words with padding on the left. The program keeps
+    /// `payload` is either uScribe's 64-byte
+    /// `abi.encode(PokeData { uint48 age, uint128 val })` or the snooper API's
+    /// tight `uint128_be(val) || uint32_be(age)` encoding. The program keeps
     /// `val` as it is, at [`Consumer::DECIMALS`]. Each `age` must be larger
     /// than the last.
     ///
@@ -196,18 +197,28 @@ pub mod uscribe_single_val_consumer {
         // Borsh writes a struct as its fields in sequence. Thus this shared
         // struct has the same bytes as separate arguments.
         let PokeArgs { wat, payload, proof_uri } = args;
-        require!(payload.len() == 64, ValError::BadPayload);
         require!(proof_uri.len() <= MAX_PROOF_URI, ValError::ProofUriTooLong);
 
-        // Word 0: uint48 age. The padding must be zero, as abi.decode needs.
-        require!(payload[..26] == [0u8; 26], ValError::BadPayload);
-        let mut age_be = [0u8; 8];
-        age_be[2..].copy_from_slice(&payload[26..32]);
-        let age = u64::from_be_bytes(age_be);
+        let (age, val) = match payload.len() {
+            64 => {
+                // Word 0: uint48 age. The padding must be zero, as abi.decode needs.
+                require!(payload[..26] == [0u8; 26], ValError::BadPayload);
+                let mut age_be = [0u8; 8];
+                age_be[2..].copy_from_slice(&payload[26..32]);
+                let age = u64::from_be_bytes(age_be);
 
-        // Word 1: uint128 val.
-        require!(payload[32..48] == [0u8; 16], ValError::BadPayload);
-        let val = u128::from_be_bytes(payload[48..].try_into().unwrap());
+                // Word 1: uint128 val.
+                require!(payload[32..48] == [0u8; 16], ValError::BadPayload);
+                let val = u128::from_be_bytes(payload[48..].try_into().unwrap());
+                (age, val)
+            }
+            20 => {
+                let val = u128::from_be_bytes(payload[..16].try_into().unwrap());
+                let age = u32::from_be_bytes(payload[16..].try_into().unwrap()) as u64;
+                (age, val)
+            }
+            _ => return err!(ValError::BadPayload),
+        };
 
         let consumer = &mut ctx.accounts.consumer;
 
@@ -568,7 +579,7 @@ pub struct Onboarded {
 
 #[error_code]
 pub enum ValError {
-    #[msg("Payload is not an abi-encoded PokeData(uint48 age, uint128 val)")]
+    #[msg("Payload is neither an abi-encoded PokeData nor a tight snooper payload")]
     BadPayload,
     #[msg("Caller is not the verifier this consumer trusts")]
     NotVerifier,

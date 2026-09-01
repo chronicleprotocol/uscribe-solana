@@ -143,6 +143,27 @@ fn poke() {
 }
 
 #[test]
+fn poke_accepts_snooper_payload() {
+    let mut env = Env::bootstrapped();
+    let consumer = env.create_consumer("ETH/USD");
+    let age = u32::try_from(env.next_age()).unwrap();
+    let val = 3000 * E18;
+    let payload = encode_poke_data_tight(age, val);
+    env.poke_with(
+        &consumer,
+        PokeArgs {
+            payload: Some(payload),
+            ..PokeArgs::new(u64::from(age), val)
+        },
+    )
+    .unwrap();
+
+    let stored = env.consumer_state(&consumer);
+    assert_eq!(stored.val, val);
+    assert_eq!(stored.age, u64::from(age));
+}
+
+#[test]
 fn poke_rejects_non_increasing_age() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");

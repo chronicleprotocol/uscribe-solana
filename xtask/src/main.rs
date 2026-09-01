@@ -19,6 +19,9 @@
 //! cargo xtask set-upgrade-authority --new-authority <VAULT>
 //! cargo xtask status
 //! cargo xtask verify             # a repeatable build, then compare
+//!
+//! # integration
+//! cargo xtask integration        # validators and poke data from snooper API
 //! ```
 //! 
 use anyhow::Result;
@@ -86,6 +89,8 @@ enum Command {
     Status,
     /// Smoke test against a running validator: create, poke, read, offboard.
     E2e(cmd::e2e::Args),
+    /// Smoke test using validators and signed poke data from the snooper API.
+    Integration(cmd::integration::Args),
     /// Read a consumer through its router. No program call is necessary.
     Read(cmd::read::Args),
 
@@ -124,6 +129,7 @@ fn main() -> Result<()> {
         Command::SetOwner(args) => cmd::deploy::set_owner(&rpc, &payer, args),
         Command::Status => cmd::deploy::status(&rpc).map(|_| ()),
         Command::E2e(args) => cmd::e2e::run(&rpc, &payer, args),
+        Command::Integration(args) => cmd::integration::run(&rpc, &payer, args),
         Command::Read(args) => cmd::read::run(&rpc, args),
         Command::Build
         | Command::Test { .. }

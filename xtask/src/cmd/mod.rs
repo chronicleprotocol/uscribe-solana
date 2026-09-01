@@ -1,5 +1,6 @@
 pub mod deploy;
 pub mod e2e;
+pub mod integration;
 pub mod read;
 pub mod verify;
 
