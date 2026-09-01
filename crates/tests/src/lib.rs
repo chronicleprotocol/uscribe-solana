@@ -100,6 +100,14 @@ pub fn encode_poke_data(age: u64, val: u128) -> Vec<u8> {
     out
 }
 
+/// Snooper's tight `uint128_be(val) || uint32_be(age)` payload.
+pub fn encode_poke_data_tight(age: u32, val: u128) -> Vec<u8> {
+    let mut out = vec![0u8; 20];
+    out[..16].copy_from_slice(&val.to_be_bytes());
+    out[16..].copy_from_slice(&age.to_be_bytes());
+    out
+}
+
 pub fn digest_of(wat: &[u8; 32], payload: &[u8], proof_uri: &str) -> [u8; 32] {
     verifier::crypto::chronicle_signed_message(
         &verifier::crypto::SCHEME_ECDSA,

@@ -45,13 +45,14 @@ proptest! {
         prop_assert_eq!(env.fetch::<uscribe_single_val_consumer::Consumer>(&consumer.address).age, first + 1 + delta);
     }
 
-    /// The payload must be 64 abi-encoded bytes. Any other length fails.
+    /// The payload must use either the 64-byte ABI encoding or snooper's
+    /// 20-byte tight encoding. Any other length fails.
     #[test]
     fn malformed_payloads_are_rejected(
         len in 0usize..80,
         bytes in prop::collection::vec(any::<u8>(), 80),
     ) {
-        prop_assume!(len != 64);
+        prop_assume!(len != 64 && len != 20);
         let mut env = Env::bootstrapped();
         let consumer = env.create_consumer("ETH/USD");
         let age = env.next_age();

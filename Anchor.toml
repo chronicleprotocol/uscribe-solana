@@ -1,13 +1,14 @@
 [toolchain]
+solana_version = "4.2.1"
 
 [features]
 resolution = true
 skip-lint = false
 
 [programs.localnet]
-uscribe_single_val_consumer = "8ZhqcHyKqBhwXCCYktVcoZLNSAfMFLv6Vw3rYoNKFs5P"
-uscribe_single_val_router = "8wNEW9tmwNZ3tAtGBh7edZfkpWAXQBpU7xWinh7jVN2K"
-verifier = "HPFzGtBt6xw4hyKUXWLDJZe3ijbogAcFVVntGZmdhQtf"
+uscribe_single_val_consumer = "12GQBmek8oyDSCcQdA9RvdtbSeT2AvjuR4WzFohiNhJe"
+uscribe_single_val_router = "3pjNHmz4ZuxVAU51K5EFy3g2Mb4M5XbxCMdATg7akTrS"
+verifier = "9cUeXZZtPicgqMUBmhcBF24FKnmzZ8Ai8K5nkMNBNGNR"
 
 [registry]
 url = "https://api.apr.dev"
