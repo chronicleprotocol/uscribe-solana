@@ -19,7 +19,7 @@ image = "uscribe-solana-verify:4.1.1"
 name = "verifier"
 crate = "programs/verifier"
 artifact = "verifier.so"
-id = "9cUeXZZtPicgqMUBmhcBF24FKnmzZ8Ai8K5nkMNBNGNR"
+id = "HPFzGtBt6xw4hyKUXWLDJZe3ijbogAcFVVntGZmdhQtf"
 hash = "52ce82fc59d2ed4e6c3ce977d06bda7591b902a6f550e95ad780f21c6e2735be"
 
 [[program]]

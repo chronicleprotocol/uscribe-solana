@@ -243,7 +243,7 @@ pub fn run(repo: &Path, args: Args) -> Result<()> {
 
         // The id in the manifest must be the id the code declares. A rename
         // or a new keypair can move one and not the other.
-        let declared = super::Programs::load()?;
+        let declared = super::Programs::declared(repo)?;
         for p in &m.programs {
             println!("\n{} ({})", p.name, p.id);
             let expected = match p.name.as_str() {

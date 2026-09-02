@@ -137,6 +137,28 @@ pub fn program_id(name: &str) -> Result<Pubkey> {
     Ok(load_keypair(&path)?.pubkey())
 }
 
+/// Reads the id a program's source declares, straight from its
+/// `declare_id!(...)` call. Unlike [`program_id`], this needs no build: the
+/// text is right there in `krate/src/lib.rs`, checked out with everything
+/// else.
+pub fn declared_id(repo: &std::path::Path, krate: &str) -> Result<Pubkey> {
+    let path = repo.join(krate).join("src/lib.rs");
+    let src =
+        std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+    let needle = "declare_id!(\"";
+    let start = src
+        .find(needle)
+        .with_context(|| format!("no `declare_id!` in {}", path.display()))?
+        + needle.len();
+    let end = src[start..]
+        .find('"')
+        .with_context(|| format!("malformed `declare_id!` in {}", path.display()))?
+        + start;
+    src[start..end]
+        .parse()
+        .with_context(|| format!("parsing the id in {}", path.display()))
+}
+
 /// A program's ProgramData address (holds its upgrade authority).
 pub fn program_data_address(program: &Pubkey) -> Pubkey {
     Pubkey::find_program_address(
