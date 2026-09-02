@@ -119,7 +119,10 @@ fn set_owner() {
 fn set_owner_is_owner_gated() {
     let mut env = Env::bootstrapped();
     let outsider = env.outsider.insecure_clone();
-    assert_err(env.set_verifier_owner_as(&outsider, Keypair::new().pubkey()), "NotOwner");
+    assert_err(
+        env.set_verifier_owner_as(&outsider, Keypair::new().pubkey()),
+        "NotOwner",
+    );
 }
 
 // ── signature verification ───────────────────────────────────────────────────
@@ -133,7 +136,11 @@ fn test_wat() -> [u8; 32] {
     wat_of("ETH/USD")
 }
 
-fn open_and_accumulate(env: &mut Env, d: [u8; 32], sigs: Vec<verifier::crypto::Signature>) -> TxResult {
+fn open_and_accumulate(
+    env: &mut Env,
+    d: [u8; 32],
+    sigs: Vec<verifier::crypto::Signature>,
+) -> TxResult {
     env.poke_open(test_wat(), d).unwrap();
     env.poke_accumulate(test_wat(), sigs)
 }
@@ -157,7 +164,8 @@ fn poke_verify_rejects_below_bar() {
     let payer = env.payer.pubkey();
     env.poke_open(test_wat(), d).unwrap();
     assert_err(env.poke_verify(test_wat(), &payer), "BarNotReached");
-    env.poke_accumulate(test_wat(), vec![env.validators[0].sign(&d)]).unwrap();
+    env.poke_accumulate(test_wat(), vec![env.validators[0].sign(&d)])
+        .unwrap();
     assert_err(env.poke_verify(test_wat(), &payer), "BarNotReached");
 }
 
@@ -187,7 +195,10 @@ fn verify_rejects_signature_is_from_non_validator() {
     let mut env = Env::bootstrapped();
     let d = digest("some chronicle message");
     let stranger = gen_validators(1).pop().unwrap();
-    assert_err(open_and_accumulate(&mut env, d, vec![stranger.sign(&d)]), "UnknownValidator");
+    assert_err(
+        open_and_accumulate(&mut env, d, vec![stranger.sign(&d)]),
+        "UnknownValidator",
+    );
 }
 
 #[test]
@@ -196,7 +207,10 @@ fn verify_rejects_signature_over_different_message() {
     let d = digest("some chronicle message");
     let other = digest("a different message");
     let sig = env.validators[0].sign(&other);
-    assert_err(open_and_accumulate(&mut env, d, vec![sig]), "UnknownValidator");
+    assert_err(
+        open_and_accumulate(&mut env, d, vec![sig]),
+        "UnknownValidator",
+    );
 }
 
 #[test]
@@ -207,7 +221,10 @@ fn verify_rejects_signature_has_invalid_recovery_id() {
         let mut sig = env.validators[0].sign(&d);
         sig.v = v;
         let mut fresh = Env::bootstrapped();
-        assert_err(open_and_accumulate(&mut fresh, d, vec![sig]), "SignatureInvalid");
+        assert_err(
+            open_and_accumulate(&mut fresh, d, vec![sig]),
+            "SignatureInvalid",
+        );
     }
 }
 
@@ -217,7 +234,10 @@ fn verify_rejects_double_signing() {
     env.set_bar(2).unwrap();
     let d = digest("some chronicle message");
     let sig = env.validators[0].sign(&d);
-    assert_err(open_and_accumulate(&mut env, d, vec![sig.clone(), sig]), "DuplicateSigner");
+    assert_err(
+        open_and_accumulate(&mut env, d, vec![sig.clone(), sig]),
+        "DuplicateSigner",
+    );
 }
 
 #[test]
@@ -226,7 +246,16 @@ fn poke_rejects_signature_count_lt_bar() {
     env.set_bar(2).unwrap();
     let consumer = env.create_consumer("ETH/USD");
     let age = env.next_age();
-    assert_err(env.poke_with(&consumer, PokeArgs { sigs: Some(vec![]), ..PokeArgs::new(age, E18) }), "BarNotReached");
+    assert_err(
+        env.poke_with(
+            &consumer,
+            PokeArgs {
+                sigs: Some(vec![]),
+                ..PokeArgs::new(age, E18)
+            },
+        ),
+        "BarNotReached",
+    );
 }
 
 #[test]
@@ -238,6 +267,17 @@ fn poke_accepts_more_signatures_than_bar() {
     let d = digest_of(&consumer.wat, &payload, "ipfs://proof");
     // Accumulation proves *at least* bar signed, so extra signatures are fine.
     let sigs = vec![env.validators[0].sign(&d), env.validators[1].sign(&d)];
-    env.poke_with(&consumer, PokeArgs { sigs: Some(sigs), ..PokeArgs::new(age, E18) }).unwrap();
-    assert_eq!(env.fetch::<uscribe_single_val_consumer::Consumer>(&consumer.address).age, age);
+    env.poke_with(
+        &consumer,
+        PokeArgs {
+            sigs: Some(sigs),
+            ..PokeArgs::new(age, E18)
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        env.fetch::<uscribe_single_val_consumer::Consumer>(&consumer.address)
+            .age,
+        age
+    );
 }

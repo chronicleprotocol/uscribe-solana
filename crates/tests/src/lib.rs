@@ -6,20 +6,20 @@
 //! builders.
 
 use anchor_lang::prelude::Pubkey;
-use solana_loader_v3_interface::state::UpgradeableLoaderState;
-use solana_sdk_ids::bpf_loader_upgradeable;
-use solana_program::keccak;
 use anchor_lang::{AnchorDeserialize, Discriminator, InstructionData, ToAccountMetas};
 use base64::Engine;
 use k256::ecdsa::{RecoveryId, SigningKey};
 use litesvm::types::{FailedTransactionMetadata, TransactionMetadata};
 use litesvm::LiteSVM;
-use solana_sdk::account::Account;
 use solana_compute_budget_interface::ComputeBudgetInstruction;
+use solana_loader_v3_interface::state::UpgradeableLoaderState;
+use solana_program::keccak;
+use solana_sdk::account::Account;
 use solana_sdk::instruction::Instruction;
 use solana_sdk::signature::{Keypair, Signer};
-use solana_sdk_ids::system_program;
 use solana_sdk::transaction::Transaction;
+use solana_sdk_ids::bpf_loader_upgradeable;
+use solana_sdk_ids::system_program;
 
 use verifier::crypto::Signature;
 
@@ -116,7 +116,11 @@ pub fn verifier_config() -> Pubkey {
 }
 
 pub fn val_factory() -> Pubkey {
-    Pubkey::find_program_address(&[uscribe_single_val_consumer::Factory::SEED], &uscribe_single_val_consumer::ID).0
+    Pubkey::find_program_address(
+        &[uscribe_single_val_consumer::Factory::SEED],
+        &uscribe_single_val_consumer::ID,
+    )
+    .0
 }
 
 pub fn consumer_pda(creator: &Pubkey, nonce: u64) -> Pubkey {
@@ -132,7 +136,11 @@ pub fn consumer_pda(creator: &Pubkey, nonce: u64) -> Pubkey {
 }
 
 pub fn router_factory() -> Pubkey {
-    Pubkey::find_program_address(&[uscribe_single_val_router::Factory::SEED], &uscribe_single_val_router::ID).0
+    Pubkey::find_program_address(
+        &[uscribe_single_val_router::Factory::SEED],
+        &uscribe_single_val_router::ID,
+    )
+    .0
 }
 
 pub fn router_pda(creator: &Pubkey, nonce: u64) -> Pubkey {
@@ -166,7 +174,10 @@ fn router_metas(router: Option<Pubkey>) -> Vec<solana_sdk::instruction::AccountM
     match router {
         None => vec![],
         Some(router) => vec![
-            solana_sdk::instruction::AccountMeta::new_readonly(uscribe_single_val_router::ID, false),
+            solana_sdk::instruction::AccountMeta::new_readonly(
+                uscribe_single_val_router::ID,
+                false,
+            ),
             solana_sdk::instruction::AccountMeta::new(router, false),
         ],
     }
@@ -239,11 +250,10 @@ fn install_upgradeable(svm: &mut LiteSVM, program_id: Pubkey, so: &[u8], authori
     )
     .unwrap();
 
-    let program_state =
-        bincode::serialize(&UpgradeableLoaderState::Program {
-            programdata_address: programdata_address.to_bytes().into(),
-        })
-        .unwrap();
+    let program_state = bincode::serialize(&UpgradeableLoaderState::Program {
+        programdata_address: programdata_address.to_bytes().into(),
+    })
+    .unwrap();
     svm.set_account(
         program_id,
         Account {
@@ -266,7 +276,10 @@ impl Env {
 
         for (id, name) in [
             (verifier::ID, "verifier"),
-            (uscribe_single_val_consumer::ID, "uscribe_single_val_consumer"),
+            (
+                uscribe_single_val_consumer::ID,
+                "uscribe_single_val_consumer",
+            ),
             (uscribe_single_val_router::ID, "uscribe_single_val_router"),
         ] {
             install_upgradeable(&mut svm, id, &so_bytes(name), payer.pubkey());
@@ -290,10 +303,8 @@ impl Env {
     pub fn bootstrapped() -> Self {
         let mut env = Self::new();
         env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
-        env.init_val_factory(env.factory_owner.pubkey())
-            .unwrap();
-        env.init_router_factory(env.factory_owner.pubkey())
-            .unwrap();
+        env.init_val_factory(env.factory_owner.pubkey()).unwrap();
+        env.init_router_factory(env.factory_owner.pubkey()).unwrap();
         let addrs: Vec<[u8; 20]> = env.validators.iter().map(|v| v.addr).collect();
         env.lift(&addrs).unwrap();
         env
@@ -400,7 +411,10 @@ impl Env {
     }
 
     pub fn lift_as(&mut self, authority: &Keypair, validators: &[[u8; 20]]) -> TxResult {
-        let data = verifier::instruction::Lift { validators: validators.to_vec() }.data();
+        let data = verifier::instruction::Lift {
+            validators: validators.to_vec(),
+        }
+        .data();
         self.owner_gated(authority, data)
     }
 
@@ -531,7 +545,12 @@ impl Env {
         let ix = Instruction {
             program_id: verifier::ID,
             accounts,
-            data: verifier::instruction::PokeFinalize { wat, payload, proof_uri }.data(),
+            data: verifier::instruction::PokeFinalize {
+                wat,
+                payload,
+                proof_uri,
+            }
+            .data(),
         };
         let o = opener.insecure_clone();
         self.send(ix, &[&o])
@@ -560,7 +579,6 @@ impl Env {
         let payer = self.payer.insecure_clone();
         self.poke_finalize_as(store, wat, payload, proof_uri, &payer, Some(router))
     }
-
 
     pub fn poke_close_as(&mut self, wat: [u8; 32], payer: &Keypair) -> TxResult {
         let ix = Instruction {
@@ -608,12 +626,7 @@ impl Env {
     }
 
     /// Mints a consumer in the creator's address space at `nonce`.
-    pub fn create_consumer_as(
-        &mut self,
-        creator: &Keypair,
-        name: &str,
-        nonce: u64,
-    ) -> TxResult {
+    pub fn create_consumer_as(&mut self, creator: &Keypair, name: &str, nonce: u64) -> TxResult {
         let ix = Instruction {
             program_id: uscribe_single_val_consumer::ID,
             accounts: uscribe_single_val_consumer::accounts::Create {
@@ -669,8 +682,20 @@ impl Env {
     }
 
     /// `poke` that also tells `router` to pull.
-    pub fn poke_with_router(&mut self, consumer: &Consumer, age: u64, val: u128, router: Pubkey) -> TxResult {
-        self.poke_with(consumer, PokeArgs { router: Some(router), ..PokeArgs::new(age, val) })
+    pub fn poke_with_router(
+        &mut self,
+        consumer: &Consumer,
+        age: u64,
+        val: u128,
+        router: Pubkey,
+    ) -> TxResult {
+        self.poke_with(
+            consumer,
+            PokeArgs {
+                router: Some(router),
+                ..PokeArgs::new(age, val)
+            },
+        )
     }
 
     /// Pokes in one transaction. It puts open, accumulate and finalize in
@@ -678,11 +703,16 @@ impl Env {
     /// way on chain. A larger `bar` needs more than one transaction.
     pub fn poke_with(&mut self, consumer: &Consumer, args: PokeArgs) -> TxResult {
         let wat = args.wat.unwrap_or(consumer.wat);
-        let payload = args.payload.unwrap_or_else(|| encode_poke_data(args.age, args.val));
+        let payload = args
+            .payload
+            .unwrap_or_else(|| encode_poke_data(args.age, args.val));
         let proof_uri = args.proof_uri.unwrap_or_else(|| "ipfs://proof".to_string());
         let signed_digest = digest_of(&wat, &payload, &proof_uri);
         let sigs = args.sigs.unwrap_or_else(|| {
-            self.validators[..BAR as usize].iter().map(|v| v.sign(&signed_digest)).collect()
+            self.validators[..BAR as usize]
+                .iter()
+                .map(|v| v.sign(&signed_digest))
+                .collect()
         });
         let payer = self.payer.pubkey();
         let scratch = poke_scratch_pda(&payer, &wat);
@@ -697,7 +727,11 @@ impl Env {
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
-            data: verifier::instruction::PokeOpen { wat, digest: signed_digest }.data(),
+            data: verifier::instruction::PokeOpen {
+                wat,
+                digest: signed_digest,
+            }
+            .data(),
         };
         let accumulate = Instruction {
             program_id: verifier::ID,
@@ -721,7 +755,12 @@ impl Env {
         let finalize = Instruction {
             program_id: verifier::ID,
             accounts: finalize_accounts,
-            data: verifier::instruction::PokeFinalize { wat, payload, proof_uri }.data(),
+            data: verifier::instruction::PokeFinalize {
+                wat,
+                payload,
+                proof_uri,
+            }
+            .data(),
         };
         self.send_ixs(&[cu, open, accumulate, finalize], &[])
     }
@@ -790,7 +829,8 @@ impl Env {
     pub fn read_ix(&self, consumer: Pubkey, data: Vec<u8>) -> Instruction {
         Instruction {
             program_id: uscribe_single_val_consumer::ID,
-            accounts: uscribe_single_val_consumer::accounts::Read { consumer }.to_account_metas(None),
+            accounts: uscribe_single_val_consumer::accounts::Read { consumer }
+                .to_account_metas(None),
             data,
         }
     }
@@ -912,12 +952,18 @@ impl Env {
     pub fn router_read_ix(&self, router: Pubkey) -> Instruction {
         Instruction {
             program_id: uscribe_single_val_router::ID,
-            accounts: uscribe_single_val_router::accounts::ReadWithAge { router }.to_account_metas(None),
+            accounts: uscribe_single_val_router::accounts::ReadWithAge { router }
+                .to_account_metas(None),
             data: uscribe_single_val_router::instruction::ReadWithAge {}.data(),
         }
     }
 
-    pub fn init_router_ix(&self, consumer: &Consumer, router: Pubkey, creator: Pubkey) -> Instruction {
+    pub fn init_router_ix(
+        &self,
+        consumer: &Consumer,
+        router: Pubkey,
+        creator: Pubkey,
+    ) -> Instruction {
         Instruction {
             program_id: uscribe_single_val_consumer::ID,
             accounts: uscribe_single_val_consumer::accounts::InitRouter {
@@ -930,7 +976,12 @@ impl Env {
         }
     }
 
-    pub fn init_router_as(&mut self, creator: &Keypair, consumer: &Consumer, router: Pubkey) -> TxResult {
+    pub fn init_router_as(
+        &mut self,
+        creator: &Keypair,
+        consumer: &Consumer,
+        router: Pubkey,
+    ) -> TxResult {
         let ix = self.init_router_ix(consumer, router, creator.pubkey());
         let c = creator.insecure_clone();
         self.send(ix, &[&c])
@@ -939,7 +990,11 @@ impl Env {
     /// Calls as the consumer's creator. No other key can.
     pub fn init_router(&mut self, consumer: &Consumer, router: Pubkey) -> TxResult {
         let payer = self.payer.insecure_clone();
-        assert_eq!(consumer.creator, payer.pubkey(), "harness binds as the default creator");
+        assert_eq!(
+            consumer.creator,
+            payer.pubkey(),
+            "harness binds as the default creator"
+        );
         self.init_router_as(&payer, consumer, router)
     }
 
@@ -995,7 +1050,11 @@ pub struct PokeArgs {
 
 impl PokeArgs {
     pub fn new(age: u64, val: u128) -> Self {
-        Self { age, val, ..Default::default() }
+        Self {
+            age,
+            val,
+            ..Default::default()
+        }
     }
 }
 
@@ -1014,7 +1073,10 @@ pub fn assert_err(res: TxResult, code: &str) {
 #[track_caller]
 pub fn assert_err_any(res: TxResult, codes: &[&str]) {
     match res {
-        Ok(meta) => panic!("expected one of {codes:?}, but the call succeeded:\n{:#?}", meta.logs),
+        Ok(meta) => panic!(
+            "expected one of {codes:?}, but the call succeeded:\n{:#?}",
+            meta.logs
+        ),
         Err(fail) => {
             let text = format!("{:?}\n{}", fail.err, fail.meta.logs.join("\n"));
             assert!(

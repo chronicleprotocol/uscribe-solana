@@ -32,18 +32,23 @@ pub mod uscribe_single_val_router {
         let f = &mut ctx.accounts.factory;
         f.owner = owner;
         f.bump = ctx.bumps.factory;
-        emit!(OwnerUpdated { old_owner: Pubkey::default(), new_owner: owner });
+        emit!(OwnerUpdated {
+            old_owner: Pubkey::default(),
+            new_owner: owner
+        });
         Ok(())
     }
 
     //------------------------------------------------------------------------------
     // Role Management
 
-
     /// Gives the owner role to `new_owner`. Only the owner can do this.
     pub fn set_owner(ctx: Context<SetOwner>, new_owner: Pubkey) -> Result<()> {
         let f = &mut ctx.accounts.factory;
-        emit!(OwnerUpdated { old_owner: f.owner, new_owner });
+        emit!(OwnerUpdated {
+            old_owner: f.owner,
+            new_owner
+        });
         f.owner = new_owner;
         Ok(())
     }
@@ -62,7 +67,10 @@ pub mod uscribe_single_val_router {
     ///          The `wat` comes from it, thus the two cannot disagree.
     /// `nonce`: The creator's salt. It keeps their routers apart.
     pub fn create(ctx: Context<Create>, name: String, nonce: u64) -> Result<()> {
-        require!(!name.is_empty() && name.len() <= MAX_NAME, RouterError::BadName);
+        require!(
+            !name.is_empty() && name.len() <= MAX_NAME,
+            RouterError::BadName
+        );
         let wat = keccak::hash(name.as_bytes()).to_bytes();
         let creator = ctx.accounts.creator.key();
         let router = &mut ctx.accounts.router;
@@ -149,7 +157,11 @@ pub mod uscribe_single_val_router {
         let router = &ctx.accounts.router;
         require!(router.age != 0, RouterError::NoValue);
         let mut buf = Vec::new();
-        ValueAge { val: router.val, age: router.age }.serialize(&mut buf)?;
+        ValueAge {
+            val: router.val,
+            age: router.age,
+        }
+        .serialize(&mut buf)?;
         set_return_data(&buf);
         Ok(())
     }
@@ -310,7 +322,6 @@ pub struct SetConsumer<'info> {
     #[account(constraint = authority.key() == factory.owner @ RouterError::NotOwner)]
     pub authority: Signer<'info>,
 }
-
 
 #[derive(Accounts)]
 pub struct Pull<'info> {

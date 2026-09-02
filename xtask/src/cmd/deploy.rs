@@ -92,7 +92,11 @@ pub fn multisig(rpc: &Rpc, payer: &Keypair, args: MultisigArgs) -> Result<Pubkey
         bail!("--members must list at least one pubkey");
     }
     if args.threshold as usize > members.len() {
-        bail!("threshold {} exceeds {} members", args.threshold, members.len());
+        bail!(
+            "threshold {} exceeds {} members",
+            args.threshold,
+            members.len()
+        );
     }
 
     let create_key = Keypair::new();
@@ -167,15 +171,24 @@ pub fn verifier(rpc: &Rpc, payer: &Keypair, args: VerifierArgs) -> Result<()> {
             payer,
             &[],
         )?;
-        ok(&format!("verifier.initialize (owner = deployer, bar = {})", args.bar));
+        ok(&format!(
+            "verifier.initialize (owner = deployer, bar = {})",
+            args.bar
+        ));
     }
 
     rpc.send(
         &[Instruction {
             program_id: programs.verifier,
-            accounts: verifier::accounts::OwnerOnly { config, authority: payer.pubkey() }
-                .to_account_metas(None),
-            data: verifier::instruction::Lift { validators: validators.clone() }.data(),
+            accounts: verifier::accounts::OwnerOnly {
+                config,
+                authority: payer.pubkey(),
+            }
+            .to_account_metas(None),
+            data: verifier::instruction::Lift {
+                validators: validators.clone(),
+            }
+            .data(),
         }],
         payer,
         &[],
@@ -348,7 +361,11 @@ pub fn status(rpc: &Rpc) -> Result<Status> {
         ("consumer", programs.val),
         ("router", programs.router),
     ] {
-        let deployed = if rpc.exists(&id) { "deployed" } else { "MISSING" };
+        let deployed = if rpc.exists(&id) {
+            "deployed"
+        } else {
+            "MISSING"
+        };
         let found = rpc::upgrade_authority(rpc, &id).unwrap_or(None);
         out.upgrade_authorities.push((name.to_string(), found));
         let authority = found.map_or("none (immutable)".to_string(), |k| k.to_string());
@@ -399,7 +416,11 @@ pub fn status(rpc: &Rpc) -> Result<Status> {
 /// recovering from a partial upload is exactly the kind of thing not worth
 /// reimplementing.
 pub fn programs(rpc_url: &str, keypair: &str, repo: &Path) -> Result<()> {
-    for name in ["verifier", "uscribe_single_val_consumer", "uscribe_single_val_router"] {
+    for name in [
+        "verifier",
+        "uscribe_single_val_consumer",
+        "uscribe_single_val_router",
+    ] {
         println!("  deploying {name}");
         let status = Command::new("solana")
             .args(["program", "deploy"])
@@ -426,13 +447,13 @@ pub struct UpgradeAuthorityArgs {
 
 /// Hands every program's upgrade authority over. Do this **last**: the
 /// bootstrap instructions require the deployer to still hold it.
-pub fn upgrade_authority(
-    rpc_url: &str,
-    keypair: &str,
-    args: UpgradeAuthorityArgs,
-) -> Result<()> {
+pub fn upgrade_authority(rpc_url: &str, keypair: &str, args: UpgradeAuthorityArgs) -> Result<()> {
     let new = Pubkey::from_str(&args.new_authority)?;
-    for name in ["verifier", "uscribe_single_val_consumer", "uscribe_single_val_router"] {
+    for name in [
+        "verifier",
+        "uscribe_single_val_consumer",
+        "uscribe_single_val_router",
+    ] {
         let id = rpc::program_id(name)?;
         println!("  {name} -> {new}");
         let status = Command::new("solana")

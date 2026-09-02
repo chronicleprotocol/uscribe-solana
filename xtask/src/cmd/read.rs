@@ -24,7 +24,10 @@ pub fn run(rpc: &Rpc, args: Args) -> Result<()> {
     let router = parse::router(&router_data, &programs.router)
         .map_err(|e| anyhow::anyhow!("parsing router {router_key}: {e:?}"))?;
 
-    println!("router   {router_key} (creator {} nonce {})", router.creator, router.nonce);
+    println!(
+        "router   {router_key} (creator {} nonce {})",
+        router.creator, router.nonce
+    );
     println!("wat     0x{}", hex(&router.wat));
     println!("val     {}", router.val);
     println!("age     {}", router.age);
@@ -35,12 +38,18 @@ pub fn run(rpc: &Rpc, args: Args) -> Result<()> {
 
     // The consumer behind the router, and its value. Thus a router that is
     // behind is visible.
-    println!("\nconsumer {} (program {})", router.consumer, router.consumer_program);
+    println!(
+        "\nconsumer {} (program {})",
+        router.consumer, router.consumer_program
+    );
     let store = rpc.client.get_account(&router.consumer)?;
     match parse::store(&store.data, &store.owner, &router.consumer_program) {
         Ok(v) if v.age != router.age => {
             println!("val     {}  age {}", v.val, v.age);
-            bail!("mirror is behind the consumer by {} seconds", v.age - router.age);
+            bail!(
+                "mirror is behind the consumer by {} seconds",
+                v.age - router.age
+            );
         }
         Ok(v) => {
             println!("val     {}  age {}   (mirror up to date)", v.val, v.age);

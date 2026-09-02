@@ -61,7 +61,9 @@ fn load_manifest(repo: &Path) -> Result<Manifest> {
     let raw =
         std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
     let doc: toml::Value = raw.parse()?;
-    let toolchain = doc.get("toolchain").context("no [toolchain] in the manifest")?;
+    let toolchain = doc
+        .get("toolchain")
+        .context("no [toolchain] in the manifest")?;
 
     let mut programs = vec![];
     for p in doc
@@ -80,7 +82,11 @@ fn load_manifest(repo: &Path) -> Result<Manifest> {
 
     let empty = vec![];
     let mut externals = vec![];
-    for e in doc.get("external").and_then(|e| e.as_array()).unwrap_or(&empty) {
+    for e in doc
+        .get("external")
+        .and_then(|e| e.as_array())
+        .unwrap_or(&empty)
+    {
         externals.push(External {
             name: field(e, "name")?,
             rev: field(e, "rev")?,
@@ -168,7 +174,11 @@ fn build_programs(repo: &Path, m: &Manifest) -> Result<()> {
 
 /// Builds one external program in its own image, and returns its bytes.
 fn build_external(repo: &Path, e: &External) -> Result<Vec<u8>> {
-    let tag = format!("uscribe-verify-{}:{}", e.name.replace('_', "-"), &e.rev[..8]);
+    let tag = format!(
+        "uscribe-verify-{}:{}",
+        e.name.replace('_', "-"),
+        &e.rev[..8]
+    );
     dev::step(&format!("building the image {tag}"));
     docker(
         repo,
@@ -243,8 +253,7 @@ pub fn run(repo: &Path, args: Args) -> Result<()> {
             }
 
             let so = repo.join("target/verify/deploy").join(&p.artifact);
-            let bytes =
-                std::fs::read(&so).with_context(|| format!("reading {}", so.display()))?;
+            let bytes = std::fs::read(&so).with_context(|| format!("reading {}", so.display()))?;
             compare(&hash_elf(&bytes), &p.hash, &mut failures);
         }
     }

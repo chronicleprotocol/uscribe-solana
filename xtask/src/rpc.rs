@@ -89,7 +89,10 @@ impl Rpc {
                 }
             }
         }
-        Err(anyhow!("airdrop to {key} failed after 10 attempts: {}", last.unwrap()))
+        Err(anyhow!(
+            "airdrop to {key} failed after 10 attempts: {}",
+            last.unwrap()
+        ))
     }
 
     /// Deserializes an Anchor account, skipping its 8-byte discriminator.
@@ -151,4 +154,3 @@ pub fn upgrade_authority(rpc: &Rpc, program: &Pubkey) -> Result<Option<Pubkey>> 
     }
     Ok(Some(Pubkey::try_from(&data[13..45])?))
 }
-

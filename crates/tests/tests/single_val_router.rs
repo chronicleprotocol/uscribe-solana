@@ -1,12 +1,12 @@
 //! Val Router Tests
 
-use anchor_lang::{AnchorDeserialize, InstructionData};
-use solana_sdk::signature::{Keypair, Signer};
-use uscribe_tests::*;
 use anchor_lang::ToAccountMetas;
+use anchor_lang::{AnchorDeserialize, InstructionData};
 use solana_sdk::instruction::Instruction;
-use solana_sdk_ids::system_program;
 use solana_sdk::pubkey::Pubkey;
+use solana_sdk::signature::{Keypair, Signer};
+use solana_sdk_ids::system_program;
+use uscribe_tests::*;
 
 use uscribe_single_val_router::{Pulled, ValueAge};
 
@@ -43,10 +43,22 @@ fn a_nonce_cannot_be_reused() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let payer = env.payer.insecure_clone();
-    env.create_router_as(&payer, &consumer.name, uscribe_single_val_consumer::ID, consumer.address, 7)
-        .unwrap();
+    env.create_router_as(
+        &payer,
+        &consumer.name,
+        uscribe_single_val_consumer::ID,
+        consumer.address,
+        7,
+    )
+    .unwrap();
     assert!(env
-        .create_router_as(&payer, &consumer.name, uscribe_single_val_consumer::ID, consumer.address, 7)
+        .create_router_as(
+            &payer,
+            &consumer.name,
+            uscribe_single_val_consumer::ID,
+            consumer.address,
+            7
+        )
         .is_err());
 }
 
@@ -70,7 +82,11 @@ fn create_requires_the_creator_to_sign() {
             system_program: system_program::ID,
         }
         .to_account_metas(None),
-        data: uscribe_single_val_router::instruction::Create { name: consumer.name.clone(), nonce: 42 }.data(),
+        data: uscribe_single_val_router::instruction::Create {
+            name: consumer.name.clone(),
+            nonce: 42,
+        }
+        .data(),
     };
     // Remove the creator's signature. The runtime refuses it, not a
     // constraint.
@@ -86,7 +102,13 @@ fn create_rejects_store_not_owned_by_consumer_program() {
     // The outsider's account is system-owned, not the val consumer's.
     let outsider_key = env.outsider.pubkey();
     assert_err(
-        env.create_router_as(&owner, &consumer.name, uscribe_single_val_consumer::ID, outsider_key, 0),
+        env.create_router_as(
+            &owner,
+            &consumer.name,
+            uscribe_single_val_consumer::ID,
+            outsider_key,
+            0,
+        ),
         "ConstraintOwner",
     );
 }
@@ -109,8 +131,14 @@ fn create_is_owner_gated() {
     let consumer = env.create_consumer("ETH/USD");
     let outsider = env.outsider.insecure_clone();
     // Anyone can mint a router. A stranger can do it and pay the rent.
-    env.create_router_as(&outsider, &consumer.name, uscribe_single_val_consumer::ID, consumer.address, 0)
-        .unwrap();
+    env.create_router_as(
+        &outsider,
+        &consumer.name,
+        uscribe_single_val_consumer::ID,
+        consumer.address,
+        0,
+    )
+    .unwrap();
 }
 
 // ── set_consumer ───────────────────────────────────────────────────────────────
@@ -123,11 +151,13 @@ fn set_consumer() {
     let router = env.create_router(&consumer);
     let owner = env.factory_owner.insecure_clone();
 
-    env.set_consumer_as(&owner, router, consumer2.address).unwrap();
+    env.set_consumer_as(&owner, router, consumer2.address)
+        .unwrap();
     let r: uscribe_single_val_router::Router = env.fetch(&router);
     assert_eq!(r.consumer, consumer2.address);
 
-    env.set_consumer_as(&owner, router, consumer.address).unwrap();
+    env.set_consumer_as(&owner, router, consumer.address)
+        .unwrap();
     let r: uscribe_single_val_router::Router = env.fetch(&router);
     assert_eq!(r.consumer, consumer.address);
 }
@@ -142,7 +172,10 @@ fn set_consumer_is_owner_gated() {
     let consumer2 = env.create_consumer("ETH2/USD");
     let router = env.create_router(&consumer);
     let outsider = env.outsider.insecure_clone();
-    assert_err(env.set_consumer_as(&outsider, router, consumer2.address), "NotOwner");
+    assert_err(
+        env.set_consumer_as(&outsider, router, consumer2.address),
+        "NotOwner",
+    );
 }
 
 // ── roles ────────────────────────────────────────────────────────────────────
@@ -156,7 +189,10 @@ fn set_owner() {
 
     let set_owner = |env: &mut Env, to: &Keypair, as_: &Keypair| {
         let ix = env.router_role_ix(
-            uscribe_single_val_router::instruction::SetOwner { new_owner: to.pubkey() }.data(),
+            uscribe_single_val_router::instruction::SetOwner {
+                new_owner: to.pubkey(),
+            }
+            .data(),
             as_.pubkey(),
         );
         env.send(ix, &[as_])
@@ -212,7 +248,11 @@ fn a_bound_feed_refuses_a_poke_without_its_router() {
     let (age, val) = (env.next_age(), 42 * E18);
 
     assert_err(env.poke(&consumer, age, val), "RouterMissing");
-    assert_eq!(env.consumer_state(&consumer).age, 0, "the poke did not land either");
+    assert_eq!(
+        env.consumer_state(&consumer).age,
+        0,
+        "the poke did not land either"
+    );
 }
 
 /// The poker cannot give a different router.
@@ -225,7 +265,10 @@ fn a_bound_feed_refuses_a_substituted_router() {
     let elsewhere = env.create_router(&other);
 
     let (age, val) = (env.next_age(), 42 * E18);
-    assert_err(env.poke_with_router(&consumer, age, val, elsewhere), "WrongRouter");
+    assert_err(
+        env.poke_with_router(&consumer, age, val, elsewhere),
+        "WrongRouter",
+    );
 }
 
 /// Not even the factory owner may bind: the consumer's address is seeded on its
@@ -274,7 +317,10 @@ fn a_migration_links_the_new_consumer_not_the_old_one() {
 
     let (age2, val2) = (env.next_age(), 21 * E18);
     env.poke_with_router(&new, age2, val2, router).unwrap();
-    assert_eq!((env.router_of(&router).val, env.router_of(&router).age), (val2, age2));
+    assert_eq!(
+        (env.router_of(&router).val, env.router_of(&router).age),
+        (val2, age2)
+    );
 
     // The old consumer is superseded, and its pokes now fail.
     let age3 = env.next_age();
@@ -339,7 +385,11 @@ fn init_router_is_owner_gated_against_frontrunning() {
     let (age, val) = (env.next_age(), 42 * E18);
     env.poke_with_router(&consumer, age, val, good).unwrap();
     assert_eq!(env.router_of(&good).age, age);
-    assert_eq!(env.router_of(&evil).age, 0, "the attacker's router stays inert");
+    assert_eq!(
+        env.router_of(&evil).age,
+        0,
+        "the attacker's router stays inert"
+    );
 }
 
 /// The mirror tracks every poke.
@@ -425,7 +475,9 @@ fn a_pull_at_the_same_age_makes_no_event() {
 
     // A new poke moves `age`, thus the event returns.
     let next = env.next_age();
-    let meta = env.poke_with_router(&consumer, next, 43 * E18, router).unwrap();
+    let meta = env
+        .poke_with_router(&consumer, next, 43 * E18, router)
+        .unwrap();
     assert_eq!(events_of::<Pulled>(&meta).len(), 1);
 }
 
@@ -468,16 +520,19 @@ fn offboarding_reaches_the_router() {
     assert_eq!(env.router_of(&router).val, val);
 
     let owner = env.factory_owner.insecure_clone();
-    env.offboard_with_router(&owner, &consumer, false, Some(router)).unwrap();
+    env.offboard_with_router(&owner, &consumer, false, Some(router))
+        .unwrap();
 
     let r = env.router_of(&router);
     assert_eq!(r.val, 0, "the router shows the retirement");
     assert_eq!(r.age, age, "the replay guard stays");
 
     // The consumer returns to service, and the router follows again.
-    env.offboard_with_router(&owner, &consumer, true, None).unwrap();
+    env.offboard_with_router(&owner, &consumer, true, None)
+        .unwrap();
     let fresh = env.next_age();
-    env.poke_with_router(&consumer, fresh, 14 * E18, router).unwrap();
+    env.poke_with_router(&consumer, fresh, 14 * E18, router)
+        .unwrap();
     let r = env.router_of(&router);
     assert_eq!((r.val, r.age), (14 * E18, fresh));
 }
@@ -495,7 +550,8 @@ fn set_consumer_keeps_serving_until_the_new_consumer_pokes() {
     env.poke_with_router(&consumer, age, val, router).unwrap();
 
     let owner = env.factory_owner.insecure_clone();
-    env.set_consumer_as(&owner, router, consumer2.address).unwrap();
+    env.set_consumer_as(&owner, router, consumer2.address)
+        .unwrap();
     env.init_router(&consumer2, router).unwrap();
     let r = env.router_of(&router);
     assert_eq!((r.val, r.age), (val, age), "no gap across the switchover");
@@ -503,7 +559,8 @@ fn set_consumer_keeps_serving_until_the_new_consumer_pokes() {
 
     // The new consumer is poked at a *lower* age than the old one held; an
     // unguarded push adopts it rather than wedging the router forever.
-    env.poke_with_router(&consumer2, age - 1, 21 * E18, router).unwrap();
+    env.poke_with_router(&consumer2, age - 1, 21 * E18, router)
+        .unwrap();
     let r = env.router_of(&router);
     assert_eq!((r.val, r.age), (21 * E18, age - 1));
 

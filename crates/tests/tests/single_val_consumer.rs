@@ -120,10 +120,13 @@ fn poke() {
     let consumer = env.create_consumer("ETH/USD");
     let (age, val) = (env.next_age(), 3000 * E18);
     let meta = env
-        .poke_with(&consumer, PokeArgs {
-            proof_uri: Some("ipfs://proof-1".into()),
-            ..PokeArgs::new(age, val)
-        })
+        .poke_with(
+            &consumer,
+            PokeArgs {
+                proof_uri: Some("ipfs://proof-1".into()),
+                ..PokeArgs::new(age, val)
+            },
+        )
         .unwrap();
 
     let s = env.consumer_state(&consumer);
@@ -159,7 +162,10 @@ fn poke_rejects_wat_mismatching_store() {
     let btc = env.create_consumer("BTC/USD");
     // Validly signed for ETH's wat, but aimed at the BTC store.
     let age = env.next_age();
-    let args = PokeArgs { consumer: Some(btc.address), ..PokeArgs::new(age, E18) };
+    let args = PokeArgs {
+        consumer: Some(btc.address),
+        ..PokeArgs::new(age, E18)
+    };
     assert_err(env.poke_with(&eth, args), "WrongWat");
 }
 
@@ -167,7 +173,10 @@ fn poke_rejects_wat_mismatching_store() {
 fn poke_rejects_wrong_payload_length() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
-    let args = PokeArgs { payload: Some(vec![0u8; 63]), ..Default::default() };
+    let args = PokeArgs {
+        payload: Some(vec![0u8; 63]),
+        ..Default::default()
+    };
     assert_err(env.poke_with(&consumer, args), "BadPayload");
 }
 
@@ -178,7 +187,10 @@ fn poke_rejects_dirty_age_padding() {
     let age = env.next_age();
     let mut payload = encode_poke_data(age, E18);
     payload[0] = 1;
-    let args = PokeArgs { payload: Some(payload), ..Default::default() };
+    let args = PokeArgs {
+        payload: Some(payload),
+        ..Default::default()
+    };
     assert_err(env.poke_with(&consumer, args), "BadPayload");
 }
 
@@ -189,7 +201,10 @@ fn poke_rejects_dirty_val_padding() {
     let age = env.next_age();
     let mut payload = encode_poke_data(age, E18);
     payload[33] = 1;
-    let args = PokeArgs { payload: Some(payload), ..Default::default() };
+    let args = PokeArgs {
+        payload: Some(payload),
+        ..Default::default()
+    };
     assert_err(env.poke_with(&consumer, args), "BadPayload");
 }
 
@@ -199,7 +214,10 @@ fn poke_rejects_oversized_proof_uri() {
     let consumer = env.create_consumer("ETH/USD");
     let age = env.next_age();
     let uri = format!("ipfs://{}", "x".repeat(256)); // MAX_PROOF_URI is 256
-    let args = PokeArgs { proof_uri: Some(uri), ..PokeArgs::new(age, E18) };
+    let args = PokeArgs {
+        proof_uri: Some(uri),
+        ..PokeArgs::new(age, E18)
+    };
     assert_err(env.poke_with(&consumer, args), "ProofUriTooLong");
 }
 
@@ -208,7 +226,10 @@ fn poke_rejects_signature_count_mismatch() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let age = env.next_age();
-    let args = PokeArgs { sigs: Some(vec![]), ..PokeArgs::new(age, E18) };
+    let args = PokeArgs {
+        sigs: Some(vec![]),
+        ..PokeArgs::new(age, E18)
+    };
     assert_err(env.poke_with(&consumer, args), "BarNotReached");
 }
 
@@ -351,7 +372,10 @@ fn set_owner() {
 
     let set_owner = |env: &mut Env, to: &Keypair, as_: &Keypair| {
         let ix = env.val_role_ix(
-            uscribe_single_val_consumer::instruction::SetOwner { new_owner: to.pubkey() }.data(),
+            uscribe_single_val_consumer::instruction::SetOwner {
+                new_owner: to.pubkey(),
+            }
+            .data(),
             as_.pubkey(),
         );
         env.send(ix, &[as_])
@@ -373,7 +397,10 @@ fn set_owner_is_owner_gated() {
 
     let set_owner = |env: &mut Env, to: &Keypair, as_: &Keypair| {
         let ix = env.val_role_ix(
-            uscribe_single_val_consumer::instruction::SetOwner { new_owner: to.pubkey() }.data(),
+            uscribe_single_val_consumer::instruction::SetOwner {
+                new_owner: to.pubkey(),
+            }
+            .data(),
             as_.pubkey(),
         );
         env.send(ix, &[as_])
@@ -385,8 +412,6 @@ fn set_owner_is_owner_gated() {
     assert_err(set_owner(&mut env, &old, &old), "NotOwner");
 }
 
-
-
 // ── readers ──────────────────────────────────────────────────────────────────
 
 #[test]
@@ -396,7 +421,10 @@ fn read_with_age() {
     let (age, val) = (env.next_age(), 3210 * E18);
     env.poke(&consumer, age, val).unwrap();
 
-    let ix = env.read_ix(consumer.address, uscribe_single_val_consumer::instruction::ReadWithAge {}.data());
+    let ix = env.read_ix(
+        consumer.address,
+        uscribe_single_val_consumer::instruction::ReadWithAge {}.data(),
+    );
     let meta = env.send(ix, &[]).unwrap();
     assert_eq!(meta.return_data.program_id, uscribe_single_val_consumer::ID);
     let va = ValueAge::deserialize(&mut meta.return_data.data.as_slice()).unwrap();
@@ -408,16 +436,21 @@ fn read_with_age() {
 fn read_with_age_errors_on_feed_with_no_value() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("FRESH/USD");
-    let ix = env.read_ix(consumer.address, uscribe_single_val_consumer::instruction::ReadWithAge {}.data());
+    let ix = env.read_ix(
+        consumer.address,
+        uscribe_single_val_consumer::instruction::ReadWithAge {}.data(),
+    );
     assert_err(env.send(ix, &[]), "NoValue");
 }
-
 
 #[test]
 fn wat() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
-    let ix = env.read_ix(consumer.address, uscribe_single_val_consumer::instruction::Wat {}.data());
+    let ix = env.read_ix(
+        consumer.address,
+        uscribe_single_val_consumer::instruction::Wat {}.data(),
+    );
     let meta = env.send(ix, &[]).unwrap();
     assert_eq!(meta.return_data.data, consumer.wat);
 }
@@ -426,12 +459,14 @@ fn wat() {
 fn name() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
-    let ix = env.read_ix(consumer.address, uscribe_single_val_consumer::instruction::Name {}.data());
+    let ix = env.read_ix(
+        consumer.address,
+        uscribe_single_val_consumer::instruction::Name {}.data(),
+    );
     let meta = env.send(ix, &[]).unwrap();
     let name = String::deserialize(&mut meta.return_data.data.as_slice()).unwrap();
     assert_eq!(name, "ETH/USD");
 }
-
 
 #[test]
 fn poke_rejects_a_payload_uri_resplit_of_a_signed_message() {
@@ -469,9 +504,16 @@ fn poke_accepts_a_maximum_length_proof_uri() {
     let consumer = env.create_consumer("ETH/USD");
     let age = env.next_age();
     let uri = "i".repeat(128); // MAX_PROOF_URI
-    let args = PokeArgs { proof_uri: Some(uri.clone()), ..PokeArgs::new(age, E18) };
+    let args = PokeArgs {
+        proof_uri: Some(uri.clone()),
+        ..PokeArgs::new(age, E18)
+    };
     env.poke_with(&consumer, args).unwrap();
-    assert_eq!(env.fetch::<uscribe_single_val_consumer::Consumer>(&consumer.address).proof_uri, uri);
+    assert_eq!(
+        env.fetch::<uscribe_single_val_consumer::Consumer>(&consumer.address)
+            .proof_uri,
+        uri
+    );
 }
 
 #[test]
