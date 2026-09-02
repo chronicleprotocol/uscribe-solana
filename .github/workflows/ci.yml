@@ -63,4 +63,4 @@ jobs:
       # compares the result with verify/manifest.toml. It fails when the code
       # and the recorded hashes disagree.
       - name: Verify the recorded hashes
-        run: cargo xtask verify --program verifier
+        run: cargo xtask build && cargo xtask verify --program verifier
