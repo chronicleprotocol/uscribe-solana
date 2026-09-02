@@ -16,6 +16,10 @@ use std::process::Command;
 use super::ok;
 use crate::dev;
 
+/// Agave's pinned Linux installer is published for x86_64, and fixing the
+/// container architecture keeps verification identical on Intel and ARM hosts.
+const DOCKER_PLATFORM: &str = "linux/amd64";
+
 #[derive(ClapArgs)]
 pub struct Args {
     /// One program from the manifest. The default is all of them.
@@ -128,8 +132,11 @@ extern "C" {
 }
 
 fn docker(repo: &Path, args: &[&str], what: &str) -> Result<()> {
+    let (subcommand, args) = args.split_first().context("no Docker subcommand")?;
     let status = Command::new("docker")
         .current_dir(repo)
+        .arg(subcommand)
+        .args(["--platform", DOCKER_PLATFORM])
         .args(args)
         .status()
         .context("running `docker`. Is it on PATH and running?")?;

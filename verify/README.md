@@ -42,7 +42,9 @@ cargo xtask verify --program verifier       # one program
 ```
 
 The command needs Docker on PATH and running. It needs no wallet and no
-network beyond the image build.
+network beyond the image build. Docker runs the verification image as
+`linux/amd64`, including on ARM hosts, because the pinned Agave release
+publishes its Linux installer for x86_64.
 
 It exits with 0 only when each program built and matched. A program with no
 hash in the manifest is a failure, not a pass.
