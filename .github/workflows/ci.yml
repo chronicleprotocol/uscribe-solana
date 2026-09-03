@@ -7,10 +7,6 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  # The versions here must agree with verify/manifest.toml. A change to one
-  # needs a change to the other, or a build gives other bytes.
-  SOLANA_VERSION: "4.1.1"
-  ANCHOR_VERSION: "1.1.2"
 
 jobs:
   test:
@@ -20,14 +16,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Read the pinned toolchain
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, tomllib
+          toolchain = tomllib.loads(pathlib.Path("verify/manifest.toml").read_text())["toolchain"]
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              env.write(f"SOLANA_VERSION={toolchain['agave']}\n")
+              env.write(f"ANCHOR_VERSION={toolchain['anchor']}\n")
+          PY
+
       - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             ~/.local/share/solana
-            target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+            ~/.cache/solana
+          key: ${{ runner.os }}-sbf-${{ hashFiles('verify/manifest.toml', 'Cargo.lock') }}
 
       - name: Install the Solana tools
         run: |
@@ -63,4 +69,7 @@ jobs:
       # compares the result with verify/manifest.toml. It fails when the code
       # and the recorded hashes disagree.
       - name: Verify the recorded hashes
-        run: cargo xtask verify --program verifier
+        run: |
+          for program in verifier single_val_consumer single_val_router; do
+            cargo xtask verify --program "$program"
+          done

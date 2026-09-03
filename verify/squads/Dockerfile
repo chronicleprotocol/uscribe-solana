@@ -9,7 +9,7 @@
 #
 # The revision is a commit, not a branch and not a tag. A branch moves. An
 # older tag can ask for an older toolchain, which this image does not hold.
-FROM docker.io/backpackapp/build:v0.29.0
+FROM --platform=linux/amd64 docker.io/backpackapp/build:v0.29.0@sha256:9aee169b2d8b89b4a4243419ae35c176773136e78d751b3e439eff692c9c1293
 
 ARG SQUADS_REPO=https://github.com/Squads-Protocol/v4
 ARG SQUADS_REV=3742e5521a3e833f24a4c6bc024dd1aa5385d010

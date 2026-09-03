@@ -2,8 +2,9 @@
 
 Tooling for validating the contract builds against fixed hashes.
 
-`cargo xtask verify` builds each program in a fixed image, then compares the
-result with the hash in `manifest.toml`.
+`cargo xtask verify` builds each repository program in a fixed image, then
+compares the result with the hash in `manifest.toml`. Third-party source builds
+are explicitly opt-in because they require external network services.
 
 A hash is the SHA-256 of the ELF, with the trailing zeroes removed. Other
 Solana tools report the same value, thus you can compare the numbers with
@@ -22,6 +23,9 @@ The three programs here share one image, because they share one toolchain.
 Squads has its own image, because its `Anchor.toml` asks for other versions. A
 shared image would build one of them wrong.
 
+Both images and container executions are pinned to Linux amd64. This keeps
+Apple Silicon Docker from silently selecting a different build architecture.
+
 ## Two kinds of program
 
 `manifest.toml` has two sections:
@@ -37,8 +41,9 @@ shared image would build one of them wrong.
 Call the following from the root of this repo.
 
 ```bash
-cargo xtask verify                          # every program
+cargo xtask verify                          # every repository program
 cargo xtask verify --program verifier       # one program
+cargo xtask verify --include-externals      # repository and third-party programs
 ```
 
 The command needs Docker on PATH and running. It needs no wallet and no

@@ -21,6 +21,9 @@ pub struct Args {
     /// One program from the manifest. The default is all of them.
     #[arg(long)]
     pub program: Option<String>,
+    /// Also fetch and build third-party programs such as Squads.
+    #[arg(long)]
+    pub include_externals: bool,
 }
 
 /// A program in this repository.
@@ -61,9 +64,7 @@ fn load_manifest(repo: &Path) -> Result<Manifest> {
     let raw =
         std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
     let doc: toml::Value = raw.parse()?;
-    let toolchain = doc
-        .get("toolchain")
-        .context("no [toolchain] in the manifest")?;
+    let toolchain = crate::toolchain::load(repo)?;
 
     let mut programs = vec![];
     for p in doc
@@ -97,8 +98,8 @@ fn load_manifest(repo: &Path) -> Result<Manifest> {
     }
 
     Ok(Manifest {
-        image: field(toolchain, "image")?,
-        arch: field(toolchain, "sbpf_arch")?,
+        image: toolchain.image,
+        arch: toolchain.sbpf_arch,
         programs,
         externals,
     })
@@ -144,7 +145,16 @@ fn build_programs(repo: &Path, m: &Manifest) -> Result<()> {
     dev::step(&format!("building the image {}", m.image));
     docker(
         repo,
-        &["build", "-f", "verify/Dockerfile", "-t", &m.image, "."],
+        &[
+            "build",
+            "--platform",
+            "linux/amd64",
+            "-f",
+            "verify/Dockerfile",
+            "-t",
+            &m.image,
+            ".",
+        ],
         "the image build",
     )?;
 
@@ -165,7 +175,18 @@ fn build_programs(repo: &Path, m: &Manifest) -> Result<()> {
         let mount = format!("{}:/build", repo.display());
         docker(
             repo,
-            &["run", "--rm", "-v", &mount, &m.image, "sh", "-c", &script],
+            &[
+                "run",
+                "--rm",
+                "--platform",
+                "linux/amd64",
+                "-v",
+                &mount,
+                &m.image,
+                "sh",
+                "-c",
+                &script,
+            ],
             &format!("the build of {}", p.name),
         )?;
     }
@@ -182,7 +203,16 @@ fn build_external(repo: &Path, e: &External) -> Result<Vec<u8>> {
     dev::step(&format!("building the image {tag}"));
     docker(
         repo,
-        &["build", "-f", &e.dockerfile, "-t", &tag, "verify"],
+        &[
+            "build",
+            "--platform",
+            "linux/amd64",
+            "-f",
+            &e.dockerfile,
+            "-t",
+            &tag,
+            "verify",
+        ],
         &format!("the image for {}", e.name),
     )?;
 
@@ -197,7 +227,18 @@ fn build_external(repo: &Path, e: &External) -> Result<Vec<u8>> {
     );
     docker(
         repo,
-        &["run", "--rm", "-v", &mount, &tag, "sh", "-c", &script],
+        &[
+            "run",
+            "--rm",
+            "--platform",
+            "linux/amd64",
+            "-v",
+            &mount,
+            &tag,
+            "sh",
+            "-c",
+            &script,
+        ],
         &format!("the copy of {}", e.artifact),
     )?;
 
@@ -220,6 +261,7 @@ fn compare(built: &str, expected: &str, failures: &mut usize) {
 }
 
 pub fn run(repo: &Path, args: Args) -> Result<()> {
+    crate::toolchain::validate_declarations(repo)?;
     let mut m = load_manifest(repo)?;
     if let Some(only) = &args.program {
         m.programs.retain(|p| &p.name == only);
@@ -227,6 +269,8 @@ pub fn run(repo: &Path, args: Args) -> Result<()> {
         if m.programs.is_empty() && m.externals.is_empty() {
             bail!("no program named {only} in verify/manifest.toml");
         }
+    } else if !args.include_externals {
+        m.externals.clear();
     }
 
     let mut failures = 0;
@@ -236,7 +280,7 @@ pub fn run(repo: &Path, args: Args) -> Result<()> {
 
         // The id in the manifest must be the id the code declares. A rename
         // or a new keypair can move one and not the other.
-        let declared = super::Programs::load()?;
+        let declared = super::Programs::declared(repo)?;
         for p in &m.programs {
             println!("\n{} ({})", p.name, p.id);
             let expected = match p.name.as_str() {

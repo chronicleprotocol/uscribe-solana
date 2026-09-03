@@ -416,11 +416,19 @@ pub fn status(rpc: &Rpc) -> Result<Status> {
 /// recovering from a partial upload is exactly the kind of thing not worth
 /// reimplementing.
 pub fn programs(rpc_url: &str, keypair: &str, repo: &Path) -> Result<()> {
-    for name in [
-        "verifier",
-        "uscribe_single_val_consumer",
-        "uscribe_single_val_router",
+    let declared = Programs::declared(repo)?;
+    for (name, expected_id) in [
+        ("verifier", declared.verifier),
+        ("uscribe_single_val_consumer", declared.val),
+        ("uscribe_single_val_router", declared.router),
     ] {
+        let keypair_id = rpc::program_id(name)?;
+        if keypair_id != expected_id {
+            bail!(
+                "target/deploy/{name}-keypair.json has id {keypair_id}, but the program declares \
+                 {expected_id}; use the matching deployment keypair"
+            );
+        }
         println!("  deploying {name}");
         let status = Command::new("solana")
             .args(["program", "deploy"])
@@ -449,12 +457,12 @@ pub struct UpgradeAuthorityArgs {
 /// bootstrap instructions require the deployer to still hold it.
 pub fn upgrade_authority(rpc_url: &str, keypair: &str, args: UpgradeAuthorityArgs) -> Result<()> {
     let new = Pubkey::from_str(&args.new_authority)?;
-    for name in [
-        "verifier",
-        "uscribe_single_val_consumer",
-        "uscribe_single_val_router",
+    let programs = Programs::load()?;
+    for (name, id) in [
+        ("verifier", programs.verifier),
+        ("uscribe_single_val_consumer", programs.val),
+        ("uscribe_single_val_router", programs.router),
     ] {
-        let id = rpc::program_id(name)?;
         println!("  {name} -> {new}");
         let status = Command::new("solana")
             .args(["program", "set-upgrade-authority"])
