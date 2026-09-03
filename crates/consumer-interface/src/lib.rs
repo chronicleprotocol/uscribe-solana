@@ -1,18 +1,17 @@
-//! # uScribe consumer interface + helpers
+//! # uScribe consumer interface
 //!
-//! Shared between the verifier (the poke entrypoint) and any consumer:
-//!
-//! - the `poke(wat, age, payload)` ABI (discriminator + CPI helper)
+//! The verifier and each consumer share this crate. It holds the `poke` ABI:
+//! the discriminator, the arguments, and the CPI helper.
 
 use anchor_lang::prelude::*;
 use solana_program::instruction::{AccountMeta, Instruction};
 use solana_program::program::invoke_signed;
 
-/// Anchor discriminator for a consumer's `poke(wat, payload, proof_uri)`
-/// instruction: `sha256("global:poke")[..8]`.
+/// Anchor discriminator of a consumer's `poke`:
+/// `sha256("global:poke")[..8]`.
 pub const POKE_DISCRIMINATOR: [u8; 8] = [46, 24, 16, 107, 212, 9, 17, 5];
 
-/// Arguments of a consumer's `poke`, in Anchor instruction-argument order.
+/// The arguments of `poke`, in the order Anchor writes them.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
 pub struct PokeArgs {
     pub wat: [u8; 32],
@@ -20,12 +19,13 @@ pub struct PokeArgs {
     pub proof_uri: String,
 }
 
-/// CPIs `poke` on `consumer_program`, signed by `authority` (the verifier's
-/// config PDA). 
-/// Account layout the consumer must expose:
-///   0: authority (signer)  - the verifier PDA; checked by the consumer
-///   1: store (writable)    - the per-wat store
-///   2..: extra             - consumer-specific, forwarded verbatim
+/// Calls `poke` on `consumer_program`. The `authority` signs. It is the
+/// verifier's config PDA.
+///
+/// Each consumer must show these accounts:
+///   0: authority (signer)   - the verifier PDA. The consumer checks it.
+///   1: consumer (writable)  - the account that keeps the value.
+///   2..: extra              - passed on without a change.
 pub fn cpi_poke<'info>(
     consumer_program: AccountInfo<'info>,
     authority: AccountInfo<'info>,
@@ -38,7 +38,7 @@ pub fn cpi_poke<'info>(
     args.serialize(&mut data)?;
 
     let mut metas = Vec::with_capacity(2 + extra.len());
-    // Read-only: the authority only proves who is poking, it is never written.
+    // Read-only. The authority only proves who pokes. Nothing writes it.
     metas.push(AccountMeta::new_readonly(*authority.key, true));
     metas.push(AccountMeta::new(*store.key, false));
 
@@ -54,12 +54,14 @@ pub fn cpi_poke<'info>(
         infos.push(acc.clone());
     }
 
-    let ix = Instruction { program_id: *consumer_program.key, accounts: metas, data };
+    let ix = Instruction {
+        program_id: *consumer_program.key,
+        accounts: metas,
+        data,
+    };
     infos.push(consumer_program);
     invoke_signed(&ix, &infos, signer_seeds).map_err(Into::into)
 }
-
-
 
 #[cfg(test)]
 mod tests {

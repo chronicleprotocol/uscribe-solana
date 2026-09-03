@@ -11,8 +11,14 @@ const SBPF_V3: u8 = 0x03;
 /// The deployable programs, in dependency-free build order.
 const PROGRAMS: [(&str, &str); 3] = [
     ("programs/verifier", "verifier"),
-    ("programs/consumers/val", "uscribe_val_consumer"),
-    ("programs/consumers/val/router", "uscribe_val_router"),
+    (
+        "programs/uscribes/single_val/consumer",
+        "uscribe_single_val_consumer",
+    ),
+    (
+        "programs/uscribes/single_val/router",
+        "uscribe_single_val_router",
+    ),
 ];
 
 const SQUADS_PROGRAM: &str = "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf";
@@ -20,7 +26,6 @@ const SQUADS_PROGRAM: &str = "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf";
 const SQUADS_PROGRAM_CONFIG: &str = "BSTq9w3kZwNwpBXJEvTZz2G9ZTNyKBvoSeXMvwb4cNZr";
 const MAINNET: &str = "https://api.mainnet-beta.solana.com";
 const LOCAL_RPC: &str = "http://127.0.0.1:8899";
-
 
 /// Builds each program on its own.
 pub fn build(repo: &Path) -> Result<()> {
@@ -48,7 +53,11 @@ pub fn build(repo: &Path) -> Result<()> {
     step("sizes");
     for (_, name) in PROGRAMS {
         let so = out.join(format!("{name}.so"));
-        println!("   {:>9} bytes  {}", std::fs::metadata(&so)?.len(), so.display());
+        println!(
+            "   {:>9} bytes  {}",
+            std::fs::metadata(&so)?.len(),
+            so.display()
+        );
     }
     Ok(())
 }
@@ -231,9 +240,9 @@ fn retry(within: Duration, mut f: impl FnMut() -> Result<()>) -> Result<()> {
     Err(last.unwrap_or_else(|| anyhow!("timed out")))
 }
 
-/// Variables `cargo run` injects into our environment. Left in place they
-/// leak into nested builds — Anchor's IDL build resolves a toolchain through
-/// them and fails with `toolchain '{toolchain}' is not installed`.
+/// The variables `cargo run` puts in the environment. They go into a nested
+/// build if they stay. Anchor's IDL build then reads a toolchain from them
+/// and fails with `toolchain '{toolchain}' is not installed`.
 const INHERITED_CARGO_VARS: [&str; 6] = [
     "RUSTUP_TOOLCHAIN",
     "RUSTC",
@@ -257,7 +266,7 @@ fn run(cmd: &mut Command) -> Result<()> {
     }
 }
 
-fn step(msg: &str) {
+pub fn step(msg: &str) {
     println!(">> {msg}");
 }
 

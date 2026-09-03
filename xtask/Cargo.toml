@@ -15,11 +15,13 @@ anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
 k256 = { version = "0.13", features = ["ecdsa"] }
 serde_json = "1"
+sha2 = "0.10"
+toml = "0.8"
 solana-client = "3"
 solana-sdk = "3"
 
 consumer-interface = { path = "../crates/consumer-interface" }
 verifier = { path = "../programs/verifier", features = ["no-entrypoint"] }
-uscribe-val-consumer = { path = "../programs/consumers/val", features = ["no-entrypoint"] }
-uscribe_val_router = { path = "../programs/consumers/val/router", features = ["no-entrypoint"] }
+uscribe-single-val-consumer = { path = "../programs/uscribes/single_val/consumer", features = ["no-entrypoint"] }
+uscribe_single_val_router = { path = "../programs/uscribes/single_val/router", features = ["no-entrypoint"] }
 uscribe-val-reader = { path = "../sdk/val-reader" }

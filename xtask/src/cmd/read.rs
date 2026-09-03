@@ -1,39 +1,61 @@
-//! Reads a feed
+//! Reads a consumer through its router.
 
 use anyhow::{bail, Result};
 use clap::Args as ClapArgs;
+use solana_sdk::pubkey::Pubkey;
 use uscribe_val_reader::parse;
 
 use super::Programs;
-use crate::chain;
 use crate::rpc::Rpc;
 
 #[derive(ClapArgs)]
 pub struct Args {
-    /// The route's index under the router factory.
-    #[arg(long, default_value_t = 0)]
-    route_index: u64,
+    /// The router account to read.
+    #[arg(long)]
+    router: Pubkey,
 }
 
 pub fn run(rpc: &Rpc, args: Args) -> Result<()> {
     let programs = Programs::load()?;
-    let route_key = chain::route(&programs.router, args.route_index);
+    let router_key = args.router;
 
-    let route_data = rpc.account_data(&route_key)?;
-    let route = parse::route(&route_data, &programs.router)
-        .map_err(|e| anyhow::anyhow!("parsing route {route_key}: {e:?}"))?;
+    // One account. This is the read a program does on chain.
+    let router_data = rpc.account_data(&router_key)?;
+    let router = parse::router(&router_data, &programs.router)
+        .map_err(|e| anyhow::anyhow!("parsing router {router_key}: {e:?}"))?;
 
-    let store_account = rpc.client.get_account(&route.store)?;
-    match parse::store(&store_account.data, &store_account.owner, &route.program) {
-        Ok(value) => {
-            println!("route   {route_key} (index {})", route.index);
-            println!("store   {} (program {})", route.store, route.program);
-            println!("wat     0x{}", hex(&route.wat));
-            println!("val     {}", value.val);
-            println!("age     {}", value.age);
+    println!(
+        "router   {router_key} (creator {} nonce {})",
+        router.creator, router.nonce
+    );
+    println!("wat     0x{}", hex(&router.wat));
+    println!("val     {}", router.val);
+    println!("age     {}", router.age);
+    println!("scale   1e{}", uscribe_val_reader::VAL_DECIMALS);
+    if router.age == 0 {
+        println!("state   no value (never refreshed)");
+    }
+
+    // The consumer behind the router, and its value. Thus a router that is
+    // behind is visible.
+    println!(
+        "\nconsumer {} (program {})",
+        router.consumer, router.consumer_program
+    );
+    let store = rpc.client.get_account(&router.consumer)?;
+    match parse::store(&store.data, &store.owner, &router.consumer_program) {
+        Ok(v) if v.age != router.age => {
+            println!("val     {}  age {}", v.val, v.age);
+            bail!(
+                "mirror is behind the consumer by {} seconds",
+                v.age - router.age
+            );
+        }
+        Ok(v) => {
+            println!("val     {}  age {}   (mirror up to date)", v.val, v.age);
             Ok(())
         }
-        Err(e) => bail!("reading {}: {e:?}", route.store),
+        Err(e) => bail!("reading {}: {e:?}", router.consumer),
     }
 }
 

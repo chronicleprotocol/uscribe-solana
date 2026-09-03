@@ -5,9 +5,9 @@ resolution = true
 skip-lint = false
 
 [programs.localnet]
-uscribe_val_consumer = "3nnkzydQABD7cWKiqzT4t1cRJTzJrY2SMyi3Vjjbc73h"
-uscribe_val_router = "Djgn79LQEdmzH5hXfUtzacw62kJGrJn6c4sGC4R2SNSr"
-verifier = "Dnq2YmsdACNnCgyXgVtgwaDvgffTt68sgEKVue2XsgPY"
+uscribe_single_val_consumer = "8ZhqcHyKqBhwXCCYktVcoZLNSAfMFLv6Vw3rYoNKFs5P"
+uscribe_single_val_router = "8wNEW9tmwNZ3tAtGBh7edZfkpWAXQBpU7xWinh7jVN2K"
+verifier = "HPFzGtBt6xw4hyKUXWLDJZe3ijbogAcFVVntGZmdhQtf"
 
 [registry]
 url = "https://api.apr.dev"
@@ -17,7 +17,7 @@ cluster = "localnet"
 wallet = "~/.config/solana/id.json"
 
 [workspace]
-members = ["programs/verifier", "programs/consumers/val", "programs/consumers/val/router"]
+members = ["programs/verifier", "programs/uscribes/single_val/consumer", "programs/uscribes/single_val/router"]
 
 [scripts]
 test = "cargo test --workspace"

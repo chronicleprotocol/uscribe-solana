@@ -1,7 +1,7 @@
 //! Deployment steps
 //!
-//! Each command is idempotent where it can be: initializing twice is refused
-//! by the programs themselves, and `set-owner` is a no-op if already set.
+//! A command is safe to repeat where it can be. The programs refuse a second
+//! start, and `set-owner` does nothing when the owner is already set.
 
 use anchor_lang::{InstructionData, ToAccountMetas};
 use anyhow::{bail, Context, Result};
@@ -29,28 +29,18 @@ fn parse_keys(list: &str) -> Result<Vec<Pubkey>> {
         .collect()
 }
 
-/// Validator addresses, rejecting two that would land in the same registry
-/// slot (`slot = addr[0]`).
-fn parse_validators(inline: &Option<String>, file: &Option<String>) -> Result<Vec<[u8; 20]>> {
-    let hexes: Vec<String> = match (inline, file) {
-        (Some(list), _) => list
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect(),
-        (None, Some(path)) => {
-            let raw = std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
-            let parsed: serde_json::Value = serde_json::from_str(&raw)?;
-            parsed["validators"]
-                .as_array()
-                .context("expected a `validators` array")?
-                .iter()
-                .map(|v| v["address"].as_str().unwrap_or_default().to_string())
-                .collect()
-        }
-        (None, None) => bail!("pass --validators or --validators-file"),
-    };
+/// Validator addresses from a list with commas between. Two addresses in the
+/// same registry slot fail. The slot is `addr[0]`.
+fn parse_validators(list: &str) -> Result<Vec<[u8; 20]>> {
+    let hexes: Vec<String> = list
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    if hexes.is_empty() {
+        bail!("--validators is empty");
+    }
 
     let mut out = vec![];
     for h in &hexes {
@@ -83,26 +73,30 @@ fn decode_hex(s: &str) -> Result<Vec<u8>> {
 
 #[derive(Args)]
 pub struct MultisigArgs {
-    /// Comma-separated member pubkeys. The deployer is not added implicitly.
+    /// The member keys, with commas between. The deployer is not a member.
     #[arg(long, env = "MEMBERS")]
-    members: String,
-    /// Approvals required to execute.
-    #[arg(long, default_value_t = 1)]
-    threshold: u16,
-    /// Seconds between approval and execution.
-    #[arg(long, default_value_t = 0)]
-    time_lock: u32,
+    pub members: String,
+    /// The number of approvals an execution needs.
+    #[arg(long, env = "THRESHOLD", default_value_t = 1)]
+    pub threshold: u16,
+    /// The seconds between an approval and an execution.
+    #[arg(long, env = "TIME_LOCK", default_value_t = 0)]
+    pub time_lock: u32,
 }
 
-/// Creates a Squads multisig and prints its vault — the address every role
-/// and upgrade authority should point at.
-pub fn multisig(rpc: &Rpc, payer: &Keypair, args: MultisigArgs) -> Result<()> {
+/// Makes a Squads multisig and prints its vault. Each role and each upgrade
+/// authority must point to that address.
+pub fn multisig(rpc: &Rpc, payer: &Keypair, args: MultisigArgs) -> Result<Pubkey> {
     let members = parse_keys(&args.members)?;
     if members.is_empty() {
         bail!("--members must list at least one pubkey");
     }
     if args.threshold as usize > members.len() {
-        bail!("threshold {} exceeds {} members", args.threshold, members.len());
+        bail!(
+            "threshold {} exceeds {} members",
+            args.threshold,
+            members.len()
+        );
     }
 
     let create_key = Keypair::new();
@@ -130,31 +124,28 @@ pub fn multisig(rpc: &Rpc, payer: &Keypair, args: MultisigArgs) -> Result<()> {
         args.time_lock
     ));
     println!("  multisig  {address}");
-    println!("  vault     {vault}   <- use this as owner / upgrade authority");
+    println!("  vault     {vault}   <- use this as owner and upgrade authority");
     println!("  createKey {}", create_key.pubkey());
-    Ok(())
+    Ok(vault)
 }
 
 // ── 2. the verifier ─────────────────────────────────────────────────────────
 
 #[derive(Args)]
 pub struct VerifierArgs {
-    /// Signature threshold for a valid poke.
+    /// The number of signatures a poke needs.
     #[arg(long, env = "BAR", default_value_t = 1)]
-    bar: u8,
-    /// Comma-separated 0x… 20-byte validator addresses.
+    pub bar: u8,
+    /// The validator addresses, 20 bytes each, in hex, with commas between.
     #[arg(long, env = "VALIDATORS")]
-    validators: Option<String>,
-    /// A JSON file of `{ "validators": [{ "address": "0x…" }] }`.
-    #[arg(long, env = "VALIDATORS_FILE")]
-    validators_file: Option<String>,
+    pub validators: String,
 }
 
-/// `initialize` (owner = deployer) then `lift` the validator set. Hand the
-/// owner role to the vault afterwards with `set-owner`.
+/// Calls `initialize` with the deployer as owner, then `lift`. Give the owner
+/// role to the vault after that, with `set-owner`.
 pub fn verifier(rpc: &Rpc, payer: &Keypair, args: VerifierArgs) -> Result<()> {
     let programs = Programs::load()?;
-    let validators = parse_validators(&args.validators, &args.validators_file)?;
+    let validators = parse_validators(&args.validators)?;
     let config = chain::verifier_config(&programs.verifier);
 
     if rpc.exists(&config) {
@@ -180,15 +171,24 @@ pub fn verifier(rpc: &Rpc, payer: &Keypair, args: VerifierArgs) -> Result<()> {
             payer,
             &[],
         )?;
-        ok(&format!("verifier.initialize (owner = deployer, bar = {})", args.bar));
+        ok(&format!(
+            "verifier.initialize (owner = deployer, bar = {})",
+            args.bar
+        ));
     }
 
     rpc.send(
         &[Instruction {
             program_id: programs.verifier,
-            accounts: verifier::accounts::OwnerOnly { config, authority: payer.pubkey() }
-                .to_account_metas(None),
-            data: verifier::instruction::Lift { validators: validators.clone() }.data(),
+            accounts: verifier::accounts::OwnerOnly {
+                config,
+                authority: payer.pubkey(),
+            }
+            .to_account_metas(None),
+            data: verifier::instruction::Lift {
+                validators: validators.clone(),
+            }
+            .data(),
         }],
         payer,
         &[],
@@ -200,8 +200,8 @@ pub fn verifier(rpc: &Rpc, payer: &Keypair, args: VerifierArgs) -> Result<()> {
 
 // ── 3. the consumer factory ─────────────────────────────────────────────────
 
-/// `init_factory`, binding the consumer to the deployed verifier. Owner starts
-/// as the deployer; hand it over with `set-owner`.
+/// Calls `init_factory` and binds the consumer to the verifier. The deployer
+/// is the first owner. Give the role away with `set-owner`.
 pub fn consumer(rpc: &Rpc, payer: &Keypair) -> Result<()> {
     let programs = Programs::load()?;
     let factory = chain::val_factory(&programs.val);
@@ -214,10 +214,11 @@ pub fn consumer(rpc: &Rpc, payer: &Keypair) -> Result<()> {
     rpc.send(
         &[Instruction {
             program_id: programs.val,
-            accounts: uscribe_val_consumer::accounts::InitFactory {
+            accounts: uscribe_single_val_consumer::accounts::InitFactory {
                 factory,
                 verifier_program: programs.verifier,
                 verifier_config: chain::verifier_config(&programs.verifier),
+                router_program: programs.router,
                 payer: payer.pubkey(),
                 program: programs.val,
                 program_data: rpc::program_data_address(&programs.val),
@@ -225,7 +226,7 @@ pub fn consumer(rpc: &Rpc, payer: &Keypair) -> Result<()> {
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
-            data: uscribe_val_consumer::instruction::InitFactory {
+            data: uscribe_single_val_consumer::instruction::InitFactory {
                 owner: payer.pubkey(),
             }
             .data(),
@@ -240,7 +241,7 @@ pub fn consumer(rpc: &Rpc, payer: &Keypair) -> Result<()> {
 
 // ── 4. the router factory ───────────────────────────────────────────────────
 
-/// `init_factory` for the route factory. Owner starts as the deployer; hand it
+/// `init_factory` for the router factory. Owner starts as the deployer; hand it
 /// over with `set-owner`.
 pub fn router(rpc: &Rpc, payer: &Keypair) -> Result<()> {
     let programs = Programs::load()?;
@@ -254,7 +255,7 @@ pub fn router(rpc: &Rpc, payer: &Keypair) -> Result<()> {
     rpc.send(
         &[Instruction {
             program_id: programs.router,
-            accounts: uscribe_val_router::accounts::InitFactory {
+            accounts: uscribe_single_val_router::accounts::InitFactory {
                 factory,
                 payer: payer.pubkey(),
                 program: programs.router,
@@ -262,7 +263,7 @@ pub fn router(rpc: &Rpc, payer: &Keypair) -> Result<()> {
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
-            data: uscribe_val_router::instruction::InitFactory {
+            data: uscribe_single_val_router::instruction::InitFactory {
                 owner: payer.pubkey(),
             }
             .data(),
@@ -279,17 +280,17 @@ pub fn router(rpc: &Rpc, payer: &Keypair) -> Result<()> {
 
 #[derive(Args)]
 pub struct SetOwnerArgs {
-    /// verifier | consumer | router
+    /// One of: verifier, consumer, router.
     #[arg(long)]
-    program: String,
-    /// Usually a Squads vault.
+    pub program: String,
+    /// The new owner. Use a Squads vault.
     #[arg(long)]
-    new_owner: String,
+    pub new_owner: String,
 }
 
-/// Hands a program's owner role over, signed by the *current* owner — a
-/// deployment step, not a governed action. Once the vault owns it, further
-/// changes go through Squads.
+/// Gives a program's owner role away. The current owner signs. This is a
+/// deployment step, not a governed action. After the vault holds the role,
+/// each change goes through Squads.
 pub fn set_owner(rpc: &Rpc, payer: &Keypair, args: SetOwnerArgs) -> Result<()> {
     let programs = Programs::load()?;
     let new_owner = Pubkey::from_str(&args.new_owner)?;
@@ -306,21 +307,21 @@ pub fn set_owner(rpc: &Rpc, payer: &Keypair, args: SetOwnerArgs) -> Result<()> {
         },
         "consumer" => Instruction {
             program_id: programs.val,
-            accounts: uscribe_val_consumer::accounts::SetOwner {
+            accounts: uscribe_single_val_consumer::accounts::SetOwner {
                 factory: chain::val_factory(&programs.val),
                 authority: payer.pubkey(),
             }
             .to_account_metas(None),
-            data: uscribe_val_consumer::instruction::SetOwner { new_owner }.data(),
+            data: uscribe_single_val_consumer::instruction::SetOwner { new_owner }.data(),
         },
         "router" => Instruction {
             program_id: programs.router,
-            accounts: uscribe_val_router::accounts::SetOwner {
+            accounts: uscribe_single_val_router::accounts::SetOwner {
                 factory: chain::router_factory(&programs.router),
                 authority: payer.pubkey(),
             }
             .to_account_metas(None),
-            data: uscribe_val_router::instruction::SetOwner { new_owner }.data(),
+            data: uscribe_single_val_router::instruction::SetOwner { new_owner }.data(),
         },
         other => bail!("unknown program {other} (expected verifier | consumer | router)"),
     };
@@ -332,20 +333,42 @@ pub fn set_owner(rpc: &Rpc, payer: &Keypair, args: SetOwnerArgs) -> Result<()> {
 
 // ── status ──────────────────────────────────────────────────────────────────
 
-/// Prints what is deployed and who holds every role — the check to run after
-/// the runbook, and before handing upgrade authority over.
-pub fn status(rpc: &Rpc) -> Result<()> {
+/// What `status` found. It prints this and returns it, thus a test can make
+/// assertions on the data a user reads.
+#[derive(Debug)]
+pub struct Status {
+    pub verifier_owner: Option<Pubkey>,
+    pub bar: Option<u8>,
+    pub consumer_owner: Option<Pubkey>,
+    pub router_owner: Option<Pubkey>,
+    pub upgrade_authorities: Vec<(String, Option<Pubkey>)>,
+}
+
+/// Prints what is on chain and who holds each role. Run it after the runbook,
+/// and before you give the upgrade authority away.
+pub fn status(rpc: &Rpc) -> Result<Status> {
     let programs = Programs::load()?;
+    let mut out = Status {
+        verifier_owner: None,
+        bar: None,
+        consumer_owner: None,
+        router_owner: None,
+        upgrade_authorities: vec![],
+    };
     println!("programs");
     for (name, id) in [
         ("verifier", programs.verifier),
         ("consumer", programs.val),
         ("router", programs.router),
     ] {
-        let deployed = if rpc.exists(&id) { "deployed" } else { "MISSING" };
-        let authority = rpc::upgrade_authority(rpc, &id)
-            .map(|a| a.map_or("none (immutable)".to_string(), |k| k.to_string()))
-            .unwrap_or_else(|_| "unknown".to_string());
+        let deployed = if rpc.exists(&id) {
+            "deployed"
+        } else {
+            "MISSING"
+        };
+        let found = rpc::upgrade_authority(rpc, &id).unwrap_or(None);
+        out.upgrade_authorities.push((name.to_string(), found));
+        let authority = found.map_or("none (immutable)".to_string(), |k| k.to_string());
         println!("  {name:<9} {id}  [{deployed}, upgrade authority {authority}]");
     }
 
@@ -356,6 +379,8 @@ pub fn status(rpc: &Rpc) -> Result<()> {
         // zero-copy layout: discriminator ++ validators[256][20] ++ owner ++ bar ++ bump
         let at = 8 + 256 * 20;
         let owner = Pubkey::try_from(&data[at..at + 32])?;
+        out.verifier_owner = Some(owner);
+        out.bar = Some(data[at + 32]);
         println!("  verifier owner      {owner}  (bar {})", data[at + 32]);
     } else {
         println!("  verifier            not initialized");
@@ -363,22 +388,22 @@ pub fn status(rpc: &Rpc) -> Result<()> {
 
     let factory = chain::val_factory(&programs.val);
     if rpc.exists(&factory) {
-        let f: uscribe_val_consumer::Factory = rpc.fetch(&factory)?;
+        let f: uscribe_single_val_consumer::Factory = rpc.fetch(&factory)?;
+        out.consumer_owner = Some(f.owner);
         println!("  consumer owner      {}", f.owner);
-        println!("  feeds created       {}", f.count);
     } else {
         println!("  consumer factory    not initialized");
     }
 
     let router_factory = chain::router_factory(&programs.router);
     if rpc.exists(&router_factory) {
-        let f: uscribe_val_router::Factory = rpc.fetch(&router_factory)?;
+        let f: uscribe_single_val_router::Factory = rpc.fetch(&router_factory)?;
+        out.router_owner = Some(f.owner);
         println!("  router owner        {}", f.owner);
-        println!("  routes created      {}", f.count);
     } else {
         println!("  router factory      not initialized");
     }
-    Ok(())
+    Ok(out)
 }
 
 //------------------------------------------------------------------------------
@@ -391,7 +416,11 @@ pub fn status(rpc: &Rpc) -> Result<()> {
 /// recovering from a partial upload is exactly the kind of thing not worth
 /// reimplementing.
 pub fn programs(rpc_url: &str, keypair: &str, repo: &Path) -> Result<()> {
-    for name in ["verifier", "uscribe_val_consumer", "uscribe_val_router"] {
+    for name in [
+        "verifier",
+        "uscribe_single_val_consumer",
+        "uscribe_single_val_router",
+    ] {
         println!("  deploying {name}");
         let status = Command::new("solana")
             .args(["program", "deploy"])
@@ -411,20 +440,20 @@ pub fn programs(rpc_url: &str, keypair: &str, repo: &Path) -> Result<()> {
 
 #[derive(Args)]
 pub struct UpgradeAuthorityArgs {
-    /// The new upgrade authority — the governance vault.
+    /// The new upgrade authority. Use the governance vault.
     #[arg(long)]
     new_authority: String,
 }
 
 /// Hands every program's upgrade authority over. Do this **last**: the
 /// bootstrap instructions require the deployer to still hold it.
-pub fn upgrade_authority(
-    rpc_url: &str,
-    keypair: &str,
-    args: UpgradeAuthorityArgs,
-) -> Result<()> {
+pub fn upgrade_authority(rpc_url: &str, keypair: &str, args: UpgradeAuthorityArgs) -> Result<()> {
     let new = Pubkey::from_str(&args.new_authority)?;
-    for name in ["verifier", "uscribe_val_consumer", "uscribe_val_router"] {
+    for name in [
+        "verifier",
+        "uscribe_single_val_consumer",
+        "uscribe_single_val_router",
+    ] {
         let id = rpc::program_id(name)?;
         println!("  {name} -> {new}");
         let status = Command::new("solana")

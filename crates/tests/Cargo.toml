@@ -22,8 +22,8 @@ litesvm = "0.13"
 solana-sdk = "3"
 
 verifier = { path = "../../programs/verifier", features = ["no-entrypoint"] }
-uscribe-val-consumer = { path = "../../programs/consumers/val", features = ["no-entrypoint"] }
-uscribe_val_router = { path = "../../programs/consumers/val/router", features = ["no-entrypoint"] }
+uscribe-single-val-consumer = { path = "../../programs/uscribes/single_val/consumer", features = ["no-entrypoint"] }
+uscribe_single_val_router = { path = "../../programs/uscribes/single_val/router", features = ["no-entrypoint"] }
 consumer-interface = { path = "../consumer-interface" }
 
 [dev-dependencies]

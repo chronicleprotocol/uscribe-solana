@@ -4,17 +4,22 @@ A Solana (Anchor) port of *ChronicleProtocol* [uScribe](https://github.com/chron
 
 ## Architecture
 
-The oracle is built around a global [`verifier`](programs/verifier/src/verify.rs) program that is responsible to validating all oracle updates. This program maintains a global config PDA with a validator set stored in the ethereum address format and a `bar` value. All oracle updates must be correctly signed by `bar` validators from the config set. 
+The oracle is built around a global [`verifier`](programs/verifier/src/lib.rs) program that is responsible to validating all oracle updates. This program maintains a global config PDA with a validator set stored in the ethereum address format and a `bar` value. All oracle updates must be correctly signed by `bar` validators from the config set. 
 
-The `verifier` program after validating an oracle update forwards the update to the relevant `consumer` which receives the update bytes. The verifier generically forwards the signed payload to consumers, meaning the consumer implementation is left open ended, depending on the oracle requirements. Currently, a (val, age) pair consumer and factory is implemented in this repo, ([consumer](/programs/consumers/val/src/lib.rs)).
+The `verifier` program after validating an oracle update forwards the update to the relevant `consumer` which receives the update bytes. The verifier generically forwards the signed payload to consumers, meaning the consumer implementation is left open ended, depending on the oracle requirements. Currently, a (val, age) pair consumer and factory is implemented in this repo, ([consumer](/programs/uscribes/single_val/consumer/src/lib.rs) and [router](/programs/uscribes/single_val/router/src/lib.rs)).
+
+The existing (val,age) `consumer` is also paired with a `router` which is the contract that should be read by the client. The `router` has a the `consumer` it reads from set in config, with this value being updatable by an owner. The `consumer` implementation also has its respective `router` stored and when poked it will call `pull` on the router such that the `router` and `consumer` are always in-sync. This mechanism allows for two consumers to be poked in parallel, representing the current and upgraded data model for testing. Once required the `router` can be pointed at the new `consumer` without any changes required by those reading from the `router` as an oracle. Since the `router` always stores the current (val,age) pair itself, a reader of the oracle only needs to reference the `router` in a transaction that reads the oracle and so requires no awareness of the current `consumer`.
+
 
 ## SDK (Reading Oracles)
 
-All oracles implemented within this repo will operate using a router pattern. An [SDK](/sdk/val-reader/src/lib.rs) is provided to read updates from the (val,age) pair oracles. This SDK provides two methods for reading.
+The SDK provides two methods for reading:
 
-- Non CPI: A CPI free method, that parses the storage of both the router and the consumer directly, requires the router and consumer accounts to be provided. The val, age pair stored in the consumer will be returned and the pointing of the router to the provided consumer will also be validated. 
+- Non CPI: reads the router account directly. It returns the copied val/age pair. It gives an error if the router holds no value.
 
-- CPI: A CPI interface to read the val age pair from a router.
+- CPI: calls the router's `read_with_age`. Use this if you prefer the router to do the checks.
+
+See [sdk/Integration.md](sdk/Integration.md) for docs on SDK usage. 
 
 ## Governance
 

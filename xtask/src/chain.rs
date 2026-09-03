@@ -1,10 +1,10 @@
 //! PDAs, the Chronicle Signed Message, and the poke flow.
 
-use solana_program::keccak;
 use anchor_lang::{InstructionData, ToAccountMetas};
 use anyhow::Result;
 use k256::ecdsa::{RecoveryId, SigningKey};
-use solana_sdk::instruction::Instruction;
+use solana_program::keccak;
+use solana_sdk::instruction::{AccountMeta, Instruction};
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::{Keypair, Signer};
 use solana_sdk_ids::system_program;
@@ -19,30 +19,38 @@ pub fn verifier_config(verifier_id: &Pubkey) -> Pubkey {
 }
 
 pub fn val_factory(val_id: &Pubkey) -> Pubkey {
-    Pubkey::find_program_address(&[uscribe_val_consumer::Factory::SEED], val_id).0
+    Pubkey::find_program_address(&[uscribe_single_val_consumer::Factory::SEED], val_id).0
 }
 
-pub fn val_store(val_id: &Pubkey, index: u64) -> Pubkey {
+pub fn val_store(val_id: &Pubkey, creator: &Pubkey, nonce: u64) -> Pubkey {
     Pubkey::find_program_address(
-        &[uscribe_val_consumer::ValStore::SEED, &index.to_le_bytes()],
+        &[
+            uscribe_single_val_consumer::Consumer::SEED,
+            creator.as_ref(),
+            &nonce.to_le_bytes(),
+        ],
         val_id,
     )
     .0
 }
 
 pub fn router_factory(router_id: &Pubkey) -> Pubkey {
-    Pubkey::find_program_address(&[uscribe_val_router::Factory::SEED], router_id).0
+    Pubkey::find_program_address(&[uscribe_single_val_router::Factory::SEED], router_id).0
 }
 
-pub fn route(router_id: &Pubkey, index: u64) -> Pubkey {
+pub fn router(router_id: &Pubkey, creator: &Pubkey, nonce: u64) -> Pubkey {
     Pubkey::find_program_address(
-        &[uscribe_val_router::Route::SEED, &index.to_le_bytes()],
+        &[
+            uscribe_single_val_router::Router::SEED,
+            creator.as_ref(),
+            &nonce.to_le_bytes(),
+        ],
         router_id,
     )
     .0
 }
 
-/// One scratch per `(opener, wat)`: a relayer reuses it for every poke of a feed.
+/// One scratch per `(opener, wat)`: a relayer reuses it for every poke of a consumer.
 pub fn poke_scratch(verifier_id: &Pubkey, opener: &Pubkey, wat: &[u8; 32]) -> Pubkey {
     Pubkey::find_program_address(
         &[verifier::PokeScratch::SEED, opener.as_ref(), wat],
@@ -116,19 +124,30 @@ pub fn gen_validators(count: usize) -> Vec<Validator> {
 
 // ── the poke flow ───────────────────────────────────────────────────────────
 
-/// Signatures per accumulate instruction — 65 bytes each against the
-/// 1232-byte packet cap.
-const SIGS_PER_TX: usize = 10;
+/// Signatures per accumulate instruction. Each one is 65 bytes, against a
+/// packet limit of 1232 bytes.
+///
+/// Two limits, because the combined transaction carries `open` and `finalize`
+/// too: `open + accumulate(n) + finalize` measures 1180 bytes at n=8 and 1245
+/// at n=9, while a lone `accumulate(13)` is 1198. Exceeding either builds a
+/// transaction the cluster silently drops.
+const SIGS_PER_COMBINED_TX: usize = 8;
+const SIGS_PER_TX: usize = 13;
 
-/// Pokes a consumer through the verifier's scratch flow. Small bars batch
-/// `open + accumulate + finalize` into one atomic transaction; larger ones
-/// spill the accumulate step across extra transactions first.
+/// Pokes a consumer through the verifier's scratch flow, refreshing the router
+/// mirror in the same transaction as the finalize so readers never see the
+/// consumer move without the router following.
+///
+/// Small bars batch `open + accumulate + finalize + refresh` into one atomic
+/// transaction; larger ones spill the accumulate step across extra
+/// transactions first.
 #[allow(clippy::too_many_arguments)]
 pub fn poke(
     rpc: &Rpc,
     verifier_id: &Pubkey,
     consumer_program: &Pubkey,
-    consumer_store: &Pubkey,
+    consumer: &Pubkey,
+    router: Option<Pubkey>,
     wat: [u8; 32],
     payload: Vec<u8>,
     proof_uri: String,
@@ -151,8 +170,14 @@ pub fn poke(
         data: verifier::instruction::PokeOpen { wat, digest }.data(),
     };
 
+    // One transaction only if the signatures also leave room for open+finalize.
+    let per_tx = if sigs.len() <= SIGS_PER_COMBINED_TX {
+        SIGS_PER_COMBINED_TX
+    } else {
+        SIGS_PER_TX
+    };
     let batches: Vec<Instruction> = sigs
-        .chunks(SIGS_PER_TX)
+        .chunks(per_tx)
         .map(|chunk| Instruction {
             program_id: *verifier_id,
             accounts: verifier::accounts::PokeAccumulate {
@@ -161,21 +186,40 @@ pub fn poke(
                 payer: opener.pubkey(),
             }
             .to_account_metas(None),
-            data: verifier::instruction::PokeAccumulate { sigs: chunk.to_vec() }.data(),
+            data: verifier::instruction::PokeAccumulate {
+                sigs: chunk.to_vec(),
+            }
+            .data(),
         })
         .collect();
 
+    let mut finalize_accounts = verifier::accounts::PokeFinalize {
+        config,
+        scratch,
+        payer: opener.pubkey(),
+        consumer_program: *consumer_program,
+        consumer: *consumer,
+    }
+    .to_account_metas(None);
+    // The consumer pushes its new value into the router mid-poke, so the router
+    // rides along as trailing accounts on finalize. Omit them and the poke
+    // simply lands unlinked.
+    if let Some(router) = router {
+        finalize_accounts.push(AccountMeta::new_readonly(
+            uscribe_single_val_router::ID,
+            false,
+        ));
+        finalize_accounts.push(AccountMeta::new(router, false));
+    }
     let finalize = Instruction {
         program_id: *verifier_id,
-        accounts: verifier::accounts::PokeFinalize {
-            config,
-            scratch,
-            payer: opener.pubkey(),
-            consumer_program: *consumer_program,
-            consumer_store: *consumer_store,
+        accounts: finalize_accounts,
+        data: verifier::instruction::PokeFinalize {
+            wat,
+            payload,
+            proof_uri,
         }
-        .to_account_metas(None),
-        data: verifier::instruction::PokeFinalize { wat, payload, proof_uri }.data(),
+        .data(),
     };
 
     if batches.len() <= 1 {
@@ -192,5 +236,7 @@ pub fn poke(
     for batch in &batches[1..] {
         rpc.send_with_budget(std::slice::from_ref(batch), opener, &[])?;
     }
+    // The push is inside finalize, so a landed poke and its mirror are always
+    // the same transaction.
     rpc.send_with_budget(&[finalize], opener, &[])
 }

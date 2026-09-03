@@ -119,22 +119,28 @@ fn set_owner() {
 fn set_owner_is_owner_gated() {
     let mut env = Env::bootstrapped();
     let outsider = env.outsider.insecure_clone();
-    assert_err(env.set_verifier_owner_as(&outsider, Keypair::new().pubkey()), "NotOwner");
+    assert_err(
+        env.set_verifier_owner_as(&outsider, Keypair::new().pubkey()),
+        "NotOwner",
+    );
 }
 
 // ── signature verification ───────────────────────────────────────────────────
 //
-// The signature rules live in one place (`recover_validator_id`), reached both
-// by `poke` (one-shot) and by `poke_accumulate`; these drive the
-// scratch path, which works at any bar.
+// The signature rules are in one place. `poke_accumulate` uses them. These
+// tests drive the scratch path, which works at any `bar`.
 
-/// The scratch is keyed on `(payer, wat)`; these tests only exercise signature
-/// verification, so they all share one arbitrary feed.
+/// A scratch belongs to one `(payer, wat)` pair. These tests check only the
+/// signatures. Thus they share one consumer.
 fn test_wat() -> [u8; 32] {
     wat_of("ETH/USD")
 }
 
-fn open_and_accumulate(env: &mut Env, d: [u8; 32], sigs: Vec<verifier::crypto::Signature>) -> TxResult {
+fn open_and_accumulate(
+    env: &mut Env,
+    d: [u8; 32],
+    sigs: Vec<verifier::crypto::Signature>,
+) -> TxResult {
     env.poke_open(test_wat(), d).unwrap();
     env.poke_accumulate(test_wat(), sigs)
 }
@@ -158,17 +164,30 @@ fn poke_verify_rejects_below_bar() {
     let payer = env.payer.pubkey();
     env.poke_open(test_wat(), d).unwrap();
     assert_err(env.poke_verify(test_wat(), &payer), "BarNotReached");
-    env.poke_accumulate(test_wat(), vec![env.validators[0].sign(&d)]).unwrap();
+    env.poke_accumulate(test_wat(), vec![env.validators[0].sign(&d)])
+        .unwrap();
     assert_err(env.poke_verify(test_wat(), &payer), "BarNotReached");
 }
 
+/// A damaged `r` always fails, but not always in the same way. The validator
+/// keys are random. For some keys the damaged `r` still recovers a wrong
+/// public key, which gives `UnknownValidator`. For others the recovery
+/// fails, which gives `SignatureInvalid`. Both are correct. The test shows
+/// that a damaged signature never counts toward `bar`.
 #[test]
 fn verify_rejects_signature_is_corrupted() {
     let mut env = Env::bootstrapped();
     let d = digest("some chronicle message");
     let mut sig = env.validators[0].sign(&d);
     sig.r[0] ^= 0xff;
-    assert_err(open_and_accumulate(&mut env, d, vec![sig]), "SignatureInvalid");
+    assert_err_any(
+        open_and_accumulate(&mut env, d, vec![sig]),
+        &["SignatureInvalid", "UnknownValidator"],
+    );
+
+    let scratch: verifier::PokeScratch =
+        env.fetch(&poke_scratch_pda(&env.payer.pubkey(), &test_wat()));
+    assert_eq!(scratch.signer_count(), 0, "nothing was recorded");
 }
 
 #[test]
@@ -176,7 +195,10 @@ fn verify_rejects_signature_is_from_non_validator() {
     let mut env = Env::bootstrapped();
     let d = digest("some chronicle message");
     let stranger = gen_validators(1).pop().unwrap();
-    assert_err(open_and_accumulate(&mut env, d, vec![stranger.sign(&d)]), "UnknownValidator");
+    assert_err(
+        open_and_accumulate(&mut env, d, vec![stranger.sign(&d)]),
+        "UnknownValidator",
+    );
 }
 
 #[test]
@@ -185,7 +207,10 @@ fn verify_rejects_signature_over_different_message() {
     let d = digest("some chronicle message");
     let other = digest("a different message");
     let sig = env.validators[0].sign(&other);
-    assert_err(open_and_accumulate(&mut env, d, vec![sig]), "UnknownValidator");
+    assert_err(
+        open_and_accumulate(&mut env, d, vec![sig]),
+        "UnknownValidator",
+    );
 }
 
 #[test]
@@ -196,7 +221,10 @@ fn verify_rejects_signature_has_invalid_recovery_id() {
         let mut sig = env.validators[0].sign(&d);
         sig.v = v;
         let mut fresh = Env::bootstrapped();
-        assert_err(open_and_accumulate(&mut fresh, d, vec![sig]), "SignatureInvalid");
+        assert_err(
+            open_and_accumulate(&mut fresh, d, vec![sig]),
+            "SignatureInvalid",
+        );
     }
 }
 
@@ -206,27 +234,50 @@ fn verify_rejects_double_signing() {
     env.set_bar(2).unwrap();
     let d = digest("some chronicle message");
     let sig = env.validators[0].sign(&d);
-    assert_err(open_and_accumulate(&mut env, d, vec![sig.clone(), sig]), "DuplicateSigner");
+    assert_err(
+        open_and_accumulate(&mut env, d, vec![sig.clone(), sig]),
+        "DuplicateSigner",
+    );
 }
 
 #[test]
 fn poke_rejects_signature_count_lt_bar() {
     let mut env = Env::bootstrapped();
     env.set_bar(2).unwrap();
-    let feed = env.create_feed("ETH/USD");
+    let consumer = env.create_consumer("ETH/USD");
     let age = env.next_age();
-    assert_err(env.poke_with(&feed, PokeArgs { sigs: Some(vec![]), ..PokeArgs::new(age, E18) }), "BarNotReached");
+    assert_err(
+        env.poke_with(
+            &consumer,
+            PokeArgs {
+                sigs: Some(vec![]),
+                ..PokeArgs::new(age, E18)
+            },
+        ),
+        "BarNotReached",
+    );
 }
 
 #[test]
 fn poke_accepts_more_signatures_than_bar() {
     let mut env = Env::bootstrapped(); // bar = 1
-    let feed = env.create_feed("ETH/USD");
+    let consumer = env.create_consumer("ETH/USD");
     let age = env.next_age();
     let payload = encode_poke_data(age, E18);
-    let d = digest_of(&feed.wat, &payload, "ipfs://proof");
+    let d = digest_of(&consumer.wat, &payload, "ipfs://proof");
     // Accumulation proves *at least* bar signed, so extra signatures are fine.
     let sigs = vec![env.validators[0].sign(&d), env.validators[1].sign(&d)];
-    env.poke_with(&feed, PokeArgs { sigs: Some(sigs), ..PokeArgs::new(age, E18) }).unwrap();
-    assert_eq!(env.fetch::<uscribe_val_consumer::ValStore>(&feed.store).age, age);
+    env.poke_with(
+        &consumer,
+        PokeArgs {
+            sigs: Some(sigs),
+            ..PokeArgs::new(age, E18)
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        env.fetch::<uscribe_single_val_consumer::Consumer>(&consumer.address)
+            .age,
+        age
+    );
 }
