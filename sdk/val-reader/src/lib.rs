@@ -112,10 +112,17 @@ impl From<ReadError> for ProgramError {
 /// It fails with [`ReadError::NoValue`] while the router holds no value. Apply
 /// your own staleness limit to `age`.
 pub fn read(router: &AccountInfo) -> Result<ValueAge, ReadError> {
-    let data = router.try_borrow_data().map_err(|_| ReadError::AccountBorrowFailed)?;
+    let data = router
+        .try_borrow_data()
+        .map_err(|_| ReadError::AccountBorrowFailed)?;
     let r = parse::router(&data, router.owner)?;
     let expected = Pubkey::create_program_address(
-        &[ROUTER_SEED, r.creator.as_ref(), &r.nonce.to_le_bytes(), &[r.bump]],
+        &[
+            ROUTER_SEED,
+            r.creator.as_ref(),
+            &r.nonce.to_le_bytes(),
+            &[r.bump],
+        ],
         &VAL_CONSUMER_ROUTER_ID,
     )
     .map_err(|_| ReadError::WrongRoute)?;
@@ -125,7 +132,10 @@ pub fn read(router: &AccountInfo) -> Result<ValueAge, ReadError> {
     if r.age == 0 {
         return Err(ReadError::NoValue);
     }
-    Ok(ValueAge { val: r.val, age: r.age })
+    Ok(ValueAge {
+        val: r.val,
+        age: r.age,
+    })
 }
 
 /// Reads `(val, age)` with a CPI to `read_with_age`. The answer is the same
@@ -189,15 +199,17 @@ pub mod parse {
             consumer_program: Pubkey::new_from_array(
                 data[ROUTER_PROGRAM..ROUTER_CONSUMER].try_into().unwrap(),
             ),
-            consumer: Pubkey::new_from_array(data[ROUTER_CONSUMER..ROUTER_CREATOR].try_into().unwrap()),
+            consumer: Pubkey::new_from_array(
+                data[ROUTER_CONSUMER..ROUTER_CREATOR].try_into().unwrap(),
+            ),
             creator: Pubkey::new_from_array(data[ROUTER_CREATOR..ROUTER_NONCE].try_into().unwrap()),
             nonce: u64::from_le_bytes(data[ROUTER_NONCE..ROUTER_BUMP].try_into().unwrap()),
             bump: data[ROUTER_BUMP],
             decimals: data[ROUTER_DECIMALS],
             name: {
-                let len = u32::from_le_bytes(
-                    data[ROUTER_NAME_LEN..ROUTER_FIXED_END].try_into().unwrap(),
-                ) as usize;
+                let len =
+                    u32::from_le_bytes(data[ROUTER_NAME_LEN..ROUTER_FIXED_END].try_into().unwrap())
+                        as usize;
                 let end = ROUTER_FIXED_END
                     .checked_add(len)
                     .filter(|e| *e <= data.len())
@@ -320,10 +332,15 @@ mod tests {
             false,
             &mut lamports,
             &mut data,
-            &VAL_CONSUMER_ROUTER_ID, false);
+            &VAL_CONSUMER_ROUTER_ID,
+            false,
+        );
         assert_eq!(
             read(&info).unwrap(),
-            ValueAge { val: 42 * 10u128.pow(18), age: 1_784_620_000 }
+            ValueAge {
+                val: 42 * 10u128.pow(18),
+                age: 1_784_620_000
+            }
         );
     }
 
@@ -333,8 +350,7 @@ mod tests {
         let (key, mut data) = router_account(1, 2);
         let mut lamports = 1u64;
         let other = Pubkey::new_unique();
-        let info =
-            AccountInfo::new(&key, false, false, &mut lamports, &mut data, &other, false);
+        let info = AccountInfo::new(&key, false, false, &mut lamports, &mut data, &other, false);
         assert_eq!(read(&info), Err(ReadError::InvalidOwner));
     }
 
@@ -351,7 +367,9 @@ mod tests {
             false,
             &mut lamports,
             &mut data,
-            &VAL_CONSUMER_ROUTER_ID, false);
+            &VAL_CONSUMER_ROUTER_ID,
+            false,
+        );
         assert_eq!(read(&info), Err(ReadError::WrongRoute));
     }
 
@@ -366,7 +384,9 @@ mod tests {
             false,
             &mut lamports,
             &mut data,
-            &VAL_CONSUMER_ROUTER_ID, false);
+            &VAL_CONSUMER_ROUTER_ID,
+            false,
+        );
         assert_eq!(read(&info), Err(ReadError::NoValue));
     }
 
@@ -377,21 +397,36 @@ mod tests {
         let key = Pubkey::new_unique();
         let (mut l1, mut l2) = (1u64, 1u64);
         let (mut d1, mut d2) = (vec![], vec![]);
-        let program =
-            AccountInfo::new(&not_router, false, false, &mut l1, &mut d1, &not_router, true);
+        let program = AccountInfo::new(
+            &not_router,
+            false,
+            false,
+            &mut l1,
+            &mut d1,
+            &not_router,
+            true,
+        );
         let router = AccountInfo::new(
             &key,
             false,
             false,
             &mut l2,
             &mut d2,
-            &VAL_CONSUMER_ROUTER_ID, false);
-        assert_eq!(read_via_cpi(&program, &router), Err(ReadError::WrongProgram));
+            &VAL_CONSUMER_ROUTER_ID,
+            false,
+        );
+        assert_eq!(
+            read_via_cpi(&program, &router),
+            Err(ReadError::WrongProgram)
+        );
     }
 
     #[test]
     fn router_discriminator_matches() {
-        assert_eq!(uscribe_single_val_router::Router::DISCRIMINATOR, ROUTER_DISCRIMINATOR);
+        assert_eq!(
+            uscribe_single_val_router::Router::DISCRIMINATOR,
+            ROUTER_DISCRIMINATOR
+        );
     }
 
     #[test]
@@ -424,7 +459,10 @@ mod tests {
 
     #[test]
     fn value_age_return_encoding_matches() {
-        let expected = uscribe_single_val_router::ValueAge { val: 42u128 << 90, age: 1_784_620_000 };
+        let expected = uscribe_single_val_router::ValueAge {
+            val: 42u128 << 90,
+            age: 1_784_620_000,
+        };
         let data = borsh::to_vec(&expected).unwrap();
         let parsed = parse::value_age(&data).unwrap();
         assert_eq!(parsed.val, expected.val);
@@ -485,14 +523,24 @@ mod tests {
             name: "ETH/USD".into(),
             proof_uri: "ipfs://demo".into(),
         };
-        let store_data = account_bytes(uscribe_single_val_consumer::Consumer::DISCRIMINATOR, &store);
+        let store_data =
+            account_bytes(uscribe_single_val_consumer::Consumer::DISCRIMINATOR, &store);
 
         let owner = Pubkey::new_unique();
         let from_store = parse::store(&store_data, &owner, &owner).unwrap();
         let from_router = parse::store(&router_data, &owner, &owner).unwrap();
         assert_eq!(from_store, from_router);
-        assert_eq!(from_store, ValueAge { val: router.val, age: router.age });
-        assert_eq!(parse::wat(&router_data).unwrap(), parse::wat(&store_data).unwrap());
+        assert_eq!(
+            from_store,
+            ValueAge {
+                val: router.val,
+                age: router.age
+            }
+        );
+        assert_eq!(
+            parse::wat(&router_data).unwrap(),
+            parse::wat(&store_data).unwrap()
+        );
     }
 
     #[test]
@@ -502,9 +550,11 @@ mod tests {
         assert_eq!(parse::store(&data, &owner, &owner), Err(ReadError::NoValue));
         data[AGE_OFFSET] = 1;
         let other = Pubkey::new_unique();
-        assert_eq!(parse::store(&data, &owner, &other), Err(ReadError::InvalidOwner));
+        assert_eq!(
+            parse::store(&data, &owner, &other),
+            Err(ReadError::InvalidOwner)
+        );
     }
-
 }
 
 // The parsers read account data that nobody can trust. Thus they must never

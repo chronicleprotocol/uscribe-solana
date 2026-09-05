@@ -54,12 +54,14 @@ pub fn cpi_poke<'info>(
         infos.push(acc.clone());
     }
 
-    let ix = Instruction { program_id: *consumer_program.key, accounts: metas, data };
+    let ix = Instruction {
+        program_id: *consumer_program.key,
+        accounts: metas,
+        data,
+    };
     infos.push(consumer_program);
     invoke_signed(&ix, &infos, signer_seeds).map_err(Into::into)
 }
-
-
 
 #[cfg(test)]
 mod tests {

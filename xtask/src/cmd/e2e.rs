@@ -63,7 +63,9 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     println!("\n[1] Running the deployment steps…");
 
     // Step 3 of the runbook. The validator has Squads v4 from mainnet.
-    let members: Vec<String> = (0..3).map(|_| Keypair::new().pubkey().to_string()).collect();
+    let members: Vec<String> = (0..3)
+        .map(|_| Keypair::new().pubkey().to_string())
+        .collect();
     let vault = deploy::multisig(
         rpc,
         deployer,
@@ -110,7 +112,11 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     // Step 10.
     println!();
     let status = deploy::status(rpc)?;
-    check!(status.bar == Some(args.bar), "status reports bar = {}", args.bar);
+    check!(
+        status.bar == Some(args.bar),
+        "status reports bar = {}",
+        args.bar
+    );
     check!(
         status.verifier_owner == Some(owner.pubkey())
             && status.consumer_owner == Some(owner.pubkey())
@@ -160,7 +166,9 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
             &anyone,
             &[],
         )?;
-        ok(&format!("consumer \"{name}\" minted by a key with no role at {child}"));
+        ok(&format!(
+            "consumer \"{name}\" minted by a key with no role at {child}"
+        ));
     }
 
     rpc.send(
@@ -204,7 +212,10 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     );
     rpc.send(&[bind_ix(&anyone)], &anyone, &[])?;
     let bound: uscribe_single_val_consumer::Consumer = rpc.fetch(&store)?;
-    check!(bound.router == router, "the creator set the consumer's router");
+    check!(
+        bound.router == router,
+        "the creator set the consumer's router"
+    );
     check!(
         rpc.send(&[bind_ix(&anyone)], &anyone, &[]).is_err(),
         "binding is once only"
@@ -245,10 +256,16 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     )?;
 
     let stored: uscribe_single_val_consumer::Consumer = rpc.fetch(&store)?;
-    check!(stored.val == expected_val, "the stored value is {expected_val}");
+    check!(
+        stored.val == expected_val,
+        "the stored value is {expected_val}"
+    );
     check!(stored.decimals == 18, "stored decimals == 18");
     check!(stored.age == age, "stored age == {age}");
-    check!(stored.proof_uri == proof_uri, "stored proof URI == {proof_uri}");
+    check!(
+        stored.proof_uri == proof_uri,
+        "stored proof URI == {proof_uri}"
+    );
     check!(
         stored.verifier_program == programs.verifier && stored.verifier_config == verifier_config,
         "the consumer holds the verifier it was bound to (program and config)"
@@ -263,7 +280,10 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
         parsed.val == expected_val && parsed.age == age,
         "one-account read (the router alone) matches the poke"
     );
-    check!(parsed.consumer == store, "the router resolves to the minted consumer");
+    check!(
+        parsed.consumer == store,
+        "the router resolves to the minted consumer"
+    );
 
     // ══ 5. offboard and onboard ═══════════════════════════════════════════════
     println!("\n[5] Retiring and reviving BTC/USD…");

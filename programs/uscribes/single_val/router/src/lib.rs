@@ -27,23 +27,32 @@ pub mod uscribe_single_val_router {
     //------------------------------------------------------------------------------
     // Init
 
-    /// Starts the factory. Only the program upgrade authority can do this.
+    /// Starts the factory.
+    ///
+    /// Only callable by the program upgrade authority.
     pub fn init_factory(ctx: Context<InitFactory>, owner: Pubkey) -> Result<()> {
         let f = &mut ctx.accounts.factory;
         f.owner = owner;
         f.bump = ctx.bumps.factory;
-        emit!(OwnerUpdated { old_owner: Pubkey::default(), new_owner: owner });
+        emit!(OwnerUpdated {
+            old_owner: Pubkey::default(),
+            new_owner: owner
+        });
         Ok(())
     }
 
     //------------------------------------------------------------------------------
     // Role Management
 
-
-    /// Gives the owner role to `new_owner`. Only the owner can do this.
+    /// Gives the owner role to `new_owner`.
+    ///
+    /// Only callable by the owner.
     pub fn set_owner(ctx: Context<SetOwner>, new_owner: Pubkey) -> Result<()> {
         let f = &mut ctx.accounts.factory;
-        emit!(OwnerUpdated { old_owner: f.owner, new_owner });
+        emit!(OwnerUpdated {
+            old_owner: f.owner,
+            new_owner
+        });
         f.owner = new_owner;
         Ok(())
     }
@@ -59,10 +68,12 @@ pub mod uscribe_single_val_router {
     /// puts mints in sequence.
     ///
     /// `name`:  The pair name, for example `ETH/USD`. 128 bytes at most.
-    ///          The `wat` comes from it, thus the two cannot disagree.
-    /// `nonce`: The creator's salt. It keeps their routers apart.
+    /// `nonce`: The creator's salt.
     pub fn create(ctx: Context<Create>, name: String, nonce: u64) -> Result<()> {
-        require!(!name.is_empty() && name.len() <= MAX_NAME, RouterError::BadName);
+        require!(
+            !name.is_empty() && name.len() <= MAX_NAME,
+            RouterError::BadName
+        );
         let wat = keccak::hash(name.as_bytes()).to_bytes();
         let creator = ctx.accounts.creator.key();
         let router = &mut ctx.accounts.router;
@@ -86,10 +97,13 @@ pub mod uscribe_single_val_router {
         Ok(())
     }
 
-    /// Points a router at a different consumer.
+    /// Points a router at a different consumer. Every reader of that router
+    /// moves at the same time.
     ///
     /// The old consumer keeps its link, but the router refuses its value from
-    /// now on.
+    /// now on. Its pokes fail. Retire it.
+    ///
+    /// Only callable by the owner.
     pub fn set_consumer(ctx: Context<SetConsumer>) -> Result<()> {
         let router = &mut ctx.accounts.router;
         router.consumer_program = ctx.accounts.consumer_program.key();
@@ -149,7 +163,11 @@ pub mod uscribe_single_val_router {
         let router = &ctx.accounts.router;
         require!(router.age != 0, RouterError::NoValue);
         let mut buf = Vec::new();
-        ValueAge { val: router.val, age: router.age }.serialize(&mut buf)?;
+        ValueAge {
+            val: router.val,
+            age: router.age,
+        }
+        .serialize(&mut buf)?;
         set_return_data(&buf);
         Ok(())
     }
@@ -310,7 +328,6 @@ pub struct SetConsumer<'info> {
     #[account(constraint = authority.key() == factory.owner @ RouterError::NotOwner)]
     pub authority: Signer<'info>,
 }
-
 
 #[derive(Accounts)]
 pub struct Pull<'info> {

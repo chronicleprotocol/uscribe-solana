@@ -5,8 +5,8 @@
 //! Squads' Rust SDK pins Solana 1.x, which can't coexist with this workspace
 //! so instructions required are mirrored from the squads sdk.
 
-use solana_program::hash::hash;
 use anyhow::{bail, Result};
+use solana_program::hash::hash;
 use solana_sdk::instruction::{AccountMeta, Instruction};
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk_ids::system_program;

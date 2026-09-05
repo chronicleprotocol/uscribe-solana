@@ -20,7 +20,7 @@
 //! cargo xtask status
 //! cargo xtask verify             # a repeatable build, then compare
 //! ```
-//! 
+//!
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
@@ -31,10 +31,19 @@ mod rpc;
 mod squads;
 
 #[derive(Parser)]
-#[command(name = "xtask", about = "Build, test and deploy uscribe-solana", version)]
+#[command(
+    name = "xtask",
+    about = "Build, test and deploy uscribe-solana",
+    version
+)]
 struct Cli {
     /// Cluster RPC endpoint. Only used by the deployment commands.
-    #[arg(long, env = "RPC_URL", default_value = "http://127.0.0.1:8899", global = true)]
+    #[arg(
+        long,
+        env = "RPC_URL",
+        default_value = "http://127.0.0.1:8899",
+        global = true
+    )]
     rpc_url: String,
 
     /// Deployer keypair file. Defaults to the Solana CLI wallet.
@@ -90,7 +99,6 @@ enum Command {
     E2e(cmd::e2e::Args),
     /// Read a consumer through its router. No program call is necessary.
     Read(cmd::read::Args),
-
 }
 
 fn main() -> Result<()> {

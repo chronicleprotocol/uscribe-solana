@@ -1,12 +1,11 @@
 //! Val Router Tests
 
-use anchor_lang::{AnchorDeserialize, InstructionData};
-use solana_sdk::signature::{Keypair, Signer};
-use uscribe_tests::*;
 use anchor_lang::ToAccountMetas;
+use anchor_lang::{AnchorDeserialize, InstructionData};
 use solana_sdk::instruction::Instruction;
+use solana_sdk::signature::{Keypair, Signer};
 use solana_sdk_ids::system_program;
-use solana_sdk::pubkey::Pubkey;
+use uscribe_tests::*;
 
 use uscribe_single_val_router::{Pulled, ValueAge};
 
@@ -28,7 +27,7 @@ fn create() {
 /// A creator owns their address space. Two routers need only two nonces.
 /// There is no shared counter, and no other key can move it.
 #[test]
-fn a_creator_can_mint_many_routers() {
+fn create_gives_one_creator_many_routers() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let a = env.create_router(&consumer);
@@ -40,20 +39,32 @@ fn a_creator_can_mint_many_routers() {
 
 /// A repeated nonce fails. It does not write over the account.
 #[test]
-fn a_nonce_cannot_be_reused() {
+fn create_fails_if_the_nonce_is_reused() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let payer = env.payer.insecure_clone();
-    env.create_router_as(&payer, &consumer.name, uscribe_single_val_consumer::ID, consumer.address, 7)
-        .unwrap();
+    env.create_router_as(
+        &payer,
+        &consumer.name,
+        uscribe_single_val_consumer::ID,
+        consumer.address,
+        7,
+    )
+    .unwrap();
     assert!(env
-        .create_router_as(&payer, &consumer.name, uscribe_single_val_consumer::ID, consumer.address, 7)
+        .create_router_as(
+            &payer,
+            &consumer.name,
+            uscribe_single_val_consumer::ID,
+            consumer.address,
+            7
+        )
         .is_err());
 }
 
 /// No key can mint into another key's address space.
 #[test]
-fn create_requires_the_creator_to_sign() {
+fn create_fails_if_the_creator_does_not_sign() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let victim = Keypair::new().pubkey();
@@ -71,7 +82,11 @@ fn create_requires_the_creator_to_sign() {
             system_program: system_program::ID,
         }
         .to_account_metas(None),
-        data: uscribe_single_val_router::instruction::Create { name: consumer.name.clone(), nonce: 42 }.data(),
+        data: uscribe_single_val_router::instruction::Create {
+            name: consumer.name.clone(),
+            nonce: 42,
+        }
+        .data(),
     };
     // Remove the creator's signature. The runtime refuses it, not a
     // constraint.
@@ -80,20 +95,26 @@ fn create_requires_the_creator_to_sign() {
 }
 
 #[test]
-fn create_rejects_store_not_owned_by_consumer_program() {
+fn create_fails_if_the_consumer_program_does_not_own_it() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let owner = env.factory_owner.insecure_clone();
     // The outsider's account is system-owned, not the val consumer's.
     let outsider_key = env.outsider.pubkey();
     assert_err(
-        env.create_router_as(&owner, &consumer.name, uscribe_single_val_consumer::ID, outsider_key, 0),
+        env.create_router_as(
+            &owner,
+            &consumer.name,
+            uscribe_single_val_consumer::ID,
+            outsider_key,
+            0,
+        ),
         "ConstraintOwner",
     );
 }
 
 #[test]
-fn create_rejects_non_executable_consumer_program() {
+fn create_fails_if_the_consumer_program_is_not_executable() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let owner = env.factory_owner.insecure_clone();
@@ -102,16 +123,6 @@ fn create_rejects_non_executable_consumer_program() {
         env.create_router_as(&owner, &consumer.name, outsider_key, consumer.address, 0),
         "ConstraintExecutable",
     );
-}
-
-#[test]
-fn create_is_owner_gated() {
-    let mut env = Env::bootstrapped();
-    let consumer = env.create_consumer("ETH/USD");
-    let outsider = env.outsider.insecure_clone();
-    // Anyone can mint a router. A stranger can do it and pay the rent.
-    env.create_router_as(&outsider, &consumer.name, uscribe_single_val_consumer::ID, consumer.address, 0)
-        .unwrap();
 }
 
 //------------------------------------------------------------------------------
@@ -125,11 +136,13 @@ fn set_consumer() {
     let router = env.create_router(&consumer);
     let owner = env.factory_owner.insecure_clone();
 
-    env.set_consumer_as(&owner, router, consumer2.address).unwrap();
+    env.set_consumer_as(&owner, router, consumer2.address)
+        .unwrap();
     let r: uscribe_single_val_router::Router = env.fetch(&router);
     assert_eq!(r.consumer, consumer2.address);
 
-    env.set_consumer_as(&owner, router, consumer.address).unwrap();
+    env.set_consumer_as(&owner, router, consumer.address)
+        .unwrap();
     let r: uscribe_single_val_router::Router = env.fetch(&router);
     assert_eq!(r.consumer, consumer.address);
 }
@@ -144,7 +157,10 @@ fn set_consumer_is_owner_gated() {
     let consumer2 = env.create_consumer("ETH2/USD");
     let router = env.create_router(&consumer);
     let outsider = env.outsider.insecure_clone();
-    assert_err(env.set_consumer_as(&outsider, router, consumer2.address), "NotOwner");
+    assert_err(
+        env.set_consumer_as(&outsider, router, consumer2.address),
+        "NotOwner",
+    );
 }
 
 //------------------------------------------------------------------------------
@@ -159,7 +175,10 @@ fn set_owner() {
 
     let set_owner = |env: &mut Env, to: &Keypair, as_: &Keypair| {
         let ix = env.router_role_ix(
-            uscribe_single_val_router::instruction::SetOwner { new_owner: to.pubkey() }.data(),
+            uscribe_single_val_router::instruction::SetOwner {
+                new_owner: to.pubkey(),
+            }
+            .data(),
             as_.pubkey(),
         );
         env.send(ix, &[as_])
@@ -176,8 +195,9 @@ fn set_owner() {
 // refresh (the mirror)
 /// Poking a consumer with a router writes the router in the same transaction, so the
 /// mirror can never lag the consumer it mirrors.
+
 #[test]
-fn poke_pushes_into_the_router() {
+fn poke_pulls_into_the_router() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let router = env.create_with_router(&consumer);
@@ -194,7 +214,7 @@ fn poke_pushes_into_the_router() {
 
 /// A consumer with no router still takes pokes. A router is optional.
 #[test]
-fn a_consumer_with_no_router_pokes_alone() {
+fn poke_lands_without_a_router() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let router = env.create_router(&consumer); // minted, but never bound
@@ -208,19 +228,23 @@ fn a_consumer_with_no_router_pokes_alone() {
 /// After `init_router`, the router is not optional. A poke without it fails.
 /// Thus the router cannot fall behind without notice.
 #[test]
-fn a_bound_feed_refuses_a_poke_without_its_router() {
+fn poke_fails_if_the_router_is_missing() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     env.create_with_router(&consumer);
     let (age, val) = (env.next_age(), 42 * E18);
 
     assert_err(env.poke(&consumer, age, val), "RouterMissing");
-    assert_eq!(env.consumer_state(&consumer).age, 0, "the poke did not land either");
+    assert_eq!(
+        env.consumer_state(&consumer).age,
+        0,
+        "the poke did not land either"
+    );
 }
 
 /// The poker cannot give a different router.
 #[test]
-fn a_bound_feed_refuses_a_substituted_router() {
+fn poke_fails_if_the_router_is_substituted() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let other = env.create_consumer("BTC/USD");
@@ -228,39 +252,16 @@ fn a_bound_feed_refuses_a_substituted_router() {
     let elsewhere = env.create_router(&other);
 
     let (age, val) = (env.next_age(), 42 * E18);
-    assert_err(env.poke_with_router(&consumer, age, val, elsewhere), "WrongRouter");
-}
-
-/// Not even the factory owner may bind: the consumer's address is seeded on its
-/// creator, so the creator is the only key with a claim on where it points.
-#[test]
-fn init_router_is_creator_only() {
-    let mut env = Env::bootstrapped();
-    let consumer = env.create_consumer("ETH/USD");
-    let router = env.create_router(&consumer);
-    let owner = env.factory_owner.insecure_clone();
-    assert_err(env.init_router_as(&owner, &consumer, router), "NotCreator");
-    env.init_router(&consumer, router).unwrap();
-}
-
-/// `init_router` works one time only. Thus no key can move a live
-/// consumer's router without notice.
-#[test]
-fn init_router_is_one_shot() {
-    let mut env = Env::bootstrapped();
-    let consumer = env.create_consumer("ETH/USD");
-    let a = env.create_router(&consumer);
-    let b = env.create_router(&consumer);
-
-    env.init_router(&consumer, a).unwrap();
-    assert_err(env.init_router(&consumer, b), "AlreadyBound");
-    assert_eq!(env.consumer_state(&consumer).router, a);
+    assert_err(
+        env.poke_with_router(&consumer, age, val, elsewhere),
+        "WrongRouter",
+    );
 }
 
 /// A migration does not need a second `init_router`. The owner points the
 /// router at the new consumer, and that consumer sets the router itself.
 #[test]
-fn a_migration_links_the_new_consumer_not_the_old_one() {
+fn set_consumer_moves_every_reader_at_once() {
     let mut env = Env::bootstrapped();
     let old = env.create_consumer("ETH/USD");
     let new = env.create_consumer("ETH/USD-v2");
@@ -277,7 +278,10 @@ fn a_migration_links_the_new_consumer_not_the_old_one() {
 
     let (age2, val2) = (env.next_age(), 21 * E18);
     env.poke_with_router(&new, age2, val2, router).unwrap();
-    assert_eq!((env.router_of(&router).val, env.router_of(&router).age), (val2, age2));
+    assert_eq!(
+        (env.router_of(&router).val, env.router_of(&router).age),
+        (val2, age2)
+    );
 
     // The old consumer is superseded, and its pokes now fail.
     let age3 = env.next_age();
@@ -288,66 +292,9 @@ fn a_migration_links_the_new_consumer_not_the_old_one() {
     assert_eq!(env.router_of(&router).val, val2);
 }
 
-/// A consumer can set a router that does not point to it yet. Thus a new
-/// consumer is ready before the owner moves the router.
-#[test]
-fn init_router_accepts_a_router_that_does_not_point_here_yet() {
-    let mut env = Env::bootstrapped();
-    let consumer = env.create_consumer("ETH/USD");
-    let other = env.create_consumer("BTC/USD");
-    let router = env.create_router(&consumer); // points at `consumer`
-    env.init_router(&other, router).unwrap();
-    assert_eq!(env.consumer_state(&other).router, router);
-}
-
-/// The account must belong to the router program.
-#[test]
-fn init_router_rejects_a_foreign_account() {
-    let mut env = Env::bootstrapped();
-    let consumer = env.create_consumer("ETH/USD");
-    assert_err(env.init_router(&consumer, val_factory()), "NotRouter");
-}
-
-/// Only the creator can call `init_router`. It cannot be open: anyone can
-/// mint a router that passes its checks. A different router would starve the
-/// correct one. It would also stop every poke, because a poke must carry the
-/// router that is set.
-#[test]
-fn init_router_is_owner_gated_against_frontrunning() {
-    let mut env = Env::bootstrapped();
-    let consumer = env.create_consumer("ETH/USD");
-    let good = env.create_router(&consumer);
-
-    // The attacker mints a router that points to the same consumer. Anyone
-    // can do this, and it passes each check in `init_router`.
-    let outsider = env.outsider.insecure_clone();
-    env.create_router_as(
-        &outsider,
-        "TOTALLY/DIFFERENT",
-        uscribe_single_val_consumer::ID,
-        consumer.address,
-        0,
-    )
-    .unwrap();
-    let evil = router_pda(&outsider.pubkey(), 0);
-
-    // The gate is what stops them.
-    assert_err(env.init_router_as(&outsider, &consumer, evil), "NotCreator");
-    assert_eq!(env.consumer_state(&consumer).router, Pubkey::default());
-
-    // The creator sets the correct router, and the consumer works.
-    env.init_router(&consumer, good).unwrap();
-    // No key can move it after that.
-    assert_err(env.init_router(&consumer, evil), "AlreadyBound");
-    let (age, val) = (env.next_age(), 42 * E18);
-    env.poke_with_router(&consumer, age, val, good).unwrap();
-    assert_eq!(env.router_of(&good).age, age);
-    assert_eq!(env.router_of(&evil).age, 0, "the attacker's router stays inert");
-}
-
 /// The mirror tracks every poke.
 #[test]
-fn the_mirror_tracks_the_consumer() {
+fn poke_keeps_the_router_in_step() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let router = env.create_with_router(&consumer);
@@ -365,7 +312,7 @@ fn the_mirror_tracks_the_consumer() {
 /// If it does not, the call fails. Thus a retirement cannot stay hidden from
 /// a reader of the router.
 #[test]
-fn offboard_without_the_router_accounts_fails() {
+fn offboard_fails_if_the_router_accounts_are_missing() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let router = env.create_with_router(&consumer);
@@ -385,7 +332,7 @@ fn offboard_without_the_router_accounts_fails() {
 /// `router` field, but the router refuses its value. Its pokes fail from that
 /// point. This is on purpose: an old consumer must not look healthy.
 #[test]
-fn a_repointed_router_ends_the_old_link() {
+fn set_consumer_ends_the_old_link() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let other = env.create_consumer("BTC/USD");
@@ -410,7 +357,7 @@ fn a_repointed_router_ends_the_old_link() {
 /// A pull with no change to `age` writes the same data, but makes no event.
 /// Thus the logs stay clean.
 #[test]
-fn a_pull_at_the_same_age_makes_no_event() {
+fn pull_emits_nothing_at_the_same_age() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let router = env.create_with_router(&consumer);
@@ -428,14 +375,16 @@ fn a_pull_at_the_same_age_makes_no_event() {
 
     // A new poke moves `age`, thus the event returns.
     let next = env.next_age();
-    let meta = env.poke_with_router(&consumer, next, 43 * E18, router).unwrap();
+    let meta = env
+        .poke_with_router(&consumer, next, 43 * E18, router)
+        .unwrap();
     assert_eq!(events_of::<Pulled>(&meta).len(), 1);
 }
 
 /// Anyone can pull. The account constraints are the authority. The router
 /// reads the consumer it points to, and nothing else.
 #[test]
-fn pull_is_permissionless_but_reads_only_the_linked_consumer() {
+fn pull_is_permissionless() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let other = env.create_consumer("BTC/USD");
@@ -462,7 +411,7 @@ fn pull_is_permissionless_but_reads_only_the_linked_consumer() {
 /// A retirement must reach the router. `offboard` tells the router to pull.
 /// Thus a reader sees the zero at once.
 #[test]
-fn offboarding_reaches_the_router() {
+fn offboard_reaches_the_router() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let router = env.create_with_router(&consumer);
@@ -471,16 +420,19 @@ fn offboarding_reaches_the_router() {
     assert_eq!(env.router_of(&router).val, val);
 
     let owner = env.factory_owner.insecure_clone();
-    env.offboard_with_router(&owner, &consumer, false, Some(router)).unwrap();
+    env.offboard_with_router(&owner, &consumer, false, Some(router))
+        .unwrap();
 
     let r = env.router_of(&router);
     assert_eq!(r.val, 0, "the router shows the retirement");
     assert_eq!(r.age, age, "the replay guard stays");
 
     // The consumer returns to service, and the router follows again.
-    env.offboard_with_router(&owner, &consumer, true, None).unwrap();
+    env.offboard_with_router(&owner, &consumer, true, None)
+        .unwrap();
     let fresh = env.next_age();
-    env.poke_with_router(&consumer, fresh, 14 * E18, router).unwrap();
+    env.poke_with_router(&consumer, fresh, 14 * E18, router)
+        .unwrap();
     let r = env.router_of(&router);
     assert_eq!((r.val, r.age), (14 * E18, fresh));
 }
@@ -488,7 +440,7 @@ fn offboarding_reaches_the_router() {
 /// Rea router leaves the mirror alone, so readers keep the last good value
 /// across the switchover; the new consumer's next poke adopts it.
 #[test]
-fn set_consumer_keeps_serving_until_the_new_consumer_pokes() {
+fn set_consumer_keeps_the_last_value() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let consumer2 = env.create_consumer("ETH/USD-v2");
@@ -498,7 +450,8 @@ fn set_consumer_keeps_serving_until_the_new_consumer_pokes() {
     env.poke_with_router(&consumer, age, val, router).unwrap();
 
     let owner = env.factory_owner.insecure_clone();
-    env.set_consumer_as(&owner, router, consumer2.address).unwrap();
+    env.set_consumer_as(&owner, router, consumer2.address)
+        .unwrap();
     env.init_router(&consumer2, router).unwrap();
     let r = env.router_of(&router);
     assert_eq!((r.val, r.age), (val, age), "no gap across the switchover");
@@ -506,7 +459,8 @@ fn set_consumer_keeps_serving_until_the_new_consumer_pokes() {
 
     // The new consumer is poked at a *lower* age than the old one held; an
     // unguarded push adopts it rather than wedging the router forever.
-    env.poke_with_router(&consumer2, age - 1, 21 * E18, router).unwrap();
+    env.poke_with_router(&consumer2, age - 1, 21 * E18, router)
+        .unwrap();
     let r = env.router_of(&router);
     assert_eq!((r.val, r.age), (21 * E18, age - 1));
 

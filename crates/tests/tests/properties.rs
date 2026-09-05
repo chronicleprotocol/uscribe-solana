@@ -10,7 +10,10 @@ use uscribe_tests::*;
 
 /// A LiteSVM case takes about 100 ms. Keep the count small.
 fn cases(n: u32) -> ProptestConfig {
-    ProptestConfig { cases: n, ..ProptestConfig::default() }
+    ProptestConfig {
+        cases: n,
+        ..ProptestConfig::default()
+    }
 }
 
 proptest! {

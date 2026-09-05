@@ -1,9 +1,9 @@
 //! PDAs, the Chronicle Signed Message, and the poke flow.
 
-use solana_program::keccak;
 use anchor_lang::{InstructionData, ToAccountMetas};
 use anyhow::Result;
 use k256::ecdsa::{RecoveryId, SigningKey};
+use solana_program::keccak;
 use solana_sdk::instruction::{AccountMeta, Instruction};
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::{Keypair, Signer};
@@ -174,7 +174,11 @@ pub fn poke(
     };
 
     // One transaction only if the signatures also leave room for open+finalize.
-    let per_tx = if sigs.len() <= SIGS_PER_COMBINED_TX { SIGS_PER_COMBINED_TX } else { SIGS_PER_TX };
+    let per_tx = if sigs.len() <= SIGS_PER_COMBINED_TX {
+        SIGS_PER_COMBINED_TX
+    } else {
+        SIGS_PER_TX
+    };
     let batches: Vec<Instruction> = sigs
         .chunks(per_tx)
         .map(|chunk| Instruction {
@@ -185,7 +189,10 @@ pub fn poke(
                 payer: opener.pubkey(),
             }
             .to_account_metas(None),
-            data: verifier::instruction::PokeAccumulate { sigs: chunk.to_vec() }.data(),
+            data: verifier::instruction::PokeAccumulate {
+                sigs: chunk.to_vec(),
+            }
+            .data(),
         })
         .collect();
 
@@ -201,13 +208,21 @@ pub fn poke(
     // rides along as trailing accounts on finalize. Omit them and the poke
     // simply lands unlinked.
     if let Some(router) = router {
-        finalize_accounts.push(AccountMeta::new_readonly(uscribe_single_val_router::ID, false));
+        finalize_accounts.push(AccountMeta::new_readonly(
+            uscribe_single_val_router::ID,
+            false,
+        ));
         finalize_accounts.push(AccountMeta::new(router, false));
     }
     let finalize = Instruction {
         program_id: *verifier_id,
         accounts: finalize_accounts,
-        data: verifier::instruction::PokeFinalize { wat, payload, proof_uri }.data(),
+        data: verifier::instruction::PokeFinalize {
+            wat,
+            payload,
+            proof_uri,
+        }
+        .data(),
     };
 
     if batches.len() <= 1 {
