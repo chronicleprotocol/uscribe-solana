@@ -9,8 +9,12 @@ Parameters
 
 Licensor:             Chronicle Association
 
-Licensed Work:        uScribe
+Licensed Work:        uScribeSolana
                       The Licensed Work is (c) 2025 Chronicle Association
+
+                      The Licensed Work excludes sdk/val-reader, which is
+                      licensed under the MIT License. See
+                      sdk/val-reader/LICENSE.
 
 Additional Use Grant: Any uses listed and defined at
                       uscribe-license-grants.chronicleassociation.eth

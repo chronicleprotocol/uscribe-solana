@@ -2,8 +2,8 @@
 
 use anchor_lang::{AnchorDeserialize, InstructionData};
 use solana_sdk::instruction::Instruction;
-use solana_sdk::signature::{Keypair, Signer};
 use solana_sdk::pubkey::Pubkey;
+use solana_sdk::signature::{Keypair, Signer};
 use uscribe_tests::*;
 
 use uscribe_single_val_consumer::{Created, Offboarded, Poked, ValueAge};
@@ -42,7 +42,7 @@ fn create_emits_created() {
 }
 
 /// A consumer lives in its creator's address space. Thus two creators can
-/// use the same nonce. There is no shared counter.
+/// use the same nonce.
 #[test]
 fn create_gives_each_creator_its_own_space() {
     let mut env = Env::bootstrapped();
@@ -58,8 +58,7 @@ fn create_gives_each_creator_its_own_space() {
     );
 }
 
-/// No key can mint into another key's address space. The seeds hold the
-/// creator, thus the creator must sign.
+/// No key can mint into another key's address space.
 #[test]
 fn create_fails_if_the_creator_does_not_sign() {
     let mut env = Env::bootstrapped();

@@ -19,7 +19,11 @@ The SDK provides two methods for reading:
 
 - CPI: calls the router's `read_with_age`. Use this if you prefer the router to do the checks.
 
-See [sdk/Integration.md](sdk/Integration.md) for docs on SDK usage. 
+See [sdk/val-reader/Integration.md](sdk/val-reader/Integration.md) for docs on SDK usage.
+
+The SDK is [MIT](sdk/val-reader/LICENSE), so a program that reads a Chronicle
+oracle carries no licence obligation from it. The programs in this repo are
+[BUSL 1.1](LICENSE).
 
 ## Governance
 

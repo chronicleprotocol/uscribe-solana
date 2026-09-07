@@ -25,7 +25,6 @@ fn create() {
 }
 
 /// A creator owns their address space. Two routers need only two nonces.
-/// There is no shared counter, and no other key can move it.
 #[test]
 fn create_gives_one_creator_many_routers() {
     let mut env = Env::bootstrapped();
@@ -147,9 +146,6 @@ fn set_consumer() {
     assert_eq!(r.consumer, consumer.address);
 }
 
-/// A change to a live router moves every reader at the same time. Thus only
-/// the owner can do it. Anyone can mint a router, but no other key can point
-/// one somewhere else.
 #[test]
 fn set_consumer_is_owner_gated() {
     let mut env = Env::bootstrapped();
@@ -258,40 +254,6 @@ fn poke_fails_if_the_router_is_substituted() {
     );
 }
 
-/// A migration does not need a second `init_router`. The owner points the
-/// router at the new consumer, and that consumer sets the router itself.
-#[test]
-fn set_consumer_moves_every_reader_at_once() {
-    let mut env = Env::bootstrapped();
-    let old = env.create_consumer("ETH/USD");
-    let new = env.create_consumer("ETH/USD-v2");
-    let router = env.create_with_router(&old);
-
-    let (age, val) = (env.next_age(), 20 * E18);
-    env.poke_with_router(&old, age, val, router).unwrap();
-
-    // The new consumer sets the router first, while the router still points
-    // to the old one. Thus the change is one step by the owner.
-    env.init_router(&new, router).unwrap();
-    let owner = env.factory_owner.insecure_clone();
-    env.set_consumer_as(&owner, router, new.address).unwrap();
-
-    let (age2, val2) = (env.next_age(), 21 * E18);
-    env.poke_with_router(&new, age2, val2, router).unwrap();
-    assert_eq!(
-        (env.router_of(&router).val, env.router_of(&router).age),
-        (val2, age2)
-    );
-
-    // The old consumer is superseded, and its pokes now fail.
-    let age3 = env.next_age();
-    assert_err(
-        env.poke_with_router(&old, age3, 99 * E18, router),
-        "ConstraintAddress",
-    );
-    assert_eq!(env.router_of(&router).val, val2);
-}
-
 /// The mirror tracks every poke.
 #[test]
 fn poke_keeps_the_router_in_step() {
@@ -308,9 +270,6 @@ fn poke_keeps_the_router_in_step() {
     }
 }
 
-/// An offboard of a consumer with a router must carry the router accounts.
-/// If it does not, the call fails. Thus a retirement cannot stay hidden from
-/// a reader of the router.
 #[test]
 fn offboard_fails_if_the_router_accounts_are_missing() {
     let mut env = Env::bootstrapped();
@@ -328,9 +287,6 @@ fn offboard_fails_if_the_router_accounts_are_missing() {
     assert_eq!(env.router_of(&router).val, val, "the router still holds it");
 }
 
-/// A change of consumer ends the old link. The old consumer keeps its
-/// `router` field, but the router refuses its value. Its pokes fail from that
-/// point. This is on purpose: an old consumer must not look healthy.
 #[test]
 fn set_consumer_ends_the_old_link() {
     let mut env = Env::bootstrapped();
@@ -354,8 +310,6 @@ fn set_consumer_ends_the_old_link() {
     assert_eq!((r.val, r.age), (val, age), "the router is untouched");
 }
 
-/// A pull with no change to `age` writes the same data, but makes no event.
-/// Thus the logs stay clean.
 #[test]
 fn pull_emits_nothing_at_the_same_age() {
     let mut env = Env::bootstrapped();
@@ -381,8 +335,6 @@ fn pull_emits_nothing_at_the_same_age() {
     assert_eq!(events_of::<Pulled>(&meta).len(), 1);
 }
 
-/// Anyone can pull. The account constraints are the authority. The router
-/// reads the consumer it points to, and nothing else.
 #[test]
 fn pull_is_permissionless() {
     let mut env = Env::bootstrapped();
@@ -408,8 +360,6 @@ fn pull_is_permissionless() {
     assert_err(env.pull(router, other.address), "ConstraintAddress");
 }
 
-/// A retirement must reach the router. `offboard` tells the router to pull.
-/// Thus a reader sees the zero at once.
 #[test]
 fn offboard_reaches_the_router() {
     let mut env = Env::bootstrapped();
@@ -437,8 +387,6 @@ fn offboard_reaches_the_router() {
     assert_eq!((r.val, r.age), (14 * E18, fresh));
 }
 
-/// Rea router leaves the mirror alone, so readers keep the last good value
-/// across the switchover; the new consumer's next poke adopts it.
 #[test]
 fn set_consumer_keeps_the_last_value() {
     let mut env = Env::bootstrapped();

@@ -12,9 +12,15 @@
 //! | `<instruction>_fails_if_<reason>` | A path that must fail. |
 //! | `<instruction>_is_<role>_gated` | Only one role can call it. |
 //! | `<instruction>_emits_<event>` | The event it must make. |
+//! | `prop_<instruction>_<claim>` | A property test over generated input. |
 //!
 //! Write `<reason>` as the condition, not as the error name. `_fails_if_bar_is_zero`
 //! says more than `_fails_if_invalid_bar`.
+//!
+//! A `prop_` name states the claim the generator ranges over, and it holds for
+//! every value the strategy makes. Do not write `any_` or `always_` into it:
+//! `prop_` already says so. Where the claim is a failure, the `_fails_if_`
+//! form still applies.
 //!
 //! # What the harness does
 //!
@@ -323,8 +329,15 @@ impl Env {
 
     /// `new()` + all three programs initialized + validators lifted.
     pub fn bootstrapped() -> Self {
+        Self::bootstrapped_with(BAR, 2)
+    }
+
+    /// `bootstrapped()` at a chosen `bar`, with `validator_count` validators
+    /// lifted. Each one holds a different slot, thus `lift` cannot collide.
+    pub fn bootstrapped_with(bar: u8, validator_count: usize) -> Self {
         let mut env = Self::new();
-        env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
+        env.validators = gen_validators(validator_count);
+        env.init_verifier(env.verifier_owner.pubkey(), bar).unwrap();
         env.init_val_factory(env.factory_owner.pubkey()).unwrap();
         env.init_router_factory(env.factory_owner.pubkey()).unwrap();
         let addrs: Vec<[u8; 20]> = env.validators.iter().map(|v| v.addr).collect();
