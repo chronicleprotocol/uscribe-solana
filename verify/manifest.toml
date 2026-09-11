@@ -11,7 +11,9 @@
 [toolchain]
 rust = "1.97.1"
 agave = "4.1.1"
+build_sbf = "4.1.0"
 platform_tools = "1.54"
+anchor = "1.1.2"
 sbpf_arch = "v3"
 image = "uscribe-solana-verify:4.1.1"
 
@@ -19,22 +21,22 @@ image = "uscribe-solana-verify:4.1.1"
 name = "verifier"
 crate = "programs/verifier"
 artifact = "verifier.so"
-id = "HPFzGtBt6xw4hyKUXWLDJZe3ijbogAcFVVntGZmdhQtf"
-hash = "c6251bfff6658b58595ba8020a65b84570a54b2a6d11199a59f345af76ab737a"
+id = "9cUeXZZtPicgqMUBmhcBF24FKnmzZ8Ai8K5nkMNBNGNR"
+hash = "974d801e7151c59db1503954834ae04d78946f0e40eb13b78904933df748fb20"
 
 [[program]]
 name = "single_val_consumer"
 crate = "programs/uscribes/single_val/consumer"
 artifact = "uscribe_single_val_consumer.so"
-id = "8ZhqcHyKqBhwXCCYktVcoZLNSAfMFLv6Vw3rYoNKFs5P"
-hash = "704ee78927918d11ff041f19a0e52d2fc70747b1bf6d1983575e1b1f54a1b9d2"
+id = "12GQBmek8oyDSCcQdA9RvdtbSeT2AvjuR4WzFohiNhJe"
+hash = "5db1e5b4e65ce1c8bb88c39e95a3fd18ebd82e8ef179d72619ece8da4fb27033"
 
 [[program]]
 name = "single_val_router"
 crate = "programs/uscribes/single_val/router"
 artifact = "uscribe_single_val_router.so"
-id = "8wNEW9tmwNZ3tAtGBh7edZfkpWAXQBpU7xWinh7jVN2K"
-hash = "ba0089474a524a5bbc5deb289e3442ef2e55bf137f3407a499e0bb6f52ea1885"
+id = "3pjNHmz4ZuxVAU51K5EFy3g2Mb4M5XbxCMdATg7akTrS"
+hash = "186124627253c4d47fae0d67ba5408a68538386aab8478262616274e0efe95e7"
 
 # A program somebody else wrote, which this system depends on. `verify` gets
 # its bytes from its own image, not from `target/deploy`.

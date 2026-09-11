@@ -1,9 +1,11 @@
 use std::io::{Read, Seek, SeekFrom};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
+use solana_sdk::signature::{Keypair, Signer};
 
 /// The `e_flags` byte (ELF offset 48) that marks SBPF v3 .
 const SBPF_V3: u8 = 0x03;
@@ -25,25 +27,29 @@ const SQUADS_PROGRAM: &str = "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf";
 /// Squads' program-config account, cloned alongside the program itself.
 const SQUADS_PROGRAM_CONFIG: &str = "BSTq9w3kZwNwpBXJEvTZz2G9ZTNyKBvoSeXMvwb4cNZr";
 const MAINNET: &str = "https://api.mainnet-beta.solana.com";
-const LOCAL_RPC: &str = "http://127.0.0.1:8899";
 
 /// Builds each program on its own.
 pub fn build(repo: &Path) -> Result<()> {
+    let toolchain = crate::toolchain::check_host(repo, true, false)?;
     let out = repo.join("target/deploy");
+    let cargo_target = repo.join("target/sbf").join(format!(
+        "agave-{}-build-sbf-{}-platform-{}-{}",
+        toolchain.agave, toolchain.build_sbf, toolchain.platform_tools, toolchain.sbpf_arch
+    ));
     std::fs::create_dir_all(&out)?;
 
     for (dir, name) in PROGRAMS {
         step(&format!("building {dir}"));
-        build_one(repo, dir, &out)?;
+        build_one(repo, dir, &out, &cargo_target, &toolchain.sbpf_arch)?;
 
-        // `cargo build-sbf` keeps per-arch caches but hardlinks the artifact
-        // to whichever built last, so a stray default-arch build can leave the
-        // wrong ELF in place and a cache-hit rebuild will happily relink it.
         let so = out.join(format!("{name}.so"));
         if e_flags(&so)? != SBPF_V3 {
-            step(&format!("{name}.so is not SBPF v3 — forcing a rebuild"));
-            filetime_touch(&repo.join(dir).join("src/lib.rs"))?;
-            build_one(repo, dir, &out)?;
+            step(&format!(
+                "{name}.so is not SBPF v3 — clearing its isolated cache"
+            ));
+            let _ = std::fs::remove_dir_all(&cargo_target);
+            let _ = std::fs::remove_file(&so);
+            build_one(repo, dir, &out, &cargo_target, &toolchain.sbpf_arch)?;
             if e_flags(&so)? != SBPF_V3 {
                 bail!("{} is still not SBPF v3", so.display());
             }
@@ -62,12 +68,12 @@ pub fn build(repo: &Path) -> Result<()> {
     Ok(())
 }
 
-fn build_one(repo: &Path, dir: &str, out: &Path) -> Result<()> {
+fn build_one(repo: &Path, dir: &str, out: &Path, cargo_target: &Path, arch: &str) -> Result<()> {
     run(Command::new("cargo")
         .current_dir(repo.join(dir))
-        // Bound parallelism for the same memory reason as building separately.
         .env("CARGO_BUILD_JOBS", "2")
-        .args(["build-sbf", "--arch", "v3", "--sbf-out-dir"])
+        .env("CARGO_TARGET_DIR", cargo_target)
+        .args(["build-sbf", "--arch", arch, "--sbf-out-dir"])
         .arg(out))
 }
 
@@ -80,12 +86,6 @@ fn e_flags(so: &Path) -> Result<u8> {
     Ok(byte[0])
 }
 
-/// Bumps mtime so the next `build-sbf` cannot hit its cache.
-fn filetime_touch(path: &Path) -> Result<()> {
-    let content = std::fs::read(path)?;
-    std::fs::write(path, content).with_context(|| format!("touching {}", path.display()))
-}
-
 /// Builds the programs, then runs the suite against those same artifacts.
 pub fn test(repo: &Path, skip_build: bool) -> Result<()> {
     if !skip_build {
@@ -96,6 +96,7 @@ pub fn test(repo: &Path, skip_build: bool) -> Result<()> {
 }
 
 pub fn idl(repo: &Path) -> Result<()> {
+    crate::toolchain::check_host(repo, false, true)?;
     let out = repo.join("target/idl");
     std::fs::create_dir_all(&out)?;
     for (_, name) in PROGRAMS {
@@ -116,13 +117,18 @@ pub fn idl(repo: &Path) -> Result<()> {
 /// The e2e arguments clap would produce with no flags. `e2e::Args` derives
 /// `clap::Args`, so it is flattened into a throwaway `Parser` rather than
 /// having its defaults restated here.
-fn e2e_defaults() -> crate::cmd::e2e::Args {
+fn e2e_defaults(skip_multisig: bool) -> crate::cmd::e2e::Args {
     #[derive(clap::Parser)]
     struct Wrapper {
         #[command(flatten)]
         args: crate::cmd::e2e::Args,
     }
-    <Wrapper as clap::Parser>::parse_from(["e2e"]).args
+    let args = if skip_multisig {
+        vec!["e2e", "--skip-multisig"]
+    } else {
+        vec!["e2e"]
+    };
+    <Wrapper as clap::Parser>::parse_from(args).args
 }
 
 /// Kills the validator on the way out, however we leave.
@@ -145,59 +151,92 @@ impl Drop for Validator {
     }
 }
 
-pub fn localnet(repo: &Path, skip_build: bool) -> Result<()> {
+pub fn localnet(
+    repo: &Path,
+    skip_build: bool,
+    with_squads: bool,
+    requested_rpc_port: Option<u16>,
+) -> Result<()> {
     if !skip_build {
         build(repo)?;
         idl(repo)?;
+    } else {
+        crate::toolchain::check_host(repo, false, false)?;
     }
 
-    step("starting local validator (cloning Squads v4 from mainnet)");
-    let ledger = repo.join(".test-ledger");
-    let _ = std::fs::remove_dir_all(&ledger);
-    let log = std::fs::File::create(repo.join(".test-ledger.log"))?;
-    let mut validator = Validator {
-        child: Command::new("solana-test-validator")
-            .args(["--reset", "--ledger"])
-            .arg(&ledger)
+    let (rpc_port, faucet_port) = available_validator_ports(requested_rpc_port)?;
+    let rpc_url = format!("http://127.0.0.1:{rpc_port}");
+    let state = repo
+        .join("target/localnet")
+        .join(std::process::id().to_string());
+    let ledger = state.join("ledger");
+    let log_path = state.join("validator.log");
+    std::fs::create_dir_all(&state)?;
+
+    let deployer = Keypair::new();
+
+    let message = if with_squads {
+        "starting local validator (cloning Squads v4 from mainnet)"
+    } else {
+        "starting deterministic local validator"
+    };
+    step(message);
+    let log = std::fs::File::create(&log_path)?;
+    let programs = crate::cmd::Programs::declared(repo)?;
+    let authority = deployer.pubkey().to_string();
+    let mut command = Command::new("solana-test-validator");
+    command
+        .args(["--reset", "--ledger"])
+        .arg(&ledger)
+        .args(["--rpc-port", &rpc_port.to_string()])
+        .args(["--faucet-port", &faucet_port.to_string()])
+        .args(["--upgradeable-program", &programs.verifier.to_string()])
+        .arg(repo.join("target/deploy/verifier.so"))
+        .arg(&authority)
+        .args(["--upgradeable-program", &programs.val.to_string()])
+        .arg(repo.join("target/deploy/uscribe_single_val_consumer.so"))
+        .arg(&authority)
+        .args(["--upgradeable-program", &programs.router.to_string()])
+        .arg(repo.join("target/deploy/uscribe_single_val_router.so"))
+        .arg(&authority);
+    if with_squads {
+        command
             .args(["--url", MAINNET])
             .args(["--clone-upgradeable-program", SQUADS_PROGRAM])
-            .args(["--clone", SQUADS_PROGRAM_CONFIG])
+            .args(["--clone", SQUADS_PROGRAM_CONFIG]);
+    }
+    let mut validator = Validator {
+        child: command
             .stdout(Stdio::from(log.try_clone()?))
             .stderr(Stdio::from(log))
             .spawn()
             .context("spawning solana-test-validator (is it on PATH?)")?,
     };
 
-    run(Command::new("solana").args(["config", "set", "--url", LOCAL_RPC]))?;
-    wait_for_rpc(repo, &mut validator)?;
+    wait_for_rpc(&rpc_url, &log_path, &mut validator)?;
 
-    // The faucet lags the RPC endpoint, so this can need a moment even though
-    // `cluster-version` already answers.
     step("funding deployer");
+    let rpc = crate::rpc::Rpc::new(&rpc_url);
     retry(Duration::from_secs(30), || {
-        run(Command::new("solana").args(["airdrop", "5000"]))
+        rpc.airdrop(&deployer.pubkey(), 5000.0)
     })?;
 
-    step("deploying programs");
-    crate::cmd::deploy::programs(LOCAL_RPC, &crate::rpc::default_keypair_path(), repo)?;
+    step("programs loaded at their declared ids");
 
     step("running end-to-end");
-    // In-process: the same code path `cargo xtask e2e` runs against any cluster.
-    let rpc = crate::rpc::Rpc::new(LOCAL_RPC);
-    let payer = crate::rpc::load_keypair(&crate::rpc::default_keypair_path())?;
-    let result = crate::cmd::e2e::run(&rpc, &payer, e2e_defaults());
+    let result = crate::cmd::e2e::run(&rpc, &deployer, e2e_defaults(!with_squads));
 
     drop(validator);
     result
 }
 
 /// Waits for *our* validator's RPC.
-fn wait_for_rpc(repo: &Path, validator: &mut Validator) -> Result<()> {
+fn wait_for_rpc(rpc_url: &str, log_path: &Path, validator: &mut Validator) -> Result<()> {
     step("waiting for RPC");
     let deadline = Instant::now() + Duration::from_secs(60);
     while Instant::now() < deadline {
         if let Some(status) = validator.exited()? {
-            let log = std::fs::read_to_string(repo.join(".test-ledger.log")).unwrap_or_default();
+            let log = std::fs::read_to_string(log_path).unwrap_or_default();
             let tail: Vec<&str> = log.lines().rev().take(10).collect();
             bail!(
                 "the validator exited immediately ({status}) — is another one still \
@@ -205,24 +244,43 @@ fn wait_for_rpc(repo: &Path, validator: &mut Validator) -> Result<()> {
                 tail.into_iter().rev().collect::<Vec<_>>().join("\n")
             );
         }
-        if Command::new("solana")
-            .arg("cluster-version")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-        {
+        if crate::rpc::Rpc::new(rpc_url).client.get_version().is_ok() {
             return Ok(());
         }
         std::thread::sleep(Duration::from_secs(1));
     }
-    let log = std::fs::read_to_string(repo.join(".test-ledger.log")).unwrap_or_default();
+    let log = std::fs::read_to_string(log_path).unwrap_or_default();
     let tail: Vec<&str> = log.lines().rev().take(20).collect();
     bail!(
         "validator RPC never came up. Last log lines:\n{}",
         tail.into_iter().rev().collect::<Vec<_>>().join("\n")
     )
+}
+
+fn available_validator_ports(requested_rpc_port: Option<u16>) -> Result<(u16, u16)> {
+    for _ in 0..100 {
+        let rpc = match requested_rpc_port {
+            Some(port) => TcpListener::bind(("127.0.0.1", port))
+                .with_context(|| format!("RPC port {port} is unavailable"))?,
+            None => TcpListener::bind(("127.0.0.1", 0))?,
+        };
+        let rpc_port = rpc.local_addr()?.port();
+        let Some(websocket_port) = rpc_port.checked_add(1) else {
+            bail!("RPC port {rpc_port} leaves no port for its websocket");
+        };
+        let Ok(_websocket) = TcpListener::bind(("127.0.0.1", websocket_port)) else {
+            if requested_rpc_port.is_some() {
+                bail!("RPC websocket port {websocket_port} is unavailable");
+            }
+            continue;
+        };
+        let faucet = TcpListener::bind(("127.0.0.1", 0))?;
+        let faucet_port = faucet.local_addr()?.port();
+        if faucet_port != rpc_port && faucet_port != websocket_port {
+            return Ok((rpc_port, faucet_port));
+        }
+    }
+    bail!("could not reserve local validator ports")
 }
 
 fn retry(within: Duration, mut f: impl FnMut() -> Result<()>) -> Result<()> {

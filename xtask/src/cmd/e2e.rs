@@ -25,6 +25,9 @@ pub struct Args {
     /// Whole units; poked and stored as an 18-decimal uint128.
     #[arg(long, default_value_t = 3000)]
     price: u128,
+    /// Skip the Squads deployment step when its program is not on the cluster.
+    #[arg(long)]
+    skip_multisig: bool,
 }
 
 /// Bytes as lower-case hex.
@@ -62,20 +65,24 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     // The test calls them, thus the runbook itself is under test.
     println!("\n[1] Running the deployment steps…");
 
-    // Step 3 of the runbook. The validator has Squads v4 from mainnet.
-    let members: Vec<String> = (0..3)
-        .map(|_| Keypair::new().pubkey().to_string())
-        .collect();
-    let vault = deploy::multisig(
-        rpc,
-        deployer,
-        deploy::MultisigArgs {
-            members: members.join(","),
-            threshold: 2,
-            time_lock: 0,
-        },
-    )?;
-    check!(vault != Pubkey::default(), "deploy-multisig made a vault");
+    if !args.skip_multisig {
+        // Step 3 of the runbook. The cluster must have Squads v4.
+        let members: Vec<String> = (0..3)
+            .map(|_| Keypair::new().pubkey().to_string())
+            .collect();
+        let vault = deploy::multisig(
+            rpc,
+            deployer,
+            deploy::MultisigArgs {
+                members: members.join(","),
+                threshold: 2,
+                time_lock: 0,
+            },
+        )?;
+        check!(vault != Pubkey::default(), "deploy-multisig made a vault");
+    } else {
+        ok("Squads deployment skipped for deterministic localnet");
+    }
 
     // Steps 5, 6 and 7. Each one makes the deployer the first owner.
     let validators = chain::gen_validators(args.bar as usize);

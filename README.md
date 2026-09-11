@@ -29,7 +29,9 @@ Contract governance is managed a Squads v4 multisig with in built timelock.
 
 ## Build
 
-Requires the Solana toolchain (`cargo-build-sbf`, Anza) and Anchor 1.1.2:
+The repository pins Rust, Agave, `cargo-build-sbf`, platform-tools, and Anchor in
+`verify/manifest.toml`. Install those exact versions; xtask fails early when
+the active tools differ.
 
 ```bash
 cargo xtask build          # per-program cargo build-sbf → target/deploy/*.so (SBPF v3)
@@ -41,7 +43,26 @@ cargo check --workspace    # host-only typecheck, no Solana toolchain needed
 ```bash
 cargo xtask test           # program suite: LiteSVM + property tests (seconds)
 cargo test --workspace     # host-only crates: SDK parsers, digest/ABI properties
-cargo xtask localnet       # end-to-end on a throwaway validator, then tear down
+cargo xtask localnet       # deterministic end-to-end on a throwaway validator
+```
+
+The default localnet test has no mainnet dependency, uses an ephemeral wallet,
+and chooses an available RPC port. To additionally exercise Squads multisig
+creation by cloning its program and config from mainnet:
+
+```bash
+cargo xtask localnet --with-squads
+```
+
+There is also an optional integration test against the API providing ECSDA
+signatures. It runs against a local deploy, started independently:
+
+```bash
+# In terminal 1
+solana-test-validator --reset
+
+# In terminal 2, expects API on localhost
+cargo xtask deploy && cargo xtask integration
 ```
 
 ## Deployment

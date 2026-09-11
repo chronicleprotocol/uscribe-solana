@@ -19,6 +19,7 @@
 //! cargo xtask set-upgrade-authority --new-authority <VAULT>
 //! cargo xtask status
 //! cargo xtask verify             # a repeatable build, then compare
+//! cargo xtask integration        # validators and poke data from API [optional]
 //! ```
 //!
 use anyhow::Result;
@@ -29,6 +30,7 @@ mod cmd;
 mod dev;
 mod rpc;
 mod squads;
+mod toolchain;
 
 #[derive(Parser)]
 #[command(
@@ -72,6 +74,12 @@ enum Command {
     Localnet {
         #[arg(long)]
         skip_build: bool,
+        /// Also clone Squads from mainnet and exercise multisig creation.
+        #[arg(long)]
+        with_squads: bool,
+        /// JSON RPC port. By default an available local port is selected.
+        #[arg(long)]
+        rpc_port: Option<u16>,
     },
     /// Build each program in a fixed image and compare it with the manifest.
     Verify(cmd::verify::Args),
@@ -95,6 +103,8 @@ enum Command {
     Status,
     /// Smoke test against a running validator: create, poke, read, offboard.
     E2e(cmd::e2e::Args),
+    /// Smoke test using validators and signed poke data from API.
+    Integration(cmd::integration::Args),
     /// Read a consumer through its router. No program call is necessary.
     Read(cmd::read::Args),
 }
@@ -109,7 +119,11 @@ fn main() -> Result<()> {
         Command::Build => return dev::build(&repo),
         Command::Test { skip_build } => return dev::test(&repo, skip_build),
         Command::Idl => return dev::idl(&repo),
-        Command::Localnet { skip_build } => return dev::localnet(&repo, skip_build),
+        Command::Localnet {
+            skip_build,
+            with_squads,
+            rpc_port,
+        } => return dev::localnet(&repo, skip_build, with_squads, rpc_port),
         Command::Verify(args) => return cmd::verify::run(&repo, args),
         _ => {}
     }
@@ -132,6 +146,7 @@ fn main() -> Result<()> {
         Command::SetOwner(args) => cmd::deploy::set_owner(&rpc, &payer, args),
         Command::Status => cmd::deploy::status(&rpc).map(|_| ()),
         Command::E2e(args) => cmd::e2e::run(&rpc, &payer, args),
+        Command::Integration(args) => cmd::integration::run(&rpc, &payer, args),
         Command::Read(args) => cmd::read::run(&rpc, args),
         Command::Build
         | Command::Test { .. }
