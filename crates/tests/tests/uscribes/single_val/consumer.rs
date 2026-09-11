@@ -2,13 +2,15 @@
 
 use anchor_lang::{AnchorDeserialize, InstructionData};
 use solana_sdk::instruction::Instruction;
+use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::{Keypair, Signer};
 use uscribe_tests::*;
 
 use uscribe_single_val_consumer::{Created, Offboarded, Poked, ValueAge};
 use verifier::PokeFinalized;
 
-// ── create ───────────────────────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// create
 
 #[test]
 fn create() {
@@ -40,9 +42,9 @@ fn create_emits_created() {
 }
 
 /// A consumer lives in its creator's address space. Thus two creators can
-/// use the same nonce. There is no shared counter.
+/// use the same nonce.
 #[test]
-fn creators_have_independent_address_spaces() {
+fn create_gives_each_creator_its_own_space() {
     let mut env = Env::bootstrapped();
     let outsider = env.outsider.insecure_clone();
     let payer = env.payer.insecure_clone();
@@ -56,10 +58,9 @@ fn creators_have_independent_address_spaces() {
     );
 }
 
-/// No key can mint into another key's address space. The seeds hold the
-/// creator, thus the creator must sign.
+/// No key can mint into another key's address space.
 #[test]
-fn create_requires_the_creator_to_sign() {
+fn create_fails_if_the_creator_does_not_sign() {
     let mut env = Env::bootstrapped();
     let victim = Keypair::new().pubkey();
     let outsider = env.outsider.insecure_clone();
@@ -90,7 +91,7 @@ fn create_requires_the_creator_to_sign() {
 
 /// A repeated nonce fails. It does not write over the account.
 #[test]
-fn a_nonce_cannot_be_reused() {
+fn create_fails_if_the_nonce_is_reused() {
     let mut env = Env::bootstrapped();
     let anyone = env.outsider.insecure_clone();
     env.create_consumer_as(&anyone, "ETH/USD", 3).unwrap();
@@ -98,21 +99,22 @@ fn a_nonce_cannot_be_reused() {
 }
 
 #[test]
-fn create_rejects_empty_name() {
+fn create_fails_if_the_name_is_empty() {
     let mut env = Env::bootstrapped();
     let anyone = env.outsider.insecure_clone();
     assert_err(env.create_consumer_as(&anyone, "", 0), "BadName");
 }
 
 #[test]
-fn create_rejects_oversized_name() {
+fn create_fails_if_the_name_is_too_long() {
     let mut env = Env::bootstrapped();
     let anyone = env.outsider.insecure_clone();
     let name = "X".repeat(129); // MAX_NAME is 128
     assert_err(env.create_consumer_as(&anyone, &name, 0), "BadName");
 }
 
-// ── poke ─────────────────────────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// poke
 
 #[test]
 fn poke() {
@@ -146,7 +148,7 @@ fn poke() {
 }
 
 #[test]
-fn poke_rejects_non_increasing_age() {
+fn poke_fails_if_the_age_does_not_move_forward() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let age = env.next_age();
@@ -156,7 +158,7 @@ fn poke_rejects_non_increasing_age() {
 }
 
 #[test]
-fn poke_rejects_wat_mismatching_store() {
+fn poke_fails_if_the_wat_is_for_another_consumer() {
     let mut env = Env::bootstrapped();
     let eth = env.create_consumer("ETH/USD");
     let btc = env.create_consumer("BTC/USD");
@@ -170,7 +172,7 @@ fn poke_rejects_wat_mismatching_store() {
 }
 
 #[test]
-fn poke_rejects_wrong_payload_length() {
+fn poke_fails_if_the_payload_length_is_wrong() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let args = PokeArgs {
@@ -181,7 +183,7 @@ fn poke_rejects_wrong_payload_length() {
 }
 
 #[test]
-fn poke_rejects_dirty_age_padding() {
+fn poke_fails_if_the_age_padding_is_not_zero() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let age = env.next_age();
@@ -195,7 +197,7 @@ fn poke_rejects_dirty_age_padding() {
 }
 
 #[test]
-fn poke_rejects_dirty_val_padding() {
+fn poke_fails_if_the_val_padding_is_not_zero() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let age = env.next_age();
@@ -209,7 +211,7 @@ fn poke_rejects_dirty_val_padding() {
 }
 
 #[test]
-fn poke_rejects_oversized_proof_uri() {
+fn poke_fails_if_the_proof_uri_is_too_long() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let age = env.next_age();
@@ -222,7 +224,7 @@ fn poke_rejects_oversized_proof_uri() {
 }
 
 #[test]
-fn poke_rejects_signature_count_mismatch() {
+fn poke_fails_if_the_signature_count_is_below_bar() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let age = env.next_age();
@@ -234,7 +236,7 @@ fn poke_rejects_signature_count_mismatch() {
 }
 
 #[test]
-fn poke_rejects_invalid_signature() {
+fn poke_fails_if_a_signature_is_invalid() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let age = env.next_age();
@@ -251,7 +253,7 @@ fn poke_rejects_invalid_signature() {
 }
 
 #[test]
-fn poke_rejects_direct_caller_that_is_not_the_verifier() {
+fn poke_fails_if_the_caller_is_not_the_verifier() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let age = env.next_age();
@@ -277,7 +279,8 @@ fn poke_rejects_direct_caller_that_is_not_the_verifier() {
     assert_err(env.send(ix, &[&outsider]), "NotVerifier");
 }
 
-// ── offboard / onboard ───────────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// offboard / onboard
 
 #[test]
 fn offboard() {
@@ -320,7 +323,7 @@ fn onboard() {
 /// A retirement must not open the replay window again. A message signed
 /// while the consumer was in service is still too old after it returns.
 #[test]
-fn onboard_does_not_reset_the_replay_guard() {
+fn onboard_keeps_the_replay_guard() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("BTC/USD");
     let age = env.next_age();
@@ -349,7 +352,7 @@ fn offboard_is_owner_gated() {
 /// Anyone can mint a consumer. It holds no value until the validators sign
 /// for its `wat`. Thus a mint gives no power to publish a price.
 #[test]
-fn create_is_permissionless_but_the_feed_is_inert() {
+fn create_is_permissionless() {
     let mut env = Env::bootstrapped();
     let stranger = env.outsider.insecure_clone();
     env.create_consumer_as(&stranger, "ETH/USD", 0).unwrap();
@@ -361,7 +364,8 @@ fn create_is_permissionless_but_the_feed_is_inert() {
     assert!(!store.offboarded);
 }
 
-// ── roles ────────────────────────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// roles
 
 #[test]
 fn set_owner() {
@@ -412,7 +416,8 @@ fn set_owner_is_owner_gated() {
     assert_err(set_owner(&mut env, &old, &old), "NotOwner");
 }
 
-// ── readers ──────────────────────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// readers
 
 #[test]
 fn read_with_age() {
@@ -433,7 +438,7 @@ fn read_with_age() {
 }
 
 #[test]
-fn read_with_age_errors_on_feed_with_no_value() {
+fn read_with_age_fails_if_there_is_no_value() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("FRESH/USD");
     let ix = env.read_ix(
@@ -469,7 +474,7 @@ fn name() {
 }
 
 #[test]
-fn poke_rejects_a_payload_uri_resplit_of_a_signed_message() {
+fn poke_fails_if_the_payload_and_uri_are_resplit() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let age = env.next_age();
@@ -499,7 +504,7 @@ fn poke_rejects_a_payload_uri_resplit_of_a_signed_message() {
 }
 
 #[test]
-fn poke_accepts_a_maximum_length_proof_uri() {
+fn poke_accepts_a_proof_uri_of_maximum_length() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let age = env.next_age();
@@ -517,7 +522,7 @@ fn poke_accepts_a_maximum_length_proof_uri() {
 }
 
 #[test]
-fn create_accepts_a_maximum_length_name() {
+fn create_accepts_a_name_of_maximum_length() {
     let mut env = Env::bootstrapped();
     let anyone = env.outsider.insecure_clone();
     let name = "N".repeat(128); // MAX_NAME
@@ -526,4 +531,94 @@ fn create_accepts_a_maximum_length_name() {
         env.fetch(&consumer_pda(&anyone.pubkey(), 0));
     assert_eq!(store.name, name);
     assert_eq!(store.wat, wat_of(&name));
+}
+
+//------------------------------------------------------------------------------
+// init_router
+
+/// Not even the factory owner may bind: the consumer's address is seeded on its
+/// creator, so the creator is the only key with a claim on where it points.
+#[test]
+fn init_router_is_creator_gated() {
+    let mut env = Env::bootstrapped();
+    let consumer = env.create_consumer("ETH/USD");
+    let router = env.create_router(&consumer);
+    let owner = env.factory_owner.insecure_clone();
+    assert_err(env.init_router_as(&owner, &consumer, router), "NotCreator");
+    env.init_router(&consumer, router).unwrap();
+}
+
+/// `init_router` works one time only. Thus no key can move a live
+/// consumer's router without notice.
+#[test]
+fn init_router_is_one_shot() {
+    let mut env = Env::bootstrapped();
+    let consumer = env.create_consumer("ETH/USD");
+    let a = env.create_router(&consumer);
+    let b = env.create_router(&consumer);
+
+    env.init_router(&consumer, a).unwrap();
+    assert_err(env.init_router(&consumer, b), "AlreadyBound");
+    assert_eq!(env.consumer_state(&consumer).router, a);
+}
+
+/// A consumer can set a router that does not point to it yet. Thus a new
+/// consumer is ready before the owner moves the router.
+#[test]
+fn init_router_accepts_a_router_that_points_elsewhere() {
+    let mut env = Env::bootstrapped();
+    let consumer = env.create_consumer("ETH/USD");
+    let other = env.create_consumer("BTC/USD");
+    let router = env.create_router(&consumer); // points at `consumer`
+    env.init_router(&other, router).unwrap();
+    assert_eq!(env.consumer_state(&other).router, router);
+}
+
+/// The account must belong to the router program.
+#[test]
+fn init_router_fails_if_the_account_is_not_the_routers() {
+    let mut env = Env::bootstrapped();
+    let consumer = env.create_consumer("ETH/USD");
+    assert_err(env.init_router(&consumer, val_factory()), "NotRouter");
+}
+
+/// Only the creator can call `init_router`. It cannot be open: anyone can
+/// mint a router that passes its checks. A different router would starve the
+/// correct one. It would also stop every poke, because a poke must carry the
+/// router that is set.
+#[test]
+fn init_router_is_not_open_to_a_front_runner() {
+    let mut env = Env::bootstrapped();
+    let consumer = env.create_consumer("ETH/USD");
+    let good = env.create_router(&consumer);
+
+    // The attacker mints a router that points to the same consumer. Anyone
+    // can do this, and it passes each check in `init_router`.
+    let outsider = env.outsider.insecure_clone();
+    env.create_router_as(
+        &outsider,
+        "TOTALLY/DIFFERENT",
+        uscribe_single_val_consumer::ID,
+        consumer.address,
+        0,
+    )
+    .unwrap();
+    let evil = router_pda(&outsider.pubkey(), 0);
+
+    // The gate is what stops them.
+    assert_err(env.init_router_as(&outsider, &consumer, evil), "NotCreator");
+    assert_eq!(env.consumer_state(&consumer).router, Pubkey::default());
+
+    // The creator sets the correct router, and the consumer works.
+    env.init_router(&consumer, good).unwrap();
+    // No key can move it after that.
+    assert_err(env.init_router(&consumer, evil), "AlreadyBound");
+    let (age, val) = (env.next_age(), 42 * E18);
+    env.poke_with_router(&consumer, age, val, good).unwrap();
+    assert_eq!(env.router_of(&good).age, age);
+    assert_eq!(
+        env.router_of(&evil).age,
+        0,
+        "the attacker's router stays inert"
+    );
 }

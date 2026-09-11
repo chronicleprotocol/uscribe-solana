@@ -1,5 +1,29 @@
 //! The LiteSVM test harness.
 //!
+//! # How a test is named
+//!
+//! A name starts with the instruction it drives. Thus `grep poke_` finds each
+//! test of `poke`, and a reader of a failure knows the instruction at once.
+//!
+//! | Form | Use |
+//! |---|---|
+//! | `<instruction>` | The path that works. |
+//! | `<instruction>_<case>` | Another path that works. |
+//! | `<instruction>_fails_if_<reason>` | A path that must fail. |
+//! | `<instruction>_is_<role>_gated` | Only one role can call it. |
+//! | `<instruction>_emits_<event>` | The event it must make. |
+//! | `prop_<instruction>_<claim>` | A property test over generated input. |
+//!
+//! Write `<reason>` as the condition, not as the error name. `_fails_if_bar_is_zero`
+//! says more than `_fails_if_invalid_bar`.
+//!
+//! A `prop_` name states the claim the generator ranges over, and it holds for
+//! every value the strategy makes. Do not write `any_` or `always_` into it:
+//! `prop_` already says so. Where the claim is a failure, the `_fails_if_`
+//! form still applies.
+//!
+//! # What the harness does
+//!
 //! It loads the compiled programs. Run `cargo xtask test` first. It also
 //! makes their upgradeable-loader accounts, so the upgrade-authority
 //! constraints hold. It then gives EVM-style ECDSA signing and instruction
@@ -28,7 +52,8 @@ pub type TxResult = Result<TransactionMetadata, FailedTransactionMetadata>;
 pub const BAR: u8 = 1;
 pub const E18: u128 = 1_000_000_000_000_000_000;
 
-// ── ECDSA validators (EVM-style) ────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// ECDSA validators (EVM-style)
 
 pub struct Validator {
     pub sk: SigningKey,
@@ -86,7 +111,8 @@ impl Validator {
     }
 }
 
-// ── message encoding (mirrors the EVM uScribe wire format) ──────────────────
+//------------------------------------------------------------------------------
+// message encoding (mirrors the EVM uScribe wire format)
 
 pub fn wat_of(name: &str) -> [u8; 32] {
     keccak::hash(name.as_bytes()).to_bytes()
@@ -109,7 +135,8 @@ pub fn digest_of(wat: &[u8; 32], payload: &[u8], proof_uri: &str) -> [u8; 32] {
     )
 }
 
-// ── PDAs ─────────────────────────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// PDAs
 
 pub fn verifier_config() -> Pubkey {
     Pubkey::find_program_address(&[verifier::VerifierConfig::SEED], &verifier::ID).0
@@ -183,7 +210,8 @@ fn router_metas(router: Option<Pubkey>) -> Vec<solana_sdk::instruction::AccountM
     }
 }
 
-// ── environment ──────────────────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// environment
 
 /// A handle to a consumer. A test needs it to poke and to read.
 pub struct Consumer {
@@ -301,8 +329,15 @@ impl Env {
 
     /// `new()` + all three programs initialized + validators lifted.
     pub fn bootstrapped() -> Self {
+        Self::bootstrapped_with(BAR, 2)
+    }
+
+    /// `bootstrapped()` at a chosen `bar`, with `validator_count` validators
+    /// lifted. Each one holds a different slot, thus `lift` cannot collide.
+    pub fn bootstrapped_with(bar: u8, validator_count: usize) -> Self {
         let mut env = Self::new();
-        env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
+        env.validators = gen_validators(validator_count);
+        env.init_verifier(env.verifier_owner.pubkey(), bar).unwrap();
         env.init_val_factory(env.factory_owner.pubkey()).unwrap();
         env.init_router_factory(env.factory_owner.pubkey()).unwrap();
         let addrs: Vec<[u8; 20]> = env.validators.iter().map(|v| v.addr).collect();
@@ -374,7 +409,8 @@ impl Env {
         T::deserialize(&mut &self.account_data(key)[8..]).unwrap()
     }
 
-    // ── verifier instructions ────────────────────────────────────────────
+    //------------------------------------------------------------------------------
+    // verifier instructions
 
     pub fn init_verifier_ix(&self, owner: Pubkey, bar: u8, payer: Pubkey) -> Instruction {
         Instruction {
@@ -458,8 +494,8 @@ impl Env {
         }
     }
 
-    // ── scratch accumulation ─────────────────────────────────────────────
-
+    //------------------------------------------------------------------------------
+    // scratch accumulation
     /// Opens a scratch owned by `opener` (the PDA is seeded by it).
     pub fn poke_open_as(&mut self, wat: [u8; 32], digest: [u8; 32], opener: &Keypair) -> TxResult {
         let ix = Instruction {
@@ -599,7 +635,8 @@ impl Env {
         self.poke_close_as(wat, &payer)
     }
 
-    // ── val consumer instructions ────────────────────────────────────────
+    //------------------------------------------------------------------------------
+    // val consumer instructions
 
     pub fn init_val_factory_ix(&self, owner: Pubkey, payer: Pubkey) -> Instruction {
         Instruction {
@@ -835,7 +872,8 @@ impl Env {
         }
     }
 
-    // ── router instructions ──────────────────────────────────────────────
+    //------------------------------------------------------------------------------
+    // router instructions
 
     pub fn init_router_factory_ix(&self, owner: Pubkey, payer: Pubkey) -> Instruction {
         Instruction {
@@ -1058,8 +1096,8 @@ impl PokeArgs {
     }
 }
 
-// ── assertions & event parsing ───────────────────────────────────────────────
-
+//------------------------------------------------------------------------------
+// assertions & event parsing
 /// Demands the transaction failed with `code`: an Anchor error name
 /// (`"StaleMessage"`, `"ConstraintOwner"`) or any distinctive log substring
 /// (`"already in use"`).

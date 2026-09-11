@@ -2,7 +2,7 @@
 //!
 //! Read a Chronicle price from a Solana program. `solana-program` is the only
 //! dependency. This crate holds each address, discriminator and offset it
-//! needs. Tests compare them with the live programs.
+//! needs.
 //!
 //! ```ignore
 //! use uscribe_val_reader::read;
@@ -22,6 +22,13 @@
 //!
 //! Use [`read`]. The CPI form is for a caller that prefers a CPI to a parse
 //! of the account.
+//!
+//! ## Licence
+//!
+//! MIT. The programs this crate reads are under the Business Source
+//! License 1.1.
+
+#![deny(missing_docs)]
 
 use solana_program::account_info::AccountInfo;
 use solana_program::instruction::{AccountMeta, Instruction};
@@ -75,10 +82,14 @@ pub const VAL_DECIMALS: u8 = 18;
 /// A consumer's latest `(val, age)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ValueAge {
+    /// The price, at [`VAL_DECIMALS`] decimal places.
     pub val: u128,
+    /// The unix time of the price.
     pub age: u64,
 }
 
+/// Why a read failed. As a [`ProgramError`] each one is `7000 + n`, in the
+/// order below.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadError {
     /// The expected program does not own the account.
@@ -170,13 +181,21 @@ pub mod parse {
     /// A router: the copied value, and the consumer behind it.
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct Router {
+        /// `keccak256(name)`. The consumer behind the router answers to it.
         pub wat: [u8; 32],
+        /// The price, at `decimals` decimal places.
         pub val: u128,
+        /// The unix time of the price. Zero while the router holds no value.
         pub age: u64,
+        /// The program that owns `consumer`.
         pub consumer_program: Pubkey,
+        /// The consumer the router copies. It can change; the router cannot.
         pub consumer: Pubkey,
+        /// The key that made the router. It is a PDA seed.
         pub creator: Pubkey,
+        /// The creator's counter. It is a PDA seed.
         pub nonce: u64,
+        /// PDA bump seed.
         pub bump: u8,
         /// The decimal places of `val`.
         pub decimals: u8,

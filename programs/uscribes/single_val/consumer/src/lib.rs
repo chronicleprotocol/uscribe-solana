@@ -65,6 +65,8 @@ pub mod uscribe_single_val_consumer {
     /// keeps a copy of both verifier keys.
     ///
     /// `owner`: Retires and revives consumers.
+    ///
+    /// Only callable by the program upgrade authority.
     pub fn init_factory(ctx: Context<InitFactory>, owner: Pubkey) -> Result<()> {
         let f = &mut ctx.accounts.factory;
         f.owner = owner;
@@ -82,7 +84,9 @@ pub mod uscribe_single_val_consumer {
     //------------------------------------------------------------------------------
     // Role Management
 
-    /// Gives the factory to `new_owner`. Only the owner can do this.
+    /// Gives the factory to `new_owner`.
+    ///
+    /// Only callable by the owner.
     pub fn set_owner(ctx: Context<SetOwner>, new_owner: Pubkey) -> Result<()> {
         let f = &mut ctx.accounts.factory;
         emit!(OwnerUpdated {
@@ -96,11 +100,12 @@ pub mod uscribe_single_val_consumer {
     //------------------------------------------------------------------------------
     // Consumer Management
 
-    /// Retires a consumer. The value becomes zero and pokes stop. Only the
-    /// owner can do this.
+    /// Retires a consumer. The value becomes zero and pokes stop.
     ///
     /// The retirement must reach the router. Thus this instruction tells the
     /// router to pull.
+    ///
+    /// Only callable by the owner.
     pub fn offboard(ctx: Context<Offboard>) -> Result<()> {
         let consumer = &mut ctx.accounts.consumer;
         consumer.val = 0;
@@ -133,8 +138,10 @@ pub mod uscribe_single_val_consumer {
         Ok(())
     }
 
-    /// Lets a retired consumer take pokes again. The value stays zero until
-    /// the next poke. Only the owner can do this.
+    /// Re-enable poking. The value stays zero until
+    /// the next poke.
+    ///
+    /// Only callable by the owner.
     pub fn onboard(ctx: Context<Onboard>) -> Result<()> {
         let consumer = &mut ctx.accounts.consumer;
         consumer.offboarded = false;
@@ -152,7 +159,7 @@ pub mod uscribe_single_val_consumer {
     /// creator and a salt of their choice.
     ///
     /// `name`:  The consumer name. 128 bytes at most.
-    /// `nonce`: The creator's salt. It keeps their consumers apart.
+    /// `nonce`: The creator's salt.
     pub fn create(ctx: Context<Create>, name: String, nonce: u64) -> Result<()> {
         require!(
             !name.is_empty() && name.len() <= MAX_NAME,
@@ -193,10 +200,10 @@ pub mod uscribe_single_val_consumer {
     /// Sets the router that each poke tells to pull.
     ///
     /// This is not part of `create`. A router points to a consumer, thus the
-    /// consumer must exist first. A later call also avoids an address that
-    /// the caller must compute before the fact.
+    /// consumer must exist first. A later call also avoids pre-computation of
+    /// addresses.
     ///
-    /// Only the creator can do this, and only once.
+    /// Only callable once, by the consumer's creator.
     pub fn init_router(ctx: Context<InitRouter>) -> Result<()> {
         let router = &ctx.accounts.router;
         let consumer = &mut ctx.accounts.consumer;
@@ -474,7 +481,9 @@ pub struct Create<'info> {
     pub system_program: Program<'info, System>,
 }
 
-/// `init_router`: set the router a consumer tells to pull. Only the creator.
+/// `init_router`: set the router a consumer tells to pull.
+///
+/// Only callable by the consumer's creator.
 #[derive(Accounts)]
 pub struct InitRouter<'info> {
     #[account(

@@ -11,8 +11,8 @@ thus the two never disagree.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `val` | `u128` | The price, 18-decimal fixed point. |
-| `age` | `u64` | The unix time of the price. The validators signed it. |
+| `val` | `u128` | The value, 18-decimal fixed point. |
+| `age` | `u64` | The unix time of the value. |
 | `name` | `String` | The pair, for example `ETH/USD`. |
 | `decimals` | `u8` | The scale of `val`. Always 18. |
 | `wat` | `[u8; 32]` | `keccak256(name)`. |
@@ -103,3 +103,8 @@ reads both.
 | `WrongProgram` | 7006 | The given program is not the router program. |
 | `CpiFailed` | 7007 | The call to the router failed. |
 | `BadReturnData` | 7008 | The router gave no data, or bad data. |
+
+## Licence
+
+MIT. Reading a Chronicle oracle carries no licence obligation. The programs
+this SDK reads are under the Business Source License 1.1.

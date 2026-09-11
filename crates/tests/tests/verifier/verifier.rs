@@ -8,7 +8,8 @@ fn digest(msg: &str) -> [u8; 32] {
     keccak::hash(msg.as_bytes()).to_bytes()
 }
 
-// ── lift ─────────────────────────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// lift
 
 #[test]
 fn lift() {
@@ -27,27 +28,28 @@ fn lift_is_idempotent() {
 }
 
 #[test]
-fn lift_rejects_zero_address() {
+fn lift_fails_if_the_address_is_zero() {
     let mut env = Env::bootstrapped();
     assert_err(env.lift(&[[0u8; 20]]), "ZeroValidator");
 }
 
 #[test]
-fn lift_rejects_taken_slot() {
+fn lift_fails_if_the_slot_is_taken() {
     let mut env = Env::bootstrapped();
     let clash = colliding_validator(&env.validators[0]);
     assert_err(env.lift(&[clash.addr]), "ValidatorSlotTaken");
 }
 
 #[test]
-fn lift_is_owner_gates() {
+fn lift_is_owner_gated() {
     let mut env = Env::bootstrapped();
     let addr = gen_validators(1)[0].addr;
     let outsider = env.outsider.insecure_clone();
     assert_err(env.lift_as(&outsider, &[addr]), "NotOwner");
 }
 
-// ── drop ─────────────────────────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// drop
 
 #[test]
 fn drop() {
@@ -59,7 +61,7 @@ fn drop() {
 }
 
 #[test]
-fn drop_is_a_noop_on_empty_slot() {
+fn drop_is_a_no_op_on_an_empty_slot() {
     let mut env = Env::bootstrapped();
     let id = env.validators[0].addr[0];
     let owner = env.verifier_owner.insecure_clone();
@@ -75,7 +77,8 @@ fn drop_is_owner_gated() {
     assert_err(env.drop_as(&outsider, vec![id]), "NotOwner");
 }
 
-// ── set_bar ──────────────────────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// set_bar
 
 #[test]
 fn set_bar() {
@@ -85,7 +88,7 @@ fn set_bar() {
 }
 
 #[test]
-fn set_bar_rejects_zero() {
+fn set_bar_fails_if_bar_is_zero() {
     let mut env = Env::bootstrapped();
     assert_err(env.set_bar(0), "InvalidBar");
 }
@@ -97,7 +100,8 @@ fn set_bar_is_owner_gated() {
     assert_err(env.set_bar_as(&outsider, 2), "NotOwner");
 }
 
-// ── set_owner ────────────────────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// set_owner
 
 #[test]
 fn set_owner() {
@@ -125,7 +129,8 @@ fn set_owner_is_owner_gated() {
     );
 }
 
-// ── signature verification ───────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// signature verification
 //
 // The signature rules are in one place. `poke_accumulate` uses them. These
 // tests drive the scratch path, which works at any `bar`.
@@ -146,7 +151,7 @@ fn open_and_accumulate(
 }
 
 #[test]
-fn verify_accepts_validator_signatures() {
+fn poke_accumulate_accepts_validator_signatures() {
     let mut env = Env::bootstrapped();
     env.set_bar(2).unwrap();
     let d = digest("some chronicle message");
@@ -175,7 +180,7 @@ fn poke_verify_rejects_below_bar() {
 /// fails, which gives `SignatureInvalid`. Both are correct. The test shows
 /// that a damaged signature never counts toward `bar`.
 #[test]
-fn verify_rejects_signature_is_corrupted() {
+fn poke_accumulate_fails_if_a_signature_is_damaged() {
     let mut env = Env::bootstrapped();
     let d = digest("some chronicle message");
     let mut sig = env.validators[0].sign(&d);
@@ -191,7 +196,7 @@ fn verify_rejects_signature_is_corrupted() {
 }
 
 #[test]
-fn verify_rejects_signature_is_from_non_validator() {
+fn poke_accumulate_fails_if_a_signer_is_not_a_validator() {
     let mut env = Env::bootstrapped();
     let d = digest("some chronicle message");
     let stranger = gen_validators(1).pop().unwrap();
@@ -202,7 +207,7 @@ fn verify_rejects_signature_is_from_non_validator() {
 }
 
 #[test]
-fn verify_rejects_signature_over_different_message() {
+fn poke_accumulate_fails_if_a_signature_is_for_another_message() {
     let mut env = Env::bootstrapped();
     let d = digest("some chronicle message");
     let other = digest("a different message");
@@ -214,7 +219,7 @@ fn verify_rejects_signature_over_different_message() {
 }
 
 #[test]
-fn verify_rejects_signature_has_invalid_recovery_id() {
+fn poke_accumulate_fails_if_the_recovery_id_is_invalid() {
     let env = Env::bootstrapped();
     let d = digest("some chronicle message");
     for v in [26u8, 29] {
@@ -229,7 +234,7 @@ fn verify_rejects_signature_has_invalid_recovery_id() {
 }
 
 #[test]
-fn verify_rejects_double_signing() {
+fn poke_accumulate_fails_if_a_validator_signs_twice() {
     let mut env = Env::bootstrapped();
     env.set_bar(2).unwrap();
     let d = digest("some chronicle message");
@@ -241,7 +246,7 @@ fn verify_rejects_double_signing() {
 }
 
 #[test]
-fn poke_rejects_signature_count_lt_bar() {
+fn poke_finalize_fails_if_the_count_is_below_bar() {
     let mut env = Env::bootstrapped();
     env.set_bar(2).unwrap();
     let consumer = env.create_consumer("ETH/USD");

@@ -3,7 +3,8 @@
 use solana_sdk::signature::Signer;
 use uscribe_tests::*;
 
-// ── verifier.initialize ──────────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// verifier.initialize
 
 #[test]
 fn verifier_initialize_rejects_zero_bar() {
@@ -42,7 +43,8 @@ fn verifier_initialize_cannot_run_twice() {
     );
 }
 
-// ── val.init_factory ─────────────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// val.init_factory
 
 #[test]
 fn val_init_factory_rejects_config_not_owned_by_verifier() {
@@ -96,7 +98,8 @@ fn val_init_factory_cannot_run_twice() {
     );
 }
 
-// ── router.init_factory ──────────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// router.init_factory
 
 #[test]
 fn router_init_factory_rejects_non_upgrade_authority_payer() {

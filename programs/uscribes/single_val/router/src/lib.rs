@@ -27,7 +27,9 @@ pub mod uscribe_single_val_router {
     //------------------------------------------------------------------------------
     // Init
 
-    /// Starts the factory. Only the program upgrade authority can do this.
+    /// Starts the factory.
+    ///
+    /// Only callable by the program upgrade authority.
     pub fn init_factory(ctx: Context<InitFactory>, owner: Pubkey) -> Result<()> {
         let f = &mut ctx.accounts.factory;
         f.owner = owner;
@@ -42,7 +44,9 @@ pub mod uscribe_single_val_router {
     //------------------------------------------------------------------------------
     // Role Management
 
-    /// Gives the owner role to `new_owner`. Only the owner can do this.
+    /// Gives the owner role to `new_owner`.
+    ///
+    /// Only callable by the owner.
     pub fn set_owner(ctx: Context<SetOwner>, new_owner: Pubkey) -> Result<()> {
         let f = &mut ctx.accounts.factory;
         emit!(OwnerUpdated {
@@ -64,8 +68,7 @@ pub mod uscribe_single_val_router {
     /// puts mints in sequence.
     ///
     /// `name`:  The pair name, for example `ETH/USD`. 128 bytes at most.
-    ///          The `wat` comes from it, thus the two cannot disagree.
-    /// `nonce`: The creator's salt. It keeps their routers apart.
+    /// `nonce`: The creator's salt.
     pub fn create(ctx: Context<Create>, name: String, nonce: u64) -> Result<()> {
         require!(
             !name.is_empty() && name.len() <= MAX_NAME,
@@ -94,10 +97,13 @@ pub mod uscribe_single_val_router {
         Ok(())
     }
 
-    /// Points a router at a different consumer.
+    /// Points a router at a different consumer. Every reader of that router
+    /// moves at the same time.
     ///
     /// The old consumer keeps its link, but the router refuses its value from
-    /// now on.
+    /// now on. Its pokes fail. Retire it.
+    ///
+    /// Only callable by the owner.
     pub fn set_consumer(ctx: Context<SetConsumer>) -> Result<()> {
         let router = &mut ctx.accounts.router;
         router.consumer_program = ctx.accounts.consumer_program.key();
