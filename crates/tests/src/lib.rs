@@ -1,30 +1,29 @@
 //! The LiteSVM test harness.
 //!
-//! # How a test is named
+//! # Test Naming Convention
 //!
 //! A name starts with the instruction it drives. Thus `grep poke_` finds each
 //! test of `poke`, and a reader of a failure knows the instruction at once.
 //!
 //! | Form | Use |
 //! |---|---|
-//! | `<instruction>` | The path that works. |
-//! | `<instruction>_<case>` | Another path that works. |
+//! | `<instruction>` | Happy path. |
+//! | `<instruction>_<case>` | Additional happy paths. |
 //! | `<instruction>_fails_if_<reason>` | A path that must fail. |
 //! | `<instruction>_is_<role>_gated` | Only one role can call it. |
-//! | `<instruction>_emits_<event>` | The event it must make. |
+//! | `<instruction>_emits_<event>` | Event emission checks. |
 //! | `prop_<instruction>_<claim>` | A property test over generated input. |
 //!
 //! Write `<reason>` as the condition, not as the error name. `_fails_if_bar_is_zero`
-//! says more than `_fails_if_invalid_bar`.
+//! rather than `_fails_if_invalid_bar`.
 //!
 //! A `prop_` name states the claim the generator ranges over, and it holds for
-//! every value the strategy makes. Do not write `any_` or `always_` into it:
-//! `prop_` already says so. Where the claim is a failure, the `_fails_if_`
-//! form still applies.
+//! every value the strategy makes. Do not write `any_` or `always_` into it.
+//! Where the claim is a failure, the `_fails_if_` form still applies.
 //!
-//! # What the harness does
+//! # Harness Actions
 //!
-//! It loads the compiled programs. Run `cargo xtask test` first. It also
+//! The harness loads the compiled programs. Run `cargo xtask test` first. It also
 //! makes their upgradeable-loader accounts, so the upgrade-authority
 //! constraints hold. It then gives EVM-style ECDSA signing and instruction
 //! builders.
@@ -112,7 +111,7 @@ impl Validator {
 }
 
 //------------------------------------------------------------------------------
-// message encoding (mirrors the EVM uScribe wire format)
+// Message Encoding (mirrors the EVM uScribe wire format)
 
 pub fn wat_of(name: &str) -> [u8; 32] {
     keccak::hash(name.as_bytes()).to_bytes()
@@ -211,7 +210,7 @@ fn router_metas(router: Option<Pubkey>) -> Vec<solana_sdk::instruction::AccountM
 }
 
 //------------------------------------------------------------------------------
-// environment
+// Environment
 
 /// A handle to a consumer. A test needs it to poke and to read.
 pub struct Consumer {
@@ -410,7 +409,7 @@ impl Env {
     }
 
     //------------------------------------------------------------------------------
-    // verifier instructions
+    // Verifier Instructions
 
     pub fn init_verifier_ix(&self, owner: Pubkey, bar: u8, payer: Pubkey) -> Instruction {
         Instruction {
@@ -495,7 +494,7 @@ impl Env {
     }
 
     //------------------------------------------------------------------------------
-    // scratch accumulation
+    // Scratch Accumulation
     /// Opens a scratch owned by `opener` (the PDA is seeded by it).
     pub fn poke_open_as(&mut self, wat: [u8; 32], digest: [u8; 32], opener: &Keypair) -> TxResult {
         let ix = Instruction {
@@ -636,7 +635,7 @@ impl Env {
     }
 
     //------------------------------------------------------------------------------
-    // val consumer instructions
+    // Val Consumer Instructions
 
     pub fn init_val_factory_ix(&self, owner: Pubkey, payer: Pubkey) -> Instruction {
         Instruction {
@@ -873,7 +872,7 @@ impl Env {
     }
 
     //------------------------------------------------------------------------------
-    // router instructions
+    // Router Instructions
 
     pub fn init_router_factory_ix(&self, owner: Pubkey, payer: Pubkey) -> Instruction {
         Instruction {
@@ -1097,7 +1096,7 @@ impl PokeArgs {
 }
 
 //------------------------------------------------------------------------------
-// assertions & event parsing
+// Assertions & Event Parsing
 /// Demands the transaction failed with `code`: an Anchor error name
 /// (`"StaleMessage"`, `"ConstraintOwner"`) or any distinctive log substring
 /// (`"already in use"`).

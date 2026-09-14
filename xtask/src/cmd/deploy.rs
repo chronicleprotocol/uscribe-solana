@@ -20,7 +20,7 @@ use crate::rpc::{self, Rpc};
 use crate::squads;
 
 //------------------------------------------------------------------------------
-// shared parsing
+// Shared Parsing
 
 fn parse_keys(list: &str) -> Result<Vec<Pubkey>> {
     list.split(',')
@@ -71,7 +71,7 @@ fn decode_hex(s: &str) -> Result<Vec<u8>> {
 }
 
 //------------------------------------------------------------------------------
-// 1. the multisig
+// 1. The Multisig
 
 #[derive(Args)]
 pub struct MultisigArgs {
@@ -132,7 +132,7 @@ pub fn multisig(rpc: &Rpc, payer: &Keypair, args: MultisigArgs) -> Result<Pubkey
 }
 
 //------------------------------------------------------------------------------
-// 2. the verifier
+// 2. The Verifier
 
 #[derive(Args)]
 pub struct VerifierArgs {
@@ -202,7 +202,7 @@ pub fn verifier(rpc: &Rpc, payer: &Keypair, args: VerifierArgs) -> Result<()> {
 }
 
 //------------------------------------------------------------------------------
-// 3. the consumer factory
+// 3. The Consumer Factory
 /// Calls `init_factory` and binds the consumer to the verifier. The deployer
 /// is the first owner. Give the role away with `set-owner`.
 pub fn consumer(rpc: &Rpc, payer: &Keypair) -> Result<()> {
@@ -243,7 +243,7 @@ pub fn consumer(rpc: &Rpc, payer: &Keypair) -> Result<()> {
 }
 
 //------------------------------------------------------------------------------
-// 4. the router factory
+// 4. The Router Factory
 /// `init_factory` for the router factory. Owner starts as the deployer; hand it
 /// over with `set-owner`.
 pub fn router(rpc: &Rpc, payer: &Keypair) -> Result<()> {
@@ -280,7 +280,7 @@ pub fn router(rpc: &Rpc, payer: &Keypair) -> Result<()> {
 }
 
 //------------------------------------------------------------------------------
-// 5. ownership handover
+// 5. Ownership Handover
 
 #[derive(Args)]
 pub struct SetOwnerArgs {
@@ -336,7 +336,7 @@ pub fn set_owner(rpc: &Rpc, payer: &Keypair, args: SetOwnerArgs) -> Result<()> {
 }
 
 //------------------------------------------------------------------------------
-// status
+// Status
 /// What `status` found. It prints this and returns it, thus a test can make
 /// assertions on the data a user reads.
 #[derive(Debug)]
@@ -411,7 +411,7 @@ pub fn status(rpc: &Rpc) -> Result<Status> {
 }
 
 //------------------------------------------------------------------------------
-// Program deployment
+// Program Deployment
 
 /// Deploys the three programs from `target/deploy`, signing as the resolved
 /// deployer.

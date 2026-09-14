@@ -365,7 +365,7 @@ fn create_is_permissionless() {
 }
 
 //------------------------------------------------------------------------------
-// roles
+// Roles
 
 #[test]
 fn set_owner() {
@@ -417,7 +417,7 @@ fn set_owner_is_owner_gated() {
 }
 
 //------------------------------------------------------------------------------
-// readers
+// Readers
 
 #[test]
 fn read_with_age() {

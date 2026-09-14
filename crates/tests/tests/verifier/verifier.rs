@@ -130,7 +130,7 @@ fn set_owner_is_owner_gated() {
 }
 
 //------------------------------------------------------------------------------
-// signature verification
+// Signature Verification
 //
 // The signature rules are in one place. `poke_accumulate` uses them. These
 // tests drive the scratch path, which works at any `bar`.

@@ -160,7 +160,7 @@ fn set_consumer_is_owner_gated() {
 }
 
 //------------------------------------------------------------------------------
-// roles
+// Roles
 
 #[test]
 fn set_owner() {
@@ -188,7 +188,7 @@ fn set_owner() {
 }
 
 //------------------------------------------------------------------------------
-// refresh (the mirror)
+// Refresh (the mirror)
 /// Poking a consumer with a router writes the router in the same transaction, so the
 /// mirror can never lag the consumer it mirrors.
 

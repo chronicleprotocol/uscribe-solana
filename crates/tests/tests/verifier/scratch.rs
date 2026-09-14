@@ -311,7 +311,7 @@ fn poke_verify_goes_stale_on_registry_change() {
 }
 
 //------------------------------------------------------------------------------
-// one scratch per (relayer, consumer)
+// One scratch per (relayer, consumer)
 /// Reopening wipes the previous accumulation.
 ///
 /// This is what makes a persistent scratch safe: because the account is reused
