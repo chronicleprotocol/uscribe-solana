@@ -285,6 +285,8 @@ pub mod uscribe_single_val_consumer {
             // Anchor writes an `Account` back only after the handler ends.
             // The router reads this account during the CPI. Thus the data
             // must go to the account first.
+            // Anchor calls this again after the handler ends. There is no way
+            // to tell it not to, and the second write costs little.
             ctx.accounts.consumer.exit(&crate::ID)?;
             cpi_pull(
                 given_program,

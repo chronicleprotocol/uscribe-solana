@@ -22,14 +22,14 @@ name = "verifier"
 crate = "programs/verifier"
 artifact = "verifier.so"
 id = "9cUeXZZtPicgqMUBmhcBF24FKnmzZ8Ai8K5nkMNBNGNR"
-hash = "af2c1180ff22387a1a9fda72fb5007b37aa8d275171804b7c424d7e81559c330"
+hash = "c9cd3355b59089be3352ec3cba14e48156d75565eefc9290dd9755ab4922d2f9"
 
 [[program]]
 name = "single_val_consumer"
 crate = "programs/uscribes/single_val/consumer"
 artifact = "uscribe_single_val_consumer.so"
 id = "12GQBmek8oyDSCcQdA9RvdtbSeT2AvjuR4WzFohiNhJe"
-hash = "e40a0fd791ac3c6b2a6d20062153dc6ada0d538ff3576042a806ec8a40903c1b"
+hash = "53cb4de2f7544447e0251c85ffe92d5ca4d8916833806c82732e563d0b0c2069"
 
 [[program]]
 name = "single_val_router"

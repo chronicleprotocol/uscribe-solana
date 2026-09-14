@@ -454,6 +454,7 @@ pub struct Initialize<'info> {
     pub config: AccountLoader<'info, VerifierConfig>,
     #[account(mut)]
     pub payer: Signer<'info>,
+    /// The program upgrade authority must be the signer.
     #[account(constraint = program.programdata_address()? == Some(program_data.key()) @ VerifierError::NotUpgradeAuthority)]
     pub program: Program<'info, crate::program::Verifier>,
     #[account(constraint = program_data.upgrade_authority_address == Some(payer.key()) @ VerifierError::NotUpgradeAuthority)]
@@ -476,6 +477,7 @@ pub struct OwnerOnly<'info> {
 pub struct PokeOpen<'info> {
     #[account(seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
     pub config: AccountLoader<'info, VerifierConfig>,
+    /// One scratch PDA per `(payer, wat)`. The PDA seeds are `[b"scratch", payer, wat]`.
     #[account(
         init_if_needed,
         payer = payer,
@@ -490,6 +492,7 @@ pub struct PokeOpen<'info> {
 }
 
 /// Accumulates signatures into the payer's scratch.
+/// Only callable by the key that opened the scratch.
 #[derive(Accounts)]
 pub struct PokeAccumulate<'info> {
     #[account(seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
@@ -504,6 +507,7 @@ pub struct PokeAccumulate<'info> {
 }
 
 /// Finalizes the poke and CPIs the consumer.
+/// Only callable by the key that opened the scratch.
 #[derive(Accounts)]
 pub struct PokeFinalize<'info> {
     #[account(seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
@@ -515,14 +519,15 @@ pub struct PokeFinalize<'info> {
     )]
     pub scratch: Account<'info, PokeScratch>,
     pub payer: Signer<'info>,
-    /// CHECK: the consumer program to poke (any program exposing `poke`).
+    /// CHECK: The consumer program to poke (any program exposing `poke`).
     pub consumer_program: UncheckedAccount<'info>,
-    /// CHECK: the consumer's per-wat store; validated by the consumer.
+    /// CHECK: The consumer's per-wat store; validated by the consumer.
     #[account(mut)]
     pub consumer: UncheckedAccount<'info>,
 }
 
 /// Read-only poke verification.
+/// Callable by anyone.
 #[derive(Accounts)]
 pub struct PokeVerify<'info> {
     #[account(seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
