@@ -7,21 +7,34 @@
 //! ```ignore
 //! use uscribe_val_reader::read;
 //!
+//! // `router` must be an address you pinned. See "Which router" below.
 //! let ValueAge { val, age } = read(router)?;
 //! ```
 //!
-//! `val` is 18-decimal fixed point. `age` is the unix time of the value. The
-//! validators signed it.
+//! `val` is 18-decimal fixed point. `age` is the unix time of the value.
+//!
+//! ## Which router
+//!
+//! Making a router is permissionless, so the address is the identity of a
+//! feed. Anyone can make a router, call it `ETH/USD`, and put any number in
+//! it. Neither [`read`] nor [`read_via_cpi`] can tell you who made the
+//! account it was given.
+//!
+//! So record the router address you trust, and compare each account you
+//! receive against that record. In Anchor that is `#[account(address = ...)]`
+//! or `has_one`.
+//!
+//! `Integration.md` gives the full contract and worked examples.
 //!
 //! ## Which read
 //!
-//! | | accounts | cost | who validates |
+//! | | accounts | cost | who parses |
 //! |---|---|---|---|
 //! | [`read`] | router | no CPI | this crate |
 //! | [`read_via_cpi`] | router + router program | one CPI | the router program |
 //!
 //! Use [`read`]. The CPI form is for a caller that prefers a CPI to a parse
-//! of the account.
+//! of the account. Both need a pinned address.
 //!
 //! ## Licence
 //!
@@ -122,6 +135,16 @@ impl From<ReadError> for ProgramError {
 ///
 /// It fails with [`ReadError::NoValue`] while the router holds no value. Apply
 /// your own staleness limit to `age`.
+///
+/// # What this checks
+///
+/// Making a router is permissionless. This function checks that `router` is a
+/// router: the router program owns it, it holds the `Router` discriminator,
+/// and it sits at its own PDA. It does not check who made it, so the `name`
+/// and `wat` inside it are labels rather than proof.
+///
+/// Pin the address you trust and compare it before you call this. See
+/// `Integration.md`, section "What a router guarantees".
 pub fn read(router: &AccountInfo) -> Result<ValueAge, ReadError> {
     let data = router
         .try_borrow_data()

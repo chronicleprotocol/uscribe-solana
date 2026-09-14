@@ -360,6 +360,57 @@ fn pull_is_permissionless() {
     assert_err(env.pull(router, other.address), "ConstraintAddress");
 }
 
+/// `pull` reads the val/age ABI by offset, and checks no discriminator. Thus
+/// any account of the pinned program passes, not only a `Consumer`.
+///
+/// The `create` constraints do not close the gap either. They ask that
+/// `consumer_program` is executable and that it owns `consumer`. A
+/// `verifier::PokeScratch` meets both, and its `wat` sits at bytes 40..72,
+/// which is where the router reads `val` (40..56) and `age` (56..64). So the
+/// 32 bytes the opener chose come back as a price.
+///
+/// A creator therefore decides what their own router reports, and a reader
+/// cannot tell a Chronicle router from any other by its contents. The address
+/// is the identity of a feed. `sdk/val-reader/Integration.md` states the
+/// contract and tells an integrator to pin it.
+#[test]
+fn pull_reads_any_account_of_the_pinned_program() {
+    let mut env = Env::bootstrapped();
+    let creator = env.outsider.insecure_clone();
+    let (val, age) = (7 * E18, 1_234_567u64);
+
+    // A `wat` that carries a val/age pair. Both are little-endian, as Borsh
+    // writes them.
+    let mut wat = [0u8; 32];
+    wat[0..16].copy_from_slice(&val.to_le_bytes());
+    wat[16..24].copy_from_slice(&age.to_le_bytes());
+
+    // `poke_open` is permissionless, and the opener chooses every byte of
+    // `wat`. No validator signs anything here.
+    env.poke_open_as(wat, [0u8; 32], &creator).unwrap();
+    let scratch = poke_scratch_pda(&creator.pubkey(), &wat);
+
+    // The account is a `PokeScratch`. Its discriminator says so.
+    let data = env.account_data(&scratch);
+    assert_eq!(
+        data[..8],
+        <verifier::PokeScratch as anchor_lang::Discriminator>::DISCRIMINATOR[..],
+        "the source is not a consumer"
+    );
+
+    // `create` takes it: the verifier is executable, and it owns the scratch.
+    let nonce = env.next_nonce();
+    env.create_router_as(&creator, "ETH/USD", verifier::ID, scratch, nonce)
+        .unwrap();
+    let router = router_pda(&creator.pubkey(), nonce);
+
+    // The pull lands, and the scratch bytes arrive as a price.
+    env.pull(router, scratch).unwrap();
+    let r = env.router_of(&router);
+    assert_eq!((r.val, r.age), (val, age));
+    assert_eq!(r.wat, wat_of("ETH/USD"), "under any name the creator picks");
+}
+
 #[test]
 fn offboard_reaches_the_router() {
     let mut env = Env::bootstrapped();

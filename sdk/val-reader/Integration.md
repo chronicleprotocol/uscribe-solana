@@ -17,6 +17,76 @@ thus the two never disagree.
 | `decimals` | `u8` | The scale of `val`. Always 18. |
 | `wat` | `[u8; 32]` | `keccak256(name)`. |
 
+## What a router guarantees
+
+`create` on the router program is permissionless. Anyone can make a router,
+give it any `name`, and point it at any account. So the program id, the
+account type and the PDA derivation tell you that an account is a router.
+They do not tell you whose router it is.
+
+| `read` checks | `read` cannot check |
+|---|---|
+| The router program owns the account. | Who made the router. |
+| The account is a `Router`, not another type. | Where the value came from. |
+| The account sits at its own `["router", creator, nonce]` PDA. | Whether the `name` and `wat` are truthful. |
+| `age` is not zero. | Whether `age` is recent. |
+
+The `name`, the `wat` and the `decimals` are fields the creator wrote. They
+are labels, not proof. Two routers can both carry `name = "ETH/USD"` and hold
+different numbers, and nothing on chain marks one of them as the real one.
+
+The address is therefore the identity of a feed. Choose the router address
+you trust, record it, and compare each account you receive against that
+record. `read` then parses the account and checks its shape.
+
+Get the addresses of the Chronicle feeds from
+[chroniclelabs.org](https://chroniclelabs.org), and confirm them through a
+second channel before you commit them.
+
+### Pin the address
+
+To *pin* an address is to fix it in advance and compare on every read. Put it
+in a constant, or in a state account only your authority can write:
+
+```rust
+// Fixed at compile time.
+const ETH_USD_ROUTER: Pubkey = pubkey!("...");
+
+#[derive(Accounts)]
+pub struct Quote<'info> {
+    /// CHECK: `address` pins it; the SDK then parses it.
+    #[account(address = ETH_USD_ROUTER)]
+    pub router: UncheckedAccount<'info>,
+}
+```
+
+```rust
+// Or written once by your admin, and checked by `has_one`.
+#[account]
+pub struct Market {
+    pub router: Pubkey,
+    // ...
+}
+
+#[derive(Accounts)]
+pub struct Quote<'info> {
+    #[account(has_one = router)]
+    pub market: Account<'info, Market>,
+    /// CHECK: `has_one` on `market` pins it.
+    pub router: UncheckedAccount<'info>,
+}
+```
+
+Each of the patterns below skips the comparison, and lets the caller pick the
+router. Avoid them:
+
+* Taking the router as an `UncheckedAccount` and calling `read` with no
+  address comparison.
+* Finding a feed by `name` or by `wat`, on chain or off chain.
+* Finding a feed with `getProgramAccounts` over the router program.
+* Taking a router address from instruction data, or from a list in
+  `remaining_accounts`.
+
 ## SDK Usage
 
 Add the SDK:
@@ -33,13 +103,18 @@ only `solana-program`:
 use anchor_lang::prelude::*;
 use uscribe_val_reader::{read, ValueAge};
 
+/// The router you trust. Pin it. See "What a router guarantees".
+const ETH_USD_ROUTER: Pubkey = pubkey!("...");
+
 /// The largest age this program accepts. Set it from the heartbeat of the
 /// pair, with room for a late poke.
 const MAX_AGE: u64 = 3600;
 
 #[derive(Accounts)]
 pub struct Quote<'info> {
-    /// CHECK: the SDK checks the owner and the PDA. Pin this address.
+    /// CHECK: `address` pins the feed. The SDK then checks the owner, the
+    /// type and the PDA, and parses the value.
+    #[account(address = ETH_USD_ROUTER)]
     pub router: UncheckedAccount<'info>,
 }
 
@@ -62,8 +137,8 @@ pub enum MyError {
 ```
 
 `read` gives an error unless the account is a router of the Chronicle router
-program, at its own PDA, with a value. Thus a wrong account cannot pass as a
-price.
+program, at its own PDA, with a value. It does not say who made that router.
+The `address` constraint above does that part, so keep the two together.
 
 ## Read from a client
 
@@ -88,6 +163,9 @@ offset  size  field
 `val` and `age` sit at the same offsets in a consumer account. Thus one parser
 reads both.
 
+A client pins the address as well. Read the one account you trust by its
+address, rather than scanning the program for a `name`.
+
 ## Errors
 
 `read` gives a `ReadError`. As a `ProgramError` each one is `7000 + n`.
@@ -103,6 +181,10 @@ reads both.
 | `WrongProgram` | 7006 | The given program is not the router program. |
 | `CpiFailed` | 7007 | The call to the router failed. |
 | `BadReturnData` | 7008 | The router gave no data, or bad data. |
+
+These errors cover the shape of the account. They do not cover its origin,
+because the SDK cannot know which creator you trust. Your address comparison
+covers that.
 
 ## Licence
 
