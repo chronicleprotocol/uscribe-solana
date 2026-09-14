@@ -48,7 +48,7 @@ fn cpi_pull<'info>(
 /// larger than the last.
 ///
 /// Roles:
-///     - `owner` - retires and revives consumers, and hands the role on.
+///     - `owner` - retires and revives consumers.
 ///
 /// author Chronicle Labs, Inc
 /// security-contact security@chroniclelabs.org
@@ -60,9 +60,6 @@ pub mod uscribe_single_val_consumer {
     // Init
 
     /// Starts the factory and binds it to a verifier and a router program.
-    ///
-    /// The verifier comes in as accounts, not as a fixed id. Every consumer
-    /// keeps a copy of both verifier keys.
     ///
     /// `owner`: Retires and revives consumers.
     ///
@@ -101,9 +98,7 @@ pub mod uscribe_single_val_consumer {
     // Consumer Management
 
     /// Retires a consumer. The value becomes zero and pokes stop.
-    ///
-    /// The retirement must reach the router. Thus this instruction tells the
-    /// router to pull.
+    /// Also updates the router.
     ///
     /// Only callable by the owner.
     pub fn offboard(ctx: Context<Offboard>) -> Result<()> {
@@ -155,8 +150,8 @@ pub mod uscribe_single_val_consumer {
     /// Makes a consumer at `["val", creator, nonce]`, where
     /// `wat = keccak256(name)`.
     ///
-    /// Anyone can do this, but the creator must sign. The seeds hold the
-    /// creator and a salt of their choice.
+    /// Permissionless, but the creator must sign. The seeds hold the
+    /// creator and a salt provided by the creator.
     ///
     /// `name`:  The consumer name. 128 bytes at most.
     /// `nonce`: The creator's salt.

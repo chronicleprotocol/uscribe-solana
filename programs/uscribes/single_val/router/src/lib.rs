@@ -63,7 +63,7 @@ pub mod uscribe_single_val_router {
     /// Makes a router at `["router", creator, nonce]` for one consumer. A
     /// creator can make many routers for the same `wat`.
     ///
-    /// Anyone can do this, but the creator must sign. The seeds hold the
+    /// Permissionless, but the creator must sign. The seeds hold the
     /// creator. Thus no other key can take the address, and no shared counter
     /// puts mints in sequence.
     ///
@@ -97,11 +97,7 @@ pub mod uscribe_single_val_router {
         Ok(())
     }
 
-    /// Points a router at a different consumer. Every reader of that router
-    /// moves at the same time.
-    ///
-    /// The old consumer keeps its link, but the router refuses its value from
-    /// now on. Its pokes fail. Retire it.
+    /// Points a router at a different consumer.
     ///
     /// Only callable by the owner.
     pub fn set_consumer(ctx: Context<SetConsumer>) -> Result<()> {
@@ -126,7 +122,7 @@ pub mod uscribe_single_val_router {
     /// The router reads the consumer account. The val/age ABI puts `val` and
     /// `age` at known offsets. Thus no CPI is necessary.
     ///
-    /// Anyone can do this. The account constraints are the authority, not the
+    /// Permissionless. The account constraints are the authority, not the
     /// caller. The caller must give the consumer that the router points to.
     ///
     /// An event occurs only when `age` changes.
