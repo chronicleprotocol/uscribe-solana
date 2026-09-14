@@ -58,7 +58,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    // ── development ─────────────────────────────────────────────────────────
+    //------------------------------------------------------------------------------
+    // Development
     /// Build the programs' SBPF artifacts into `target/deploy`.
     Build,
     /// Build, then run the whole suite against the built artifacts.
@@ -84,7 +85,8 @@ enum Command {
     /// Build each program in a fixed image and compare it with the manifest.
     Verify(cmd::verify::Args),
 
-    // ── deployment ──────────────────────────────────────────────────────────
+    //------------------------------------------------------------------------------
+    // Deployment
     /// Create a Squads multisig; prints the vault to use as owner.
     DeployMultisig(cmd::deploy::MultisigArgs),
     /// Deploy the three programs from `target/deploy`.

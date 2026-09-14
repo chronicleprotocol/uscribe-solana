@@ -41,8 +41,9 @@ declare_id!("9cUeXZZtPicgqMUBmhcBF24FKnmzZ8Ai8K5nkMNBNGNR");
 pub mod verifier {
     use super::*;
 
-    /// Starts the config with an owner and a signature threshold. Only the
-    /// program upgrade authority can do this.
+    /// Starts the config with an owner and a signature threshold.
+    ///
+    /// Only callable by the program upgrade authority.
     ///
     /// * `owner` - Controls the validator set and `bar`.
     /// * `bar` - The number of different validators a message needs.
@@ -66,7 +67,9 @@ pub mod verifier {
     //------------------------------------------------------------------------------
     // Management Functions
 
-    /// Gives the config to a new owner. Only the owner can do this.
+    /// Gives the config to a new owner.
+    ///
+    /// Only callable by the owner.
     pub fn set_owner(ctx: Context<OwnerOnly>, new_owner: Pubkey) -> Result<()> {
         let mut cfg = ctx.accounts.config.load_mut()?;
         if cfg.owner != new_owner {
@@ -79,9 +82,11 @@ pub mod verifier {
         Ok(())
     }
 
-    /// Adds validators. Only the owner can do this.
+    /// Adds validators.
     ///
     /// * `validators` - The EVM addresses to add.
+    ///
+    /// Only callable by the owner.
     pub fn lift(ctx: Context<OwnerOnly>, validators: Vec<[u8; 20]>) -> Result<()> {
         let mut cfg = ctx.accounts.config.load_mut()?;
         let mut changed = false;
@@ -109,9 +114,11 @@ pub mod verifier {
         Ok(())
     }
 
-    /// Removes validators. Only the owner can do this.
+    /// Removes validators.
     ///
     /// * `ids` - The ids to remove.
+    ///
+    /// Only callable by the owner.
     pub fn drop(ctx: Context<OwnerOnly>, ids: Vec<u8>) -> Result<()> {
         let mut cfg = ctx.accounts.config.load_mut()?;
         let mut changed = false;
@@ -136,9 +143,11 @@ pub mod verifier {
         Ok(())
     }
 
-    /// Sets `bar`. Only the owner can do this.
+    /// Sets `bar`.
     ///
     /// * `bar` - The number of different validators a message needs.
+    ///
+    /// Only callable by the owner.
     pub fn set_bar(ctx: Context<OwnerOnly>, bar: u8) -> Result<()> {
         require!(bar != 0, VerifierError::InvalidBar);
         let mut cfg = ctx.accounts.config.load_mut()?;
@@ -196,12 +205,14 @@ pub mod verifier {
     }
 
     /// Checks each signature against the scratch digest and records its
-    /// signer. Only the key that opened the scratch can do this.
+    /// signer.
     ///
     /// It fails on a stale scratch, a bad signature, a signer that is not a
     /// validator, and a signer that already signed.
     ///
     /// * `sigs` - The ECDSA signatures to check.
+    ///
+    /// Only callable by the key that opened the scratch.
     pub fn poke_accumulate(ctx: Context<PokeAccumulate>, sigs: Vec<Signature>) -> Result<()> {
         let cfg = ctx.accounts.config.load()?;
         let scratch = &mut ctx.accounts.scratch;
@@ -243,8 +254,8 @@ pub mod verifier {
     /// `(wat, payload, proof_uri)`, then pokes the consumer. The config PDA
     /// signs that CPI.
     ///
-    /// Only the key that opened the scratch can do this. The scratch stays
-    /// for the next poke of the same consumer by the same relayer.
+    /// The scratch stays for the next poke of the same consumer by the same
+    /// relayer.
     ///
     /// It fails on a stale scratch, on a digest that does not agree, and on a
     /// scratch below `bar`.
@@ -252,6 +263,8 @@ pub mod verifier {
     /// * `wat` - The consumer id. It must agree with the consumer.
     /// * `payload` - The poke payload. The verifier does not read it.
     /// * `proof_uri` - The URI of the proof. The verifier does not read it.
+    ///
+    /// Only callable by the key that opened the scratch.
     pub fn poke_finalize<'info>(
         ctx: Context<'info, PokeFinalize<'info>>,
         wat: [u8; 32],
@@ -293,8 +306,9 @@ pub mod verifier {
         )
     }
 
-    /// Closes the scratch and returns its rent. Only the key that opened it
-    /// can do this.
+    /// Closes the scratch and returns its rent.
+    ///
+    /// Only callable by the key that opened the scratch.
     pub fn poke_close(ctx: Context<PokeClose>) -> Result<()> {
         let scratch = &ctx.accounts.scratch;
         emit!(PokeClosed {
@@ -440,6 +454,7 @@ pub struct Initialize<'info> {
     pub config: AccountLoader<'info, VerifierConfig>,
     #[account(mut)]
     pub payer: Signer<'info>,
+    /// The program upgrade authority must be the signer.
     #[account(constraint = program.programdata_address()? == Some(program_data.key()) @ VerifierError::NotUpgradeAuthority)]
     pub program: Program<'info, crate::program::Verifier>,
     #[account(constraint = program_data.upgrade_authority_address == Some(payer.key()) @ VerifierError::NotUpgradeAuthority)]
@@ -462,6 +477,7 @@ pub struct OwnerOnly<'info> {
 pub struct PokeOpen<'info> {
     #[account(seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
     pub config: AccountLoader<'info, VerifierConfig>,
+    /// One scratch PDA per `(payer, wat)`. The PDA seeds are `[b"scratch", payer, wat]`.
     #[account(
         init_if_needed,
         payer = payer,
@@ -476,6 +492,7 @@ pub struct PokeOpen<'info> {
 }
 
 /// Accumulates signatures into the payer's scratch.
+/// Only callable by the key that opened the scratch.
 #[derive(Accounts)]
 pub struct PokeAccumulate<'info> {
     #[account(seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
@@ -490,6 +507,7 @@ pub struct PokeAccumulate<'info> {
 }
 
 /// Finalizes the poke and CPIs the consumer.
+/// Only callable by the key that opened the scratch.
 #[derive(Accounts)]
 pub struct PokeFinalize<'info> {
     #[account(seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
@@ -501,14 +519,15 @@ pub struct PokeFinalize<'info> {
     )]
     pub scratch: Account<'info, PokeScratch>,
     pub payer: Signer<'info>,
-    /// CHECK: the consumer program to poke (any program exposing `poke`).
+    /// CHECK: The consumer program to poke (any program exposing `poke`).
     pub consumer_program: UncheckedAccount<'info>,
-    /// CHECK: the consumer's per-wat store; validated by the consumer.
+    /// CHECK: The consumer's per-wat store; validated by the consumer.
     #[account(mut)]
     pub consumer: UncheckedAccount<'info>,
 }
 
 /// Read-only poke verification.
+/// Callable by anyone.
 #[derive(Accounts)]
 pub struct PokeVerify<'info> {
     #[account(seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]

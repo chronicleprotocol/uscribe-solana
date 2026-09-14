@@ -19,7 +19,7 @@ fn accumulate_all(env: &mut Env, wat: [u8; 32], sigs: &[verifier::crypto::Signat
 /// `bar = 255`, the largest a `u8` holds, and all 256 sign. It takes 22
 /// realistic transactions, then finalized as a single poke.
 #[test]
-fn poke_scratch_with_256_signatures_at_max_bar() {
+fn poke_accumulate_holds_256_signatures_at_max_bar() {
     let mut env = Env::new();
     env.validators = gen_validators(256);
 
@@ -65,7 +65,7 @@ fn poke_scratch_with_256_signatures_at_max_bar() {
 }
 
 #[test]
-fn finalize_below_bar_rejected_then_succeeds_at_bar() {
+fn poke_finalize_fails_below_bar_then_passes_at_bar() {
     let mut env = Env::bootstrapped(); // 2 validators, bar = 1
     env.set_bar(2).unwrap();
     let consumer = env.create_consumer("ETH/USD");
@@ -98,7 +98,7 @@ fn finalize_below_bar_rejected_then_succeeds_at_bar() {
 }
 
 #[test]
-fn accumulate_rejects_duplicate_signer() {
+fn poke_accumulate_fails_if_a_signer_repeats() {
     let mut env = Env::bootstrapped();
     let wat = wat_of("ETH/USD");
     let digest = digest_of(&wat, &encode_poke_data(1, 1), "ipfs://p");
@@ -109,7 +109,7 @@ fn accumulate_rejects_duplicate_signer() {
 }
 
 #[test]
-fn accumulate_rejects_non_validator_signature() {
+fn poke_accumulate_fails_if_the_signer_is_not_a_validator() {
     let mut env = Env::bootstrapped();
     let wat = wat_of("ETH/USD");
     let digest = digest_of(&wat, &encode_poke_data(1, 1), "ipfs://p");
@@ -122,7 +122,7 @@ fn accumulate_rejects_non_validator_signature() {
 }
 
 #[test]
-fn registry_change_strands_scratch() {
+fn poke_accumulate_fails_if_the_registry_changed() {
     let mut env = Env::bootstrapped();
     env.set_bar(2).unwrap();
     let consumer = env.create_consumer("ETH/USD");
@@ -151,7 +151,7 @@ fn registry_change_strands_scratch() {
 }
 
 #[test]
-fn finalize_requires_matching_message() {
+fn poke_finalize_fails_if_the_message_does_not_match() {
     let mut env = Env::bootstrapped(); // bar = 1
     let consumer = env.create_consumer("ETH/USD");
     let payload = encode_poke_data(1_000_000, 3000 * E18);
@@ -212,7 +212,7 @@ fn poke_close_refunds_only_the_opener() {
 }
 
 #[test]
-fn scratches_are_isolated_per_opener() {
+fn poke_open_gives_each_opener_its_own_scratch() {
     let mut env = Env::bootstrapped();
     env.set_bar(2).unwrap();
     let consumer = env.create_consumer("ETH/USD");
@@ -261,7 +261,7 @@ fn scratches_are_isolated_per_opener() {
 }
 
 #[test]
-fn no_op_registry_writes_do_not_strand_scratches() {
+fn poke_accumulate_survives_a_no_op_registry_write() {
     let mut env = Env::bootstrapped();
     env.set_bar(2).unwrap();
     let consumer = env.create_consumer("ETH/USD");
@@ -310,15 +310,15 @@ fn poke_verify_goes_stale_on_registry_change() {
     assert_err(env.poke_verify(wat, &payer), "StaleScratch");
 }
 
-// ── one scratch per (relayer, consumer) ──────────────────────────────────────────
-
+//------------------------------------------------------------------------------
+// One scratch per (relayer, consumer)
 /// Reopening wipes the previous accumulation.
 ///
 /// This is what makes a persistent scratch safe: because the account is reused
 /// across pokes, signatures gathered for an earlier message must not be able to
 /// count toward a later one.
 #[test]
-fn reopening_discards_the_previous_accumulation() {
+fn poke_open_discards_the_signatures_from_before() {
     let mut env = Env::bootstrapped();
     env.set_bar(2).unwrap();
     let consumer = env.create_consumer("ETH/USD");
@@ -371,7 +371,7 @@ fn reopening_discards_the_previous_accumulation() {
 
 /// The same account serves poke after poke, without reallocating.
 #[test]
-fn one_scratch_serves_repeated_pokes_of_a_feed() {
+fn poke_open_reuses_one_scratch_for_a_consumer() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let pda = poke_scratch_pda(&env.payer.pubkey(), &consumer.wat);
@@ -397,7 +397,7 @@ fn one_scratch_serves_repeated_pokes_of_a_feed() {
 
 /// A relayer's scratches for different consumers are independent accounts.
 #[test]
-fn a_relayer_gets_one_scratch_per_feed() {
+fn poke_open_gives_one_scratch_for_each_consumer() {
     let mut env = Env::bootstrapped();
     let eth = env.create_consumer("ETH/USD");
     let btc = env.create_consumer("BTC/USD");
@@ -459,7 +459,7 @@ fn a_relayer_gets_one_scratch_per_feed() {
 /// that stops in the middle. `poke_verify` makes no event, because it reads
 /// only.
 #[test]
-fn every_state_changing_poke_instruction_emits() {
+fn poke_emits_an_event_at_each_step() {
     let mut env = Env::bootstrapped();
     env.set_bar(2).unwrap();
     let consumer = env.create_consumer("ETH/USD");
@@ -504,7 +504,7 @@ fn every_state_changing_poke_instruction_emits() {
 /// which is what makes a stalled poke diagnosable: the union of the `added`
 /// ids across batches tells you who is still missing.
 #[test]
-fn accumulate_events_name_the_signers_of_each_batch() {
+fn poke_accumulate_emits_the_signers_of_each_batch() {
     let mut env = Env::new();
     env.validators = gen_validators(5);
     env.init_verifier(env.verifier_owner.pubkey(), 5).unwrap();

@@ -28,3 +28,29 @@ consumer-interface = { path = "../consumer-interface" }
 
 [dev-dependencies]
 proptest = "1"
+
+# Each test file is its own binary. The paths mirror `programs/`, thus a test
+# sits beside the code it drives.
+[[test]]
+name = "init"
+path = "tests/init.rs"
+
+[[test]]
+name = "properties"
+path = "tests/properties.rs"
+
+[[test]]
+name = "verifier"
+path = "tests/verifier/verifier.rs"
+
+[[test]]
+name = "verifier_scratch"
+path = "tests/verifier/scratch.rs"
+
+[[test]]
+name = "single_val_consumer"
+path = "tests/uscribes/single_val/consumer.rs"
+
+[[test]]
+name = "single_val_router"
+path = "tests/uscribes/single_val/router.rs"

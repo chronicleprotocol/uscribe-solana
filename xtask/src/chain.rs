@@ -12,7 +12,8 @@ use verifier::crypto::Signature;
 
 use crate::rpc::Rpc;
 
-// ── PDAs ────────────────────────────────────────────────────────────────────
+//------------------------------------------------------------------------------
+// PDAs
 
 pub fn verifier_config(verifier_id: &Pubkey) -> Pubkey {
     Pubkey::find_program_address(&[verifier::VerifierConfig::SEED], verifier_id).0
@@ -59,7 +60,8 @@ pub fn poke_scratch(verifier_id: &Pubkey, opener: &Pubkey, wat: &[u8; 32]) -> Pu
     .0
 }
 
-// ── message encoding (mirrors the programs and EVM uScribe) ─────────────────
+//------------------------------------------------------------------------------
+// Message Encoding (mirrors the programs and EVM uScribe)
 
 pub fn wat_of(name: &str) -> [u8; 32] {
     keccak::hash(name.as_bytes()).to_bytes()
@@ -82,7 +84,8 @@ pub fn digest_of(wat: &[u8; 32], payload: &[u8], proof_uri: &str) -> [u8; 32] {
     )
 }
 
-// ── validators (local testing only) ─────────────────────────────────────────
+//------------------------------------------------------------------------------
+// Validators (local testing only)
 
 pub struct Validator {
     pub sk: SigningKey,
@@ -122,8 +125,8 @@ pub fn gen_validators(count: usize) -> Vec<Validator> {
     out
 }
 
-// ── the poke flow ───────────────────────────────────────────────────────────
-
+//------------------------------------------------------------------------------
+// The Poke Flow
 /// Signatures per accumulate instruction. Each one is 65 bytes, against a
 /// packet limit of 1232 bytes.
 ///

@@ -48,7 +48,7 @@ fn cpi_pull<'info>(
 /// larger than the last.
 ///
 /// Roles:
-///     - `owner` - retires and revives consumers, and hands the role on.
+///     - `owner` - retires and revives consumers.
 ///
 /// author Chronicle Labs, Inc
 /// security-contact security@chroniclelabs.org
@@ -61,10 +61,9 @@ pub mod uscribe_single_val_consumer {
 
     /// Starts the factory and binds it to a verifier and a router program.
     ///
-    /// The verifier comes in as accounts, not as a fixed id. Every consumer
-    /// keeps a copy of both verifier keys.
-    ///
     /// `owner`: Retires and revives consumers.
+    ///
+    /// Only callable by the program upgrade authority.
     pub fn init_factory(ctx: Context<InitFactory>, owner: Pubkey) -> Result<()> {
         let f = &mut ctx.accounts.factory;
         f.owner = owner;
@@ -82,7 +81,9 @@ pub mod uscribe_single_val_consumer {
     //------------------------------------------------------------------------------
     // Role Management
 
-    /// Gives the factory to `new_owner`. Only the owner can do this.
+    /// Gives the factory to `new_owner`.
+    ///
+    /// Only callable by the owner.
     pub fn set_owner(ctx: Context<SetOwner>, new_owner: Pubkey) -> Result<()> {
         let f = &mut ctx.accounts.factory;
         emit!(OwnerUpdated {
@@ -96,11 +97,10 @@ pub mod uscribe_single_val_consumer {
     //------------------------------------------------------------------------------
     // Consumer Management
 
-    /// Retires a consumer. The value becomes zero and pokes stop. Only the
-    /// owner can do this.
+    /// Retires a consumer. The value becomes zero and pokes stop.
+    /// Also updates the router.
     ///
-    /// The retirement must reach the router. Thus this instruction tells the
-    /// router to pull.
+    /// Only callable by the owner.
     pub fn offboard(ctx: Context<Offboard>) -> Result<()> {
         let consumer = &mut ctx.accounts.consumer;
         consumer.val = 0;
@@ -133,8 +133,10 @@ pub mod uscribe_single_val_consumer {
         Ok(())
     }
 
-    /// Lets a retired consumer take pokes again. The value stays zero until
-    /// the next poke. Only the owner can do this.
+    /// Re-enable poking. The value stays zero until
+    /// the next poke.
+    ///
+    /// Only callable by the owner.
     pub fn onboard(ctx: Context<Onboard>) -> Result<()> {
         let consumer = &mut ctx.accounts.consumer;
         consumer.offboarded = false;
@@ -148,11 +150,11 @@ pub mod uscribe_single_val_consumer {
     /// Makes a consumer at `["val", creator, nonce]`, where
     /// `wat = keccak256(name)`.
     ///
-    /// Anyone can do this, but the creator must sign. The seeds hold the
-    /// creator and a salt of their choice.
+    /// Permissionless, but the creator must sign. The seeds hold the
+    /// creator and a salt provided by the creator.
     ///
     /// `name`:  The consumer name. 128 bytes at most.
-    /// `nonce`: The creator's salt. It keeps their consumers apart.
+    /// `nonce`: The creator's salt.
     pub fn create(ctx: Context<Create>, name: String, nonce: u64) -> Result<()> {
         require!(
             !name.is_empty() && name.len() <= MAX_NAME,
@@ -193,10 +195,10 @@ pub mod uscribe_single_val_consumer {
     /// Sets the router that each poke tells to pull.
     ///
     /// This is not part of `create`. A router points to a consumer, thus the
-    /// consumer must exist first. A later call also avoids an address that
-    /// the caller must compute before the fact.
+    /// consumer must exist first. A later call also avoids pre-computation of
+    /// addresses.
     ///
-    /// Only the creator can do this, and only once.
+    /// Only callable once, by the consumer's creator.
     pub fn init_router(ctx: Context<InitRouter>) -> Result<()> {
         let router = &ctx.accounts.router;
         let consumer = &mut ctx.accounts.consumer;
@@ -283,6 +285,8 @@ pub mod uscribe_single_val_consumer {
             // Anchor writes an `Account` back only after the handler ends.
             // The router reads this account during the CPI. Thus the data
             // must go to the account first.
+            // Anchor calls this again after the handler ends. There is no way
+            // to tell it not to, and the second write costs little.
             ctx.accounts.consumer.exit(&crate::ID)?;
             cpi_pull(
                 given_program,
@@ -474,7 +478,9 @@ pub struct Create<'info> {
     pub system_program: Program<'info, System>,
 }
 
-/// `init_router`: set the router a consumer tells to pull. Only the creator.
+/// `init_router`: set the router a consumer tells to pull.
+///
+/// Only callable by the consumer's creator.
 #[derive(Accounts)]
 pub struct InitRouter<'info> {
     #[account(

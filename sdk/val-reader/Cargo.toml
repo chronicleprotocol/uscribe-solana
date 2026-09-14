@@ -3,6 +3,11 @@ name = "uscribe-val-reader"
 version = "0.1.0"
 description = "Chronicle feed-reading SDK — anchor-free, hardcodes the router id and parses the route + val/age store at fixed offsets"
 edition = "2021"
+license = "MIT"
+repository = "https://github.com/chronicleprotocol/uscribe-solana"
+readme = "Integration.md"
+keywords = ["solana", "oracle", "chronicle", "price-feed"]
+categories = ["cryptography::cryptocurrencies"]
 
 [lib]
 crate-type = ["lib"]
