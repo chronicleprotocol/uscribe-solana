@@ -12,19 +12,43 @@ fn digest(msg: &str) -> [u8; 32] {
 // lift
 
 #[test]
-fn lift() {
-    let env = Env::bootstrapped();
-    let v = &env.validators[0];
-    let (id, addr) = (v.addr[0] as usize, v.addr);
-    assert_eq!(env.verifier_cfg().validators[id], addr);
+fn lift_emits_validator_lifted_and_registry_rev_bumped() {
+    let mut env = Env::bootstrapped();
+    let fresh = gen_validators(2);
+    let (a, b) = (fresh[0].addr, fresh[1].addr);
+
+    let first = env.lift(&[a]).unwrap();
+    assert_eq!(event_of::<verifier::ValidatorLifted>(&first).validator, a);
+
+    let second = env.lift(&[b]).unwrap();
+    assert_eq!(event_of::<verifier::ValidatorLifted>(&second).validator, b);
+    assert_eq!(
+        event_of::<verifier::RegistryRevBumped>(&second).new_rev,
+        event_of::<verifier::RegistryRevBumped>(&first).new_rev + 1
+    );
 }
 
 #[test]
-fn lift_is_idempotent() {
+fn lift_emits_nothing_when_the_registry_does_not_change() {
     let mut env = Env::bootstrapped();
     let addr = env.validators[0].addr;
+
+    let meta = env.lift(&[addr]).unwrap();
+
+    assert!(events_of::<verifier::ValidatorLifted>(&meta).is_empty());
+    assert!(events_of::<verifier::RegistryRevBumped>(&meta).is_empty());
+}
+
+#[test]
+fn lift() {
+    let mut env = Env::bootstrapped();
+    let addr = gen_validators(1)[0].addr;
+    let id = addr[0] as usize;
+    assert_eq!(env.verifier_cfg().validators[id], [0u8; 20]);
+
     env.lift(&[addr]).unwrap();
-    assert_eq!(env.verifier_cfg().validators[addr[0] as usize], addr);
+
+    assert_eq!(env.verifier_cfg().validators[id], addr);
 }
 
 #[test]
@@ -52,6 +76,34 @@ fn lift_is_owner_gated() {
 // drop
 
 #[test]
+fn drop_emits_validator_dropped_and_registry_rev_bumped() {
+    let mut env = Env::bootstrapped();
+    let addr = env.validators[0].addr;
+    let owner = env.verifier_owner.insecure_clone();
+
+    let meta = env.drop_as(&owner, vec![addr[0]]).unwrap();
+
+    assert_eq!(
+        event_of::<verifier::ValidatorDropped>(&meta).validator,
+        addr
+    );
+    assert_eq!(events_of::<verifier::RegistryRevBumped>(&meta).len(), 1);
+}
+
+#[test]
+fn drop_emits_nothing_on_an_empty_slot() {
+    let mut env = Env::bootstrapped();
+    let id = env.validators[0].addr[0];
+    let owner = env.verifier_owner.insecure_clone();
+    env.drop_as(&owner, vec![id]).unwrap();
+
+    let meta = env.drop_as(&owner, vec![id]).unwrap();
+
+    assert!(events_of::<verifier::ValidatorDropped>(&meta).is_empty());
+    assert!(events_of::<verifier::RegistryRevBumped>(&meta).is_empty());
+}
+
+#[test]
 fn drop() {
     let mut env = Env::bootstrapped();
     let id = env.validators[0].addr[0];
@@ -67,6 +119,7 @@ fn drop_is_a_no_op_on_an_empty_slot() {
     let owner = env.verifier_owner.insecure_clone();
     env.drop_as(&owner, vec![id]).unwrap();
     env.drop_as(&owner, vec![id]).unwrap();
+    assert_eq!(env.verifier_cfg().validators[id as usize], [0u8; 20]);
 }
 
 #[test]
@@ -79,6 +132,17 @@ fn drop_is_owner_gated() {
 
 //------------------------------------------------------------------------------
 // set_bar
+
+#[test]
+fn set_bar_emits_bar_updated() {
+    let mut env = Env::bootstrapped();
+    let old = env.verifier_cfg().bar;
+
+    let meta = env.set_bar(old + 1).unwrap();
+
+    let ev = event_of::<verifier::BarUpdated>(&meta);
+    assert_eq!((ev.old_bar, ev.new_bar), (old, old + 1));
+}
 
 #[test]
 fn set_bar() {
@@ -117,6 +181,18 @@ fn set_owner() {
 
     env.set_verifier_owner_as(&next, old.pubkey()).unwrap();
     assert_eq!(env.verifier_cfg().owner, old.pubkey());
+}
+
+#[test]
+fn set_owner_emits_owner_updated() {
+    let mut env = Env::bootstrapped();
+    let next = Keypair::new();
+    let old = env.verifier_owner.insecure_clone();
+
+    let meta = env.set_verifier_owner_as(&old, next.pubkey()).unwrap();
+
+    let ev = event_of::<verifier::OwnerUpdated>(&meta);
+    assert_eq!((ev.old_owner, ev.new_owner), (old.pubkey(), next.pubkey()));
 }
 
 #[test]
