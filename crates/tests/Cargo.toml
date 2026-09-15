@@ -54,3 +54,8 @@ path = "tests/uscribes/single_val/consumer.rs"
 [[test]]
 name = "single_val_router"
 path = "tests/uscribes/single_val/router.rs"
+
+# Demonstrates the missing upper (future) bound on `age`. See the file header.
+[[test]]
+name = "single_val_age_bounds"
+path = "tests/uscribes/single_val/age_bounds.rs"
