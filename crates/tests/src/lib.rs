@@ -190,7 +190,7 @@ pub fn poke_scratch_pda(payer: &Pubkey, wat: &[u8; 32]) -> Pubkey {
     .0
 }
 
-pub fn program_data_address(program_id: &Pubkey) -> Pubkey {
+fn program_data_address(program_id: &Pubkey) -> Pubkey {
     Pubkey::find_program_address(&[program_id.as_ref()], &bpf_loader_upgradeable::ID).0
 }
 
@@ -344,7 +344,7 @@ impl Env {
         env
     }
 
-    pub fn fund_actors(&mut self) {
+    fn fund_actors(&mut self) {
         let keys: Vec<Pubkey> = [
             &self.payer,
             &self.verifier_owner,
@@ -384,7 +384,7 @@ impl Env {
     }
 
     /// Sends `ixs` as one transaction. The payer always pays and signs.
-    pub fn send_ixs(&mut self, ixs: &[Instruction], signers: &[&Keypair]) -> TxResult {
+    fn send_ixs(&mut self, ixs: &[Instruction], signers: &[&Keypair]) -> TxResult {
         let mut all: Vec<&Keypair> = vec![&self.payer];
         all.extend_from_slice(signers);
         let tx = Transaction::new_signed_with_payer(
@@ -399,7 +399,7 @@ impl Env {
         res
     }
 
-    pub fn account_data(&self, key: &Pubkey) -> Vec<u8> {
+    fn account_data(&self, key: &Pubkey) -> Vec<u8> {
         self.svm.get_account(key).expect("account missing").data
     }
 
@@ -602,19 +602,6 @@ impl Env {
         self.poke_finalize_as(store, wat, payload, proof_uri, &payer, None)
     }
 
-    /// `poke_finalize` that also pushes into `router`.
-    pub fn poke_finalize_linked(
-        &mut self,
-        store: Pubkey,
-        wat: [u8; 32],
-        payload: Vec<u8>,
-        proof_uri: String,
-        router: Pubkey,
-    ) -> TxResult {
-        let payer = self.payer.insecure_clone();
-        self.poke_finalize_as(store, wat, payload, proof_uri, &payer, Some(router))
-    }
-
     pub fn poke_close_as(&mut self, wat: [u8; 32], payer: &Keypair) -> TxResult {
         let ix = Instruction {
             program_id: verifier::ID,
@@ -689,7 +676,7 @@ impl Env {
         self.create_consumer_for(&payer, name)
     }
 
-    pub fn create_consumer_for(&mut self, creator: &Keypair, name: &str) -> Consumer {
+    fn create_consumer_for(&mut self, creator: &Keypair, name: &str) -> Consumer {
         let nonce = self.next_nonce();
         self.create_consumer_as(creator, name, nonce).unwrap();
         Consumer {
@@ -703,7 +690,7 @@ impl Env {
 
     /// A new salt. A nonce belongs to one creator. Thus a counter here keeps
     /// each mint apart.
-    pub fn next_nonce(&mut self) -> u64 {
+    fn next_nonce(&mut self) -> u64 {
         self.nonce += 1;
         self.nonce
     }
@@ -930,7 +917,7 @@ impl Env {
         self.create_router_for(&payer, consumer)
     }
 
-    pub fn create_router_for(&mut self, creator: &Keypair, consumer: &Consumer) -> Pubkey {
+    fn create_router_for(&mut self, creator: &Keypair, consumer: &Consumer) -> Pubkey {
         let nonce = self.next_nonce();
         self.create_router_as(
             creator,
@@ -943,7 +930,7 @@ impl Env {
         router_pda(&creator.pubkey(), nonce)
     }
 
-    pub fn set_consumer_ix(
+    fn set_consumer_ix(
         &self,
         router: Pubkey,
         consumer: Pubkey,
@@ -995,7 +982,7 @@ impl Env {
         }
     }
 
-    pub fn init_router_ix(
+    fn init_router_ix(
         &self,
         consumer: &Consumer,
         router: Pubkey,
