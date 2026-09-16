@@ -11,12 +11,14 @@ use solana_sdk::transaction::Transaction;
 
 pub struct Rpc {
     pub client: RpcClient,
+    url: String,
 }
 
 impl Rpc {
     pub fn new(url: &str) -> Self {
         Self {
             client: RpcClient::new_with_commitment(url.to_string(), CommitmentConfig::confirmed()),
+            url: url.to_string(),
         }
     }
 
@@ -72,6 +74,20 @@ impl Rpc {
     /// `solana-test-validator` serves RPC before its faucet is ready, so the
     /// first requests after startup can fail with a rate-limit error even on a
     /// brand-new local cluster.
+    /// The endpoint this talks to.
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// True while the endpoint is a local validator. Only such a cluster has
+    /// a faucet this can draw on.
+    pub fn is_local(&self) -> bool {
+        let url = self.url.to_ascii_lowercase();
+        ["127.0.0.1", "localhost", "0.0.0.0", "[::1]"]
+            .iter()
+            .any(|h| url.contains(h))
+    }
+
     pub fn airdrop(&self, key: &Pubkey, sol: f64) -> Result<()> {
         let lamports = (sol * 1_000_000_000.0) as u64;
         let mut last = None;
@@ -89,8 +105,21 @@ impl Rpc {
                 }
             }
         }
+        // A public cluster rate-limits its faucet, and mainnet has none at
+        // all. `RPC_URL` reaches every command, thus a shell that once
+        // exported it for a deployment sends a smoke test there too.
+        let hint = if self.is_local() {
+            String::new()
+        } else {
+            format!(
+                "\n{} is not a local validator. A smoke test needs a faucet: \
+                 run `cargo xtask e2e`, which starts one and tears it down, \
+                 or point --rpc-url (or RPC_URL) at a local validator.",
+                self.url
+            )
+        };
         Err(anyhow!(
-            "airdrop to {key} failed after 10 attempts: {}",
+            "airdrop to {key} failed after 10 attempts: {}{hint}",
             last.unwrap()
         ))
     }

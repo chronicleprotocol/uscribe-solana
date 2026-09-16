@@ -151,7 +151,7 @@ impl Drop for Validator {
     }
 }
 
-pub fn localnet(
+pub fn e2e(
     repo: &Path,
     skip_build: bool,
     with_squads: bool,
