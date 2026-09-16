@@ -123,11 +123,7 @@ pub mod uscribe_single_val_router {
     /// The router reads the consumer account. The val/age ABI puts `val` and
     /// `age` at known offsets. Thus no CPI is necessary.
     ///
-    /// Permissionless. Anyone can call it, with any consumer. A consumer
-    /// that the router does not point to is ignored, and the call succeeds.
-    /// Thus a consumer bound to this router takes pokes whether or not the
-    /// router points back. Two consumers can be poked side by side, and the
-    /// owner switches between them with `set_consumer`.
+    /// Permissionless, this is necessary to allow for consumer rotation.
     ///
     /// An event occurs only when `age` changes.
     pub fn pull(ctx: Context<Pull>) -> Result<()> {
