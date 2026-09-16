@@ -16,8 +16,9 @@ declare_id!("12GQBmek8oyDSCcQdA9RvdtbSeT2AvjuR4WzFohiNhJe");
 /// A test compares it with the router crate.
 pub const PULL_DISCRIMINATOR: [u8; 8] = [78, 119, 161, 115, 9, 167, 75, 125];
 
-/// Tells the router to pull. The router reads its own consumer, which is not
-/// always the consumer that made this call.
+/// Tells the router to pull. The router copies from this consumer only if it
+/// points to it. If not, the call is a no-op. Thus a poke lands whether or
+/// not the router points back.
 fn cpi_pull<'info>(
     router_program: &AccountInfo<'info>,
     router: &AccountInfo<'info>,
