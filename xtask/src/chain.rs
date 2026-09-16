@@ -54,7 +54,12 @@ pub fn router(router_id: &Pubkey, creator: &Pubkey, nonce: u64) -> Pubkey {
 /// The verifier's poke authority for the finalize arguments: the PDA
 /// `["poke", poke_digest(args)]`. It signs the `poke` CPI, thus the relayer
 /// must name it on finalize.
-pub fn poke_authority(verifier_id: &Pubkey, wat: &[u8; 32], payload: &[u8], proof_uri: &str) -> Pubkey {
+pub fn poke_authority(
+    verifier_id: &Pubkey,
+    wat: &[u8; 32],
+    payload: &[u8],
+    proof_uri: &str,
+) -> Pubkey {
     let args = consumer_interface::PokeArgs {
         wat: *wat,
         payload: payload.to_vec(),
