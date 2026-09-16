@@ -51,6 +51,18 @@ pub fn router(router_id: &Pubkey, creator: &Pubkey, nonce: u64) -> Pubkey {
     .0
 }
 
+/// The verifier's poke authority for the finalize arguments: the PDA
+/// `["poke", poke_digest(args)]`. It signs the `poke` CPI, thus the relayer
+/// must name it on finalize.
+pub fn poke_authority(verifier_id: &Pubkey, wat: &[u8; 32], payload: &[u8], proof_uri: &str) -> Pubkey {
+    let args = consumer_interface::PokeArgs {
+        wat: *wat,
+        payload: payload.to_vec(),
+        proof_uri: proof_uri.to_string(),
+    };
+    consumer_interface::expected_poke_authority(verifier_id, &args)
+}
+
 /// One scratch per `(opener, wat)`: a relayer reuses it for every poke of a consumer.
 pub fn poke_scratch(verifier_id: &Pubkey, opener: &Pubkey, wat: &[u8; 32]) -> Pubkey {
     Pubkey::find_program_address(
@@ -200,6 +212,7 @@ pub fn poke(
         config,
         scratch,
         payer: opener.pubkey(),
+        poke_authority: poke_authority(verifier_id, &wat, &payload, &proof_uri),
         consumer_program: *consumer_program,
         consumer: *consumer,
     }

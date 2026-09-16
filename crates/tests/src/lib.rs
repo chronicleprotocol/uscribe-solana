@@ -191,6 +191,17 @@ pub fn poke_scratch_pda(payer: &Pubkey, wat: &[u8; 32]) -> Pubkey {
     .0
 }
 
+/// The verifier's poke authority for these finalize arguments: the PDA
+/// `["poke", poke_digest(args)]`.
+pub fn poke_authority_pda(wat: &[u8; 32], payload: &[u8], proof_uri: &str) -> Pubkey {
+    let args = consumer_interface::PokeArgs {
+        wat: *wat,
+        payload: payload.to_vec(),
+        proof_uri: proof_uri.to_string(),
+    };
+    consumer_interface::expected_poke_authority(&verifier::ID, &args)
+}
+
 fn program_data_address(program_id: &Pubkey) -> Pubkey {
     Pubkey::find_program_address(&[program_id.as_ref()], &bpf_loader_upgradeable::ID).0
 }
@@ -325,6 +336,14 @@ impl Env {
         };
         env.fund_actors();
         env
+    }
+
+    /// Installs a test-only program from `target/deploy` at a fresh address,
+    /// and returns the address.
+    pub fn install_program(&mut self, name: &str) -> Pubkey {
+        let id = Pubkey::new_unique();
+        install_upgradeable(&mut self.svm, id, &so_bytes(name), self.payer.pubkey());
+        id
     }
 
     /// `new()` + all three programs initialized + validators lifted.
@@ -573,6 +592,7 @@ impl Env {
             config: verifier_config(),
             scratch: poke_scratch_pda(&opener.pubkey(), &wat),
             payer: opener.pubkey(),
+            poke_authority: poke_authority_pda(&wat, &payload, &proof_uri),
             consumer_program: uscribe_single_val_consumer::ID,
             consumer,
         }
@@ -771,6 +791,10 @@ impl Env {
             config: verifier_config(),
             scratch,
             payer,
+            // The authority follows the finalize arguments, as the verifier
+            // derives it. A test that substitutes the payload fails earlier,
+            // at the scratch digest.
+            poke_authority: poke_authority_pda(&wat, &payload, &proof_uri),
             consumer_program: uscribe_single_val_consumer::ID,
             consumer: args.consumer.unwrap_or(consumer.address),
         }
