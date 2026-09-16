@@ -38,7 +38,7 @@ pub fn cpi_poke<'info>(
     args.serialize(&mut data)?;
 
     let mut metas = Vec::with_capacity(2 + extra.len());
-    // Read-only. The authority only proves who pokes. Nothing writes it.
+    // Read-only. The authority only proves who pokes.
     metas.push(AccountMeta::new_readonly(*authority.key, true));
     metas.push(AccountMeta::new(*store.key, false));
 

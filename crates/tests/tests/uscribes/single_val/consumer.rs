@@ -320,6 +320,19 @@ fn onboard() {
     assert_eq!(env.consumer_state(&consumer).val, val);
 }
 
+#[test]
+fn onboard_emits_onboarded() {
+    let mut env = Env::bootstrapped();
+    let consumer = env.create_consumer("BTC/USD");
+    let owner = env.factory_owner.insecure_clone();
+    env.offboard_as(&owner, &consumer, false).unwrap();
+
+    let meta = env.offboard_as(&owner, &consumer, true).unwrap();
+
+    let ev = event_of::<uscribe_single_val_consumer::Onboarded>(&meta);
+    assert_eq!((ev.wat, ev.consumer), (consumer.wat, consumer.address));
+}
+
 /// A retirement must not open the replay window again. A message signed
 /// while the consumer was in service is still too old after it returns.
 #[test]
@@ -362,6 +375,21 @@ fn create_is_permissionless() {
     assert_eq!(store.val, 0, "a fresh consumer holds nothing");
     assert_eq!(store.age, 0);
     assert!(!store.offboarded);
+}
+
+#[test]
+fn init_router_emits_router_initialized() {
+    let mut env = Env::bootstrapped();
+    let consumer = env.create_consumer("ETH/USD");
+    let router = env.create_router(&consumer);
+
+    let meta = env.init_router(&consumer, router).unwrap();
+
+    let ev = event_of::<uscribe_single_val_consumer::RouterInitialized>(&meta);
+    assert_eq!(
+        (ev.wat, ev.consumer, ev.router),
+        (consumer.wat, consumer.address, router)
+    );
 }
 
 //------------------------------------------------------------------------------

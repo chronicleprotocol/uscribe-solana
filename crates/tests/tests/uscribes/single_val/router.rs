@@ -87,8 +87,7 @@ fn create_fails_if_the_creator_does_not_sign() {
         }
         .data(),
     };
-    // Remove the creator's signature. The runtime refuses it, not a
-    // constraint.
+    // Remove the creator's signature.
     ix.accounts[2].is_signer = false;
     assert_err(env.send(ix, &[&outsider]), "AccountNotSigner");
 }
@@ -156,6 +155,25 @@ fn set_consumer_is_owner_gated() {
     assert_err(
         env.set_consumer_as(&outsider, router, consumer2.address),
         "NotOwner",
+    );
+}
+
+#[test]
+fn set_consumer_emits_consumer_updated() {
+    let mut env = Env::bootstrapped();
+    let first = env.create_consumer("ETH/USD");
+    let router = env.create_router(&first);
+    env.init_router(&first, router).unwrap();
+
+    let next = env.create_consumer("ETH/USD");
+    let owner = env.factory_owner.insecure_clone();
+
+    let meta = env.set_consumer_as(&owner, router, next.address).unwrap();
+
+    let ev = event_of::<uscribe_single_val_router::ConsumerUpdated>(&meta);
+    assert_eq!(
+        (ev.wat, ev.consumer, ev.consumer_program),
+        (next.wat, next.address, uscribe_single_val_consumer::ID)
     );
 }
 

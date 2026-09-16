@@ -126,6 +126,7 @@ pub fn encode_poke_data(age: u64, val: u128) -> Vec<u8> {
 }
 
 pub fn digest_of(wat: &[u8; 32], payload: &[u8], proof_uri: &str) -> [u8; 32] {
+    // Note that chronicle signed message is tested in the same file it is defined.
     verifier::crypto::chronicle_signed_message(
         &verifier::crypto::SCHEME_ECDSA,
         wat,
@@ -797,8 +798,8 @@ impl Env {
         self.offboard_with_router(authority, consumer, onboard, None)
     }
 
-    /// `offboard` / `onboard` with the trailing accounts a consumer with a router
-    /// needs. A retirement must reach the router too.
+    /// `offboard` / `onboard` with the trailing accounts.
+    ///  A retirement must reach the router too.
     /// `offboard` and `onboard`. The router accounts are optional accounts
     /// of the context, not trailing accounts.
     pub fn offboard_with_router(
