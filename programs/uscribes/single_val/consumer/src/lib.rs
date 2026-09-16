@@ -362,7 +362,7 @@ pub const MAX_PROOF_URI: usize = 256;
 /// The first three fields are the val/age ABI. Each val/age account starts
 /// with `wat ++ val ++ age` after the discriminator. Thus a reader parses
 /// fixed offsets, and a change to the later fields does not break it. See
-/// `sdk/val-reader`.
+/// `sdk/single_val`.
 #[account]
 #[derive(InitSpace)]
 pub struct Consumer {

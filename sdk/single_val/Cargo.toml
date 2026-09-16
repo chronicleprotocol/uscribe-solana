@@ -1,7 +1,7 @@
 [package]
-name = "uscribe-val-reader"
+name = "uscribe-single-val-sdk"
 version = "0.1.0"
-description = "Chronicle feed-reading SDK — anchor-free, hardcodes the router id and parses the route + val/age store at fixed offsets"
+description = "Chronicle Protocol uScribe single_val sdk"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/chronicleprotocol/uscribe-solana"
@@ -11,7 +11,7 @@ categories = ["cryptography::cryptocurrencies"]
 
 [lib]
 crate-type = ["lib"]
-name = "uscribe_val_reader"
+name = "uscribe_single_val_sdk"
 
 [dependencies]
 solana-program = "3"
