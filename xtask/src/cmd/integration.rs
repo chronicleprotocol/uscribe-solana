@@ -102,6 +102,18 @@ fn decode_payload(value: &str) -> Result<(Vec<u8>, u64, u128)> {
 }
 
 pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
+    // Both of these mint fresh keys and fund them. Only a local validator has
+    // a faucet, and `RPC_URL` reaches every command, thus a shell that once
+    // exported it for a deployment would otherwise spend a minute of retries
+    // before saying so.
+    if !rpc.is_local() {
+        bail!(
+            "a smoke test needs a faucet, and {} is not a local validator.\n  \
+             `cargo xtask e2e` starts one and tears it down,\n  \
+             or point --rpc-url (or RPC_URL) at a local validator.",
+            rpc.url()
+        );
+    }
     let programs = Programs::load()?;
     let verifier_config = chain::verifier_config(&programs.verifier);
 

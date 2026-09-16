@@ -12,7 +12,7 @@ use solana_sdk::pubkey::Pubkey;
 use solana_sdk_ids::system_program;
 
 /// Squads v4: the same address on mainnet, devnet and the local validator.
-/// (`cargo xtask localnet` clones it from mainnet).
+/// (`cargo xtask e2e --with-squads` clones it from mainnet).
 pub const SQUADS_PROGRAM_ID: Pubkey =
     solana_sdk::pubkey!("SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf");
 

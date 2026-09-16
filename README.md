@@ -47,15 +47,15 @@ cargo check --workspace    # host-only typecheck, no Solana toolchain needed
 ```bash
 cargo xtask test           # program suite: LiteSVM + property tests (seconds)
 cargo test --workspace     # host-only crates: SDK parsers, digest/ABI properties
-cargo xtask localnet       # deterministic end-to-end on a throwaway validator
+cargo xtask e2e            # end-to-end on a throwaway validator it boots itself
 ```
 
-The default localnet test has no mainnet dependency, uses an ephemeral wallet,
-and chooses an available RPC port. To additionally exercise Squads multisig
+The end-to-end test boots its own validator, tears it down after, and needs
+no mainnet. It uses an ephemeral wallet and an available RPC port. To additionally exercise Squads multisig
 creation by cloning its program and config from mainnet:
 
 ```bash
-cargo xtask localnet --with-squads
+cargo xtask e2e --with-squads
 ```
 
 There is also an optional integration test against the API providing ECSDA

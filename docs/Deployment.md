@@ -223,7 +223,7 @@ See [verify/README.md](../verify/README.md).
 ## Local rehearsal
 
 ```bash
-cargo xtask localnet
+cargo xtask e2e --with-squads
 ```
 
 This starts a validator with Squads v4 from mainnet, deploys the three

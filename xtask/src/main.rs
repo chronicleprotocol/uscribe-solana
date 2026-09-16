@@ -7,7 +7,7 @@
 //! cargo xtask build            # SBPF v3 -> target/deploy
 //! cargo xtask test             # build, then the whole suite against those artifacts
 //! cargo xtask idl              # IDLs, which also type-check the idl-build path
-//! cargo xtask localnet         # throwaway validator + deploy + end-to-end
+//! cargo xtask e2e         # throwaway validator + deploy + end-to-end
 //!
 //! # deployment
 //! cargo xtask deploy-multisig --members <K1>,<K2> --threshold 1 --time-lock 0
@@ -71,8 +71,8 @@ enum Command {
     /// Build the IDLs. Also the only thing that type-checks the `idl-build`
     /// feature path, which can break independently of a normal build.
     Idl,
-    /// Boot a throwaway validator, deploy, and run the end-to-end test.
-    Localnet {
+    /// Boot a throwaway validator, deploy, run the end-to-end test, tear down.
+    E2e {
         #[arg(long)]
         skip_build: bool,
         /// Also clone Squads from mainnet and exercise multisig creation.
@@ -103,12 +103,8 @@ enum Command {
     SetUpgradeAuthority(cmd::deploy::UpgradeAuthorityArgs),
     /// Show what is deployed and who holds every role.
     Status,
-    /// Smoke test against a running validator: create, poke, read, offboard.
-    E2e(cmd::e2e::Args),
     /// Smoke test using validators and signed poke data from API.
     Integration(cmd::integration::Args),
-    /// Read a consumer through its router. No program call is necessary.
-    Read(cmd::read::Args),
 }
 
 fn main() -> Result<()> {
@@ -121,11 +117,11 @@ fn main() -> Result<()> {
         Command::Build => return dev::build(&repo),
         Command::Test { skip_build } => return dev::test(&repo, skip_build),
         Command::Idl => return dev::idl(&repo),
-        Command::Localnet {
+        Command::E2e {
             skip_build,
             with_squads,
             rpc_port,
-        } => return dev::localnet(&repo, skip_build, with_squads, rpc_port),
+        } => return dev::e2e(&repo, skip_build, with_squads, rpc_port),
         Command::Verify(args) => return cmd::verify::run(&repo, args),
         _ => {}
     }
@@ -147,13 +143,11 @@ fn main() -> Result<()> {
         Command::InitRouter => cmd::deploy::router(&rpc, &payer),
         Command::SetOwner(args) => cmd::deploy::set_owner(&rpc, &payer, args),
         Command::Status => cmd::deploy::status(&rpc).map(|_| ()),
-        Command::E2e(args) => cmd::e2e::run(&rpc, &payer, args),
         Command::Integration(args) => cmd::integration::run(&rpc, &payer, args),
-        Command::Read(args) => cmd::read::run(&rpc, args),
         Command::Build
         | Command::Test { .. }
         | Command::Idl
-        | Command::Localnet { .. }
+        | Command::E2e { .. }
         | Command::Verify(_) => {
             unreachable!("development commands return early")
         }

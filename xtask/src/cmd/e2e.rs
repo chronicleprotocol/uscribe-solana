@@ -81,7 +81,7 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
         )?;
         check!(vault != Pubkey::default(), "deploy-multisig made a vault");
     } else {
-        ok("Squads deployment skipped for deterministic localnet");
+        ok("Squads deployment skipped for a deterministic run");
     }
 
     // Steps 5, 6 and 7. Each one makes the deployer the first owner.
