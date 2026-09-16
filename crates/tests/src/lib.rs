@@ -930,12 +930,7 @@ impl Env {
         router_pda(&creator.pubkey(), nonce)
     }
 
-    fn set_consumer_ix(
-        &self,
-        router: Pubkey,
-        consumer: Pubkey,
-        authority: Pubkey,
-    ) -> Instruction {
+    fn set_consumer_ix(&self, router: Pubkey, consumer: Pubkey, authority: Pubkey) -> Instruction {
         Instruction {
             program_id: uscribe_single_val_router::ID,
             accounts: uscribe_single_val_router::accounts::SetConsumer {
@@ -982,12 +977,7 @@ impl Env {
         }
     }
 
-    fn init_router_ix(
-        &self,
-        consumer: &Consumer,
-        router: Pubkey,
-        creator: Pubkey,
-    ) -> Instruction {
+    fn init_router_ix(&self, consumer: &Consumer, router: Pubkey, creator: Pubkey) -> Instruction {
         Instruction {
             program_id: uscribe_single_val_consumer::ID,
             accounts: uscribe_single_val_consumer::accounts::InitRouter {
