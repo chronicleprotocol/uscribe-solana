@@ -10,17 +10,6 @@
 //! arguments. A consumer recomputes that digest from the arguments it
 //! receives and requires the signer to be that PDA, see
 //! [`expected_poke_authority`].
-//!
-//! The digest is not the message the validators signed. How the verifier
-//! checks a message, with which scheme and which signing prefix, is its own
-//! business. The consumer binds only what it received.
-//!
-//! Solana passes a signer flag on through CPI. Thus a program the verifier
-//! pokes can pass the authority on to another program. A fixed authority
-//! would then be a bearer token: any program could poke any consumer with
-//! any payload. An authority derived from the arguments is worth nothing
-//! away from them. A changed payload gives a different digest, thus a
-//! different PDA, and the consumer refuses it.
 
 use anchor_lang::prelude::*;
 use solana_program::instruction::{AccountMeta, Instruction};
