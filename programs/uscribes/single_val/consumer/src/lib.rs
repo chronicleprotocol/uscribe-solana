@@ -91,14 +91,18 @@ pub mod uscribe_single_val_consumer {
     ///
     /// Only callable by the owner.
     pub fn set_owner(ctx: Context<SetOwner>, new_owner: Pubkey) -> Result<()> {
+        // Return early if possible.
         let f = &mut ctx.accounts.factory;
-        if f.owner != new_owner {
-            emit!(OwnerUpdated {
-                old_owner: f.owner,
-                new_owner
-            });
-            f.owner = new_owner;
+        if f.owner == new_owner {
+            return Ok(());
         }
+
+        // Otherwise update state.
+        emit!(OwnerUpdated {
+            old_owner: f.owner,
+            new_owner
+        });
+        f.owner = new_owner;
         Ok(())
     }
 
@@ -110,41 +114,44 @@ pub mod uscribe_single_val_consumer {
     ///
     /// Only callable by the owner.
     pub fn offboard(ctx: Context<Offboard>) -> Result<()> {
+        // Return early if possible.
+        if ctx.accounts.consumer.offboarded {
+            return Ok(());
+        }
+
+        // Otherwise update state.
         let consumer = &mut ctx.accounts.consumer;
         consumer.val = 0;
         consumer.proof_uri = String::new();
         consumer.offboarded = true;
         emit!(Offboarded {
-            wat: consumer.wat,
+            wat: consumer.wat, // TODO(mp): Also emit consumer.name?
             consumer: consumer.key()
         });
 
-        match (&ctx.accounts.router_program, &ctx.accounts.router) {
-            (Some(router_program), Some(router)) => {
-                // Anchor writes an `Account` back only after the handler
-                // ends. The router reads this account during the CPI. Thus
-                // the data must go to the account first.
-                ctx.accounts.consumer.exit(&crate::ID)?;
-                cpi_pull(
-                    router_program,
-                    router,
-                    &ctx.accounts.consumer.to_account_info(),
-                )?;
-            }
-            // A consumer with a router must give the two accounts. If not,
-            // the router keeps the old value and hides the retirement.
-            _ => require!(
-                consumer.router == Pubkey::default(),
-                ValError::RouterMissing
-            ),
-        }
-        Ok(())
+        // Instruct router to pull.
+        //
+        // Anchor writes an `Account` back only after the handler ends. The
+        // router reads this account during the CPI. Thus the data must go to
+        // the account first.
+        ctx.accounts.consumer.exit(&crate::ID)?;
+        cpi_pull(
+            &ctx.accounts.router_program,
+            &ctx.accounts.router,
+            &ctx.accounts.consumer.to_account_info(),
+        )
     }
 
     /// Re-enable poking. The value stays zero until the next poke.
     ///
     /// Only callable by the owner.
     pub fn onboard(ctx: Context<Onboard>) -> Result<()> {
+        // Return early if possible.
+        if !ctx.accounts.consumer.offboarded {
+            return Ok(());
+        }
+
+        // Otherwise update state.
         let consumer = &mut ctx.accounts.consumer;
         consumer.offboarded = false;
         emit!(Onboarded {
@@ -155,7 +162,7 @@ pub mod uscribe_single_val_consumer {
     }
 
     /// Makes a consumer at `["consumer", creator, nonce]`, where
-    /// `wat = keccak256(name)`.
+    /// `wat = keccak256(name)`, bound to `router` for life.
     ///
     /// Permissionless, but the creator must sign. The seeds hold the
     /// creator and a salt provided by the creator.
@@ -165,13 +172,14 @@ pub mod uscribe_single_val_consumer {
     pub fn create(ctx: Context<Create>, name: String, nonce: u64) -> Result<()> {
         require!(
             !name.is_empty() && name.len() <= MAX_LEN_NAME,
-            ValError::BadName
+            ConsumerError::BadName
         );
         let wat = keccak::hash(name.as_bytes()).to_bytes();
         let verifier_program = ctx.accounts.factory.verifier_program;
         let verifier_config = ctx.accounts.factory.verifier_config;
         let router_program = ctx.accounts.factory.router_program;
         let creator = ctx.accounts.creator.key();
+        let router = ctx.accounts.router.key();
 
         let child = &mut ctx.accounts.child;
         child.wat = wat;
@@ -179,6 +187,7 @@ pub mod uscribe_single_val_consumer {
         child.verifier_program = verifier_program;
         child.verifier_config = verifier_config;
         child.router_program = router_program;
+        child.router = router;
         child.creator = creator;
         child.nonce = nonce;
         child.bump = ctx.bumps.child;
@@ -192,30 +201,10 @@ pub mod uscribe_single_val_consumer {
             decimals: Consumer::DECIMALS,
             verifier_program,
             verifier_config,
+            router,
             child,
             creator,
             nonce,
-        });
-        Ok(())
-    }
-
-    /// Sets the router that each poke tells to pull.
-    ///
-    /// This is not part of `create`. A router points to a consumer, thus the
-    /// consumer must exist first. A later call also avoids pre-computation of
-    /// addresses.
-    ///
-    /// Only callable once, by the consumer's creator.
-    pub fn init_router(ctx: Context<InitRouter>) -> Result<()> {
-        let router = &ctx.accounts.router;
-        let consumer = &mut ctx.accounts.consumer;
-        require!(consumer.router == Pubkey::default(), ValError::AlreadyBound);
-        require_keys_eq!(*router.owner, consumer.router_program, ValError::NotRouter);
-        consumer.router = router.key();
-        emit!(RouterInitialized {
-            wat: consumer.wat,
-            consumer: consumer.key(),
-            router: router.key()
         });
         Ok(())
     }
@@ -236,7 +225,7 @@ pub mod uscribe_single_val_consumer {
         require_keys_eq!(
             ctx.accounts.poke_authority.key(),
             expected_poke_authority(&ctx.accounts.consumer.verifier_program, &args),
-            ValError::NotVerifier
+            ConsumerError::NotVerifier
         );
 
         // Borsh writes a struct as its fields in sequence. Thus this shared
@@ -246,29 +235,29 @@ pub mod uscribe_single_val_consumer {
             payload,
             proof_uri,
         } = args;
-        require!(payload.len() == 64, ValError::BadPayload);
+        require!(payload.len() == 64, ConsumerError::BadPayload);
         require!(
             proof_uri.len() <= MAX_LEN_PROOF_URI,
-            ValError::ProofUriTooLong
+            ConsumerError::ProofUriTooLong
         );
 
         // Word 0: uint48 age. The padding must be zero, as abi.decode needs.
-        require!(payload[..26] == [0u8; 26], ValError::BadPayload);
+        require!(payload[..26] == [0u8; 26], ConsumerError::BadPayload);
         let mut age_be = [0u8; 8];
         age_be[2..].copy_from_slice(&payload[26..32]);
         let age = u64::from_be_bytes(age_be);
 
         // Word 1: uint128 val.
-        require!(payload[32..48] == [0u8; 16], ValError::BadPayload);
+        require!(payload[32..48] == [0u8; 16], ConsumerError::BadPayload);
         let val = u128::from_be_bytes(payload[48..].try_into().unwrap());
 
         let consumer = &mut ctx.accounts.consumer;
 
         // The consumer must be in service. The wat must agree. The age must
         // move forward.
-        require!(!consumer.offboarded, ValError::ConsumerOffboarded);
-        require!(consumer.wat == wat, ValError::WrongWat);
-        require!(age > consumer.age, ValError::StaleMessage);
+        require!(!consumer.offboarded, ConsumerError::ConsumerOffboarded);
+        require!(consumer.wat == wat, ConsumerError::WrongWat);
+        require!(age > consumer.age, ConsumerError::StaleMessage);
 
         // Keep the new value and age.
         consumer.age = age;
@@ -282,30 +271,33 @@ pub mod uscribe_single_val_consumer {
         });
 
         // Tell the router to pull the new value. A reader then needs only the
-        // router account.
-        if bound_router != Pubkey::default() {
-            // Solana needs the name of each account before execution. Thus
-            // the poker gives both accounts. The poker does not choose them.
-            // Both must agree with what `init_router` set.
-            let [given_program, router, ..] = ctx.remaining_accounts else {
-                return err!(ValError::RouterMissing);
-            };
-            require_keys_eq!(given_program.key(), router_program, ValError::NotRouter);
-            require_keys_eq!(router.key(), bound_router, ValError::WrongRouter);
+        // router account. Every consumer is bound to a router at `create`,
+        // thus this is unconditional.
+        //
+        // Solana needs the name of each account before execution. Thus the
+        // poker gives both accounts. The poker does not choose them: both
+        // must agree with what `create` bound.
+        let [given_program, router, ..] = ctx.remaining_accounts else {
+            return err!(ConsumerError::RouterMissing);
+        };
+        require_keys_eq!(
+            given_program.key(),
+            router_program,
+            ConsumerError::NotRouter
+        );
+        require_keys_eq!(router.key(), bound_router, ConsumerError::WrongRouter);
 
-            // Anchor writes an `Account` back only after the handler ends.
-            // The router reads this account during the CPI. Thus the data
-            // must go to the account first.
-            // Anchor calls this again after the handler ends. There is no way
-            // to tell it not to, and the second write costs little.
-            ctx.accounts.consumer.exit(&crate::ID)?;
-            cpi_pull(
-                given_program,
-                router,
-                &ctx.accounts.consumer.to_account_info(),
-            )?;
-        }
-        Ok(())
+        // Anchor writes an `Account` back only after the handler ends. The
+        // router reads this account during the CPI. Thus the data must go to
+        // the account first. Anchor calls this again after the handler ends.
+        // There is no way to tell it not to, and the second write costs
+        // little.
+        ctx.accounts.consumer.exit(&crate::ID)?;
+        cpi_pull(
+            given_program,
+            router,
+            &ctx.accounts.consumer.to_account_info(),
+        )
     }
 
     //------------------------------------------------------------------------------
@@ -329,7 +321,7 @@ pub mod uscribe_single_val_consumer {
     /// value.
     pub fn read_with_age(ctx: Context<Read>) -> Result<()> {
         let s = &ctx.accounts.consumer;
-        require!(s.age != 0, ValError::NoValue);
+        require!(s.age != 0, ConsumerError::NoValue); // TODO(mp): ConsumerError -> ConsumerError.
         let mut buf = Vec::new();
         ValueAge {
             val: s.val,
@@ -386,8 +378,8 @@ pub struct Consumer {
     pub verifier_config: Pubkey,
     /// Copied from the factory: the router program.
     pub router_program: Pubkey,
-    /// Set by `init_router`. While it is set, a poke and an offboard
-    /// will both call pull on this router.
+    /// Bound at `create` and never changed. A poke and an offboard both
+    /// call pull on this router.
     pub router: Pubkey,
     pub creator: Pubkey,
     pub nonce: u64,
@@ -446,10 +438,10 @@ pub struct InitFactory<'info> {
     /// Must be this program's upgrade authority. Only the deployer starts it.
     #[account(mut)]
     pub payer: Signer<'info>,
-    #[account(constraint = program.programdata_address()? == Some(program_data.key()) @ ValError::NotUpgradeAuthority)]
+    #[account(constraint = program.programdata_address()? == Some(program_data.key()) @ ConsumerError::NotUpgradeAuthority)]
     pub program: Program<'info, crate::program::UscribeSingleValConsumer>,
     // CHECK: the payer must be its upgrade authority.
-    #[account(constraint = program_data.upgrade_authority_address == Some(payer.key()) @ ValError::NotUpgradeAuthority)]
+    #[account(constraint = program_data.upgrade_authority_address == Some(payer.key()) @ ConsumerError::NotUpgradeAuthority)]
     pub program_data: Account<'info, ProgramData>,
     /// The verifier's ProgramData. This consumer and the verifier must share
     /// one upgrade authority.
@@ -459,7 +451,7 @@ pub struct InitFactory<'info> {
         seeds::program = bpf_loader_upgradeable::ID,
         constraint = program_data.upgrade_authority_address
             == verifier_program_data.upgrade_authority_address
-            @ ValError::UpgradeAuthorityMismatch,
+            @ ConsumerError::UpgradeAuthorityMismatch,
     )]
     pub verifier_program_data: Account<'info, ProgramData>,
     pub system_program: Program<'info, System>,
@@ -482,29 +474,15 @@ pub struct Create<'info> {
     /// Must sign: without this anyone could mint into another key's address
     /// space.
     pub creator: Signer<'info>,
+    /// The router this consumer tells to pull, bound for life. The caller
+    /// does not choose the router program: the factory did.
+    /// CHECK: the `owner` constraint proves it belongs to that program.
+    #[account(owner = factory.router_program)]
+    pub router: UncheckedAccount<'info>,
     /// Pays the rent. It does not have to be the creator.
     #[account(mut)]
     pub payer: Signer<'info>,
     pub system_program: Program<'info, System>,
-}
-
-/// `init_router`: set the router a consumer tells to pull.
-///
-/// Only callable by the consumer's creator.
-#[derive(Accounts)]
-pub struct InitRouter<'info> {
-    #[account(
-        mut,
-        seeds = [Consumer::SEED, consumer.creator.as_ref(), &consumer.nonce.to_le_bytes()],
-        bump = consumer.bump
-    )]
-    pub consumer: Account<'info, Consumer>,
-    /// The router to set. The handler checks its owner.
-    /// CHECK: checked in the handler.
-    pub router: UncheckedAccount<'info>,
-    /// CHECK: must be the consumer's creator.
-    #[account(constraint = creator.key() == consumer.creator @ ValError::NotCreator)]
-    pub creator: Signer<'info>,
 }
 
 #[derive(Accounts)]
@@ -512,7 +490,7 @@ pub struct SetOwner<'info> {
     #[account(mut, seeds = [Factory::SEED], bump = factory.bump)]
     pub factory: Account<'info, Factory>,
     /// CHECK: must be the factory owner.
-    #[account(constraint = authority.key() == factory.owner @ ValError::NotOwner)]
+    #[account(constraint = authority.key() == factory.owner @ ConsumerError::NotOwner)]
     pub authority: Signer<'info>,
 }
 
@@ -530,16 +508,16 @@ pub struct Offboard<'info> {
     )]
     pub consumer: Account<'info, Consumer>,
     /// CHECK: must be the factory owner.
-    #[account(constraint = authority.key() == factory.owner @ ValError::NotOwner)]
+    #[account(constraint = authority.key() == factory.owner @ ConsumerError::NotOwner)]
     pub authority: Signer<'info>,
-    // The retirement must reach the router.
-    // Optional because a consumer can have no router.
+    // The retirement must reach the router. Every consumer has one, thus
+    // both accounts are required and pinned to what `create` bound.
     /// CHECK: pinned by `address` to the consumer's router program.
     #[account(address = consumer.router_program)]
-    pub router_program: Option<UncheckedAccount<'info>>,
+    pub router_program: UncheckedAccount<'info>,
     /// CHECK: pinned by `address` to the consumer's router.
     #[account(mut, address = consumer.router)]
-    pub router: Option<UncheckedAccount<'info>>,
+    pub router: UncheckedAccount<'info>,
 }
 
 /// `onboard`: revive a consumer. The value stays zero until the next poke.
@@ -556,7 +534,7 @@ pub struct Onboard<'info> {
     )]
     pub consumer: Account<'info, Consumer>,
     /// CHECK: must be the factory owner.
-    #[account(constraint = authority.key() == factory.owner @ ValError::NotOwner)]
+    #[account(constraint = authority.key() == factory.owner @ ConsumerError::NotOwner)]
     pub authority: Signer<'info>,
 }
 
@@ -598,6 +576,7 @@ pub struct Created {
     pub decimals: u8,
     pub verifier_program: Pubkey,
     pub verifier_config: Pubkey,
+    pub router: Pubkey,
     pub child: Pubkey,
     pub creator: Pubkey,
     pub nonce: u64,
@@ -617,13 +596,6 @@ pub struct OwnerUpdated {
 }
 
 #[event]
-pub struct RouterInitialized {
-    pub wat: [u8; 32],
-    pub consumer: Pubkey,
-    pub router: Pubkey,
-}
-
-#[event]
 pub struct Offboarded {
     pub wat: [u8; 32],
     pub consumer: Pubkey,
@@ -636,7 +608,7 @@ pub struct Onboarded {
 }
 
 #[error_code]
-pub enum ValError {
+pub enum ConsumerError {
     #[msg("Payload is not an abi-encoded PokeData(uint48 age, uint128 val)")]
     BadPayload,
     #[msg("Signer is not the trusted verifier's poke authority for this message")]
@@ -665,8 +637,4 @@ pub enum ValError {
     WrongRouter,
     #[msg("Consumer has a router. The call must carry it")]
     RouterMissing,
-    #[msg("Consumer already has a router. This is possible one time only")]
-    AlreadyBound,
-    #[msg("Caller is not the consumer's creator")]
-    NotCreator,
 }

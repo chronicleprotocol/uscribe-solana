@@ -153,13 +153,15 @@ pub mod verifier {
     pub fn set_bar(ctx: Context<OwnerOnly>, bar: u8) -> Result<()> {
         require!(bar != 0, VerifierError::InvalidBar);
         let mut cfg = ctx.accounts.config.load_mut()?;
-        if cfg.bar != bar {
-            emit!(BarUpdated {
-                old_bar: cfg.bar,
-                new_bar: bar
-            });
-            cfg.bar = bar;
+        if cfg.bar == bar {
+            return Ok(());
         }
+
+        emit!(BarUpdated {
+            old_bar: cfg.bar,
+            new_bar: bar
+        });
+        cfg.bar = bar;
         Ok(())
     }
 

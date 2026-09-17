@@ -60,22 +60,30 @@ pub mod uscribe_single_val_router {
     ///
     /// Only callable by the owner.
     pub fn set_owner(ctx: Context<SetOwner>, new_owner: Pubkey) -> Result<()> {
+        // Return early if possible.
         let f = &mut ctx.accounts.factory;
-        if f.owner != new_owner {
-            emit!(OwnerUpdated {
-                old_owner: f.owner,
-                new_owner
-            });
-            f.owner = new_owner;
+        if f.owner == new_owner {
+            return Ok(());
         }
+
+        // Otherwise update state.
+        emit!(OwnerUpdated {
+            old_owner: f.owner,
+            new_owner
+        });
+        f.owner = new_owner;
         Ok(())
     }
 
     //------------------------------------------------------------------------------
     // Router Management
 
-    /// Makes a router at `["router", creator, nonce]` for one consumer. A
-    /// creator can make many routers for the same `wat`.
+    /// Makes a router at `["router", creator, nonce]`. A creator can make many
+    /// routers for the same `wat`.
+    ///
+    /// The router starts unpointed: it names no consumer, and `pull` does
+    /// nothing until `set_consumer` points it. A consumer names this router
+    /// when it is made, thus the router must exist first.
     ///
     /// Permissionless, but the creator must sign. The seeds hold the
     /// creator. Thus no other key can take the address, and no shared counter
@@ -96,17 +104,39 @@ pub mod uscribe_single_val_router {
         router.wat = wat;
         router.decimals = Router::DECIMALS;
         router.name = name.clone();
-        router.consumer_program = ctx.accounts.consumer_program.key();
-        router.consumer = ctx.accounts.consumer.key();
+        router.consumer_program = Pubkey::default();
+        router.consumer = Pubkey::default();
         router.bump = ctx.bumps.router;
         emit!(Created {
             wat,
             name,
-            consumer_program: router.consumer_program,
-            consumer: router.consumer,
             router: router.key(),
             creator,
             nonce,
+        });
+        Ok(())
+    }
+
+    /// Points a fresh router at its first consumer.
+    ///
+    /// Only callable once, while the router points at nothing, and only by
+    /// the router's creator. Thus making an oracle stays permissionless: the
+    /// router, the consumer and this call go in one transaction. Pointing a
+    /// live router somewhere else is `set_consumer`, which is the owner's.
+    pub fn init_consumer(ctx: Context<InitConsumer>) -> Result<()> {
+        let router = &mut ctx.accounts.router;
+        require!(
+            router.consumer == Pubkey::default(),
+            RouterError::AlreadyPointed
+        );
+        router.consumer_program = ctx.accounts.consumer_program.key();
+        router.consumer = ctx.accounts.consumer.key();
+        emit!(ConsumerInitialized {
+            wat: router.wat,
+            consumer_program: router.consumer_program,
+            consumer: router.consumer,
+            creator: router.creator,
+            nonce: router.nonce,
         });
         Ok(())
     }
@@ -115,9 +145,19 @@ pub mod uscribe_single_val_router {
     ///
     /// Only callable by the owner.
     pub fn set_consumer(ctx: Context<SetConsumer>) -> Result<()> {
+        // Return early if possible.
+        let (consumer_program, consumer) = (
+            ctx.accounts.consumer_program.key(),
+            ctx.accounts.consumer.key(),
+        );
         let router = &mut ctx.accounts.router;
-        router.consumer_program = ctx.accounts.consumer_program.key();
-        router.consumer = ctx.accounts.consumer.key();
+        if router.consumer == consumer && router.consumer_program == consumer_program {
+            return Ok(());
+        }
+
+        // Otherwise update state.
+        router.consumer_program = consumer_program;
+        router.consumer = consumer;
         emit!(ConsumerUpdated {
             wat: router.wat,
             consumer_program: router.consumer_program,
@@ -143,6 +183,12 @@ pub mod uscribe_single_val_router {
     pub fn pull(ctx: Context<Pull>) -> Result<()> {
         let consumer = &ctx.accounts.consumer;
         let router = &mut ctx.accounts.router;
+        // An unpointed router copies nothing. This check comes first: the
+        // default pubkey is the system program's address, thus without it a
+        // caller could pass that account and reach the comparison below.
+        if router.consumer == Pubkey::default() {
+            return Ok(());
+        }
         if consumer.key() != router.consumer {
             return Ok(());
         }
@@ -221,9 +267,11 @@ pub struct Router {
     pub val: u128,
     /// The copied timestamp, signed by the validators. Zero means "no value".
     pub age: u64,
-    /// The program that owns the active consumer.
+    /// The program that owns the active consumer. The default pubkey until
+    /// `set_consumer` points this router.
     pub consumer_program: Pubkey,
-    /// The active consumer account.
+    /// The active consumer account. The default pubkey until `set_consumer`
+    /// points this router; while it is unset, `pull` does nothing.
     pub consumer: Pubkey,
     /// The key that made this router. It is part of the PDA seeds. Thus no
     /// other key can take the address.
@@ -304,19 +352,32 @@ pub struct Create<'info> {
     /// address space.
     pub creator: Signer<'info>,
 
-    /// The program that owns the consumer.
-    /// CHECK: must be executable, and must own `consumer`.
-    #[account(executable)]
-    pub consumer_program: UncheckedAccount<'info>,
-    /// The consumer this router points to.
-    /// CHECK: the `owner` constraint checks it.
-    #[account(owner = consumer_program.key())]
-    pub consumer: UncheckedAccount<'info>,
-
     /// Pays the rent. Anyone can mint, thus this key has no constraint.
     #[account(mut)]
     pub payer: Signer<'info>,
     pub system_program: Program<'info, System>,
+}
+
+/// `init_consumer`: the first pointing, by the router's creator.
+#[derive(Accounts)]
+pub struct InitConsumer<'info> {
+    #[account(
+        mut,
+        seeds = [Router::SEED, router.creator.as_ref(), &router.nonce.to_le_bytes()],
+        bump = router.bump
+    )]
+    pub router: Account<'info, Router>,
+
+    /// CHECK: must be executable, and must own `consumer`.
+    #[account(executable)]
+    pub consumer_program: UncheckedAccount<'info>,
+    /// CHECK: validated by the `owner` constraint.
+    #[account(owner = consumer_program.key())]
+    pub consumer: UncheckedAccount<'info>,
+
+    /// CHECK: must be the router's creator.
+    #[account(constraint = creator.key() == router.creator @ RouterError::NotCreator)]
+    pub creator: Signer<'info>,
 }
 
 #[derive(Accounts)]
@@ -378,13 +439,23 @@ pub struct OwnerUpdated {
     pub new_owner: Pubkey,
 }
 
+/// A router was made. It is unpointed until `set_consumer`.
 #[event]
 pub struct Created {
     pub wat: [u8; 32],
     pub name: String,
+    pub router: Pubkey,
+    pub creator: Pubkey,
+    pub nonce: u64,
+}
+
+/// A fresh router was pointed at its first consumer, as part of making an
+/// oracle. A later repoint is `ConsumerUpdated`, which is a governance act.
+#[event]
+pub struct ConsumerInitialized {
+    pub wat: [u8; 32],
     pub consumer_program: Pubkey,
     pub consumer: Pubkey,
-    pub router: Pubkey,
     pub creator: Pubkey,
     pub nonce: u64,
 }
@@ -421,4 +492,8 @@ pub enum RouterError {
     NotConsumerProgram,
     #[msg("Router name is empty or too long")]
     BadName,
+    #[msg("Router already points at a consumer. Use set_consumer to repoint")]
+    AlreadyPointed,
+    #[msg("Caller is not the router's creator")]
+    NotCreator,
 }

@@ -231,6 +231,8 @@ pub struct Consumer {
     pub creator: Pubkey,
     pub nonce: u64,
     pub address: Pubkey,
+    /// Bound at `create`. Every consumer has one.
+    pub router: Pubkey,
 }
 
 pub struct Env {
@@ -618,15 +620,17 @@ impl Env {
         self.send(ix, &[&o])
     }
 
+    /// Finalizes into `consumer`, carrying the router it is bound to.
     pub fn poke_finalize(
         &mut self,
-        store: Pubkey,
+        consumer: &Consumer,
         wat: [u8; 32],
         payload: Vec<u8>,
         proof_uri: String,
     ) -> TxResult {
         let payer = self.payer.insecure_clone();
-        self.poke_finalize_as(store, wat, payload, proof_uri, &payer, None)
+        let router = Some(consumer.router);
+        self.poke_finalize_as(consumer.address, wat, payload, proof_uri, &payer, router)
     }
 
     pub fn poke_close_as(&mut self, wat: [u8; 32], payer: &Keypair) -> TxResult {
@@ -675,14 +679,22 @@ impl Env {
         self.send(ix, &[])
     }
 
-    /// Mints a consumer in the creator's address space at `nonce`.
-    pub fn create_consumer_as(&mut self, creator: &Keypair, name: &str, nonce: u64) -> TxResult {
+    /// Mints a consumer in the creator's address space at `nonce`, bound to
+    /// `router`. The router must exist first.
+    pub fn create_consumer_as(
+        &mut self,
+        creator: &Keypair,
+        name: &str,
+        nonce: u64,
+        router: Pubkey,
+    ) -> TxResult {
         let ix = Instruction {
             program_id: uscribe_single_val_consumer::ID,
             accounts: uscribe_single_val_consumer::accounts::Create {
                 factory: val_factory(),
                 child: consumer_pda(&creator.pubkey(), nonce),
                 creator: creator.pubkey(),
+                router,
                 payer: creator.pubkey(),
                 system_program: system_program::ID,
             }
@@ -697,21 +709,41 @@ impl Env {
         self.send(ix, &[&c])
     }
 
-    /// Mints a consumer as the payer, with the next free nonce.
+    /// A whole oracle as the payer: a router, a consumer bound to it, and the
+    /// router pointed back. This is the only way to get a working oracle.
     pub fn create_consumer(&mut self, name: &str) -> Consumer {
         let payer = self.payer.insecure_clone();
         self.create_consumer_for(&payer, name)
     }
 
     fn create_consumer_for(&mut self, creator: &Keypair, name: &str) -> Consumer {
+        let router = self.create_router(name);
+        let consumer = self.create_consumer_on(creator, name, router);
+        // The first pointing needs no role: the router's creator does it.
+        let payer = self.payer.insecure_clone();
+        self.init_consumer_as(&payer, router, consumer.address)
+            .unwrap();
+        consumer
+    }
+
+    /// A consumer bound to an existing `router`, without pointing the router
+    /// back. Two consumers can share one router this way.
+    pub fn create_consumer_on(
+        &mut self,
+        creator: &Keypair,
+        name: &str,
+        router: Pubkey,
+    ) -> Consumer {
         let nonce = self.next_nonce();
-        self.create_consumer_as(creator, name, nonce).unwrap();
+        self.create_consumer_as(creator, name, nonce, router)
+            .unwrap();
         Consumer {
             name: name.to_string(),
             wat: wat_of(name),
             creator: creator.pubkey(),
             nonce,
             address: consumer_pda(&creator.pubkey(), nonce),
+            router,
         }
     }
 
@@ -726,9 +758,10 @@ impl Env {
         self.fetch(&consumer.address)
     }
 
-    /// Drives `verifier.poke` with a signed message.
+    /// Drives `verifier.poke` with a signed message. Every consumer is bound
+    /// to a router, thus the poke always carries it.
     pub fn poke(&mut self, consumer: &Consumer, age: u64, val: u128) -> TxResult {
-        self.poke_with(consumer, PokeArgs::new(age, val))
+        self.poke_with_router(consumer, age, val, consumer.router)
     }
 
     /// `poke` that also tells `router` to pull.
@@ -805,7 +838,12 @@ impl Env {
             consumer: args.consumer.unwrap_or(consumer.address),
         }
         .to_account_metas(None);
-        finalize_accounts.extend(router_metas(args.router));
+        let router = if args.omit_router {
+            None
+        } else {
+            Some(args.router.unwrap_or(consumer.router))
+        };
+        finalize_accounts.extend(router_metas(router));
         let finalize = Instruction {
             program_id: verifier::ID,
             accounts: finalize_accounts,
@@ -819,25 +857,24 @@ impl Env {
         self.send_ixs(&[cu, open, accumulate, finalize], &[])
     }
 
+    /// `offboard` / `onboard` against the consumer's own bound router.
     pub fn offboard_as(
         &mut self,
         authority: &Keypair,
         consumer: &Consumer,
         onboard: bool,
     ) -> TxResult {
-        self.offboard_with_router(authority, consumer, onboard, None)
+        self.offboard_with_router(authority, consumer, onboard, consumer.router)
     }
 
-    /// `offboard` / `onboard` with the trailing accounts.
-    ///  A retirement must reach the router too.
-    /// `offboard` and `onboard`. The router accounts are optional accounts
-    /// of the context, not trailing accounts.
+    /// `offboard` / `onboard` naming `router` explicitly, so a test can pass
+    /// one the consumer is not bound to.
     pub fn offboard_with_router(
         &mut self,
         authority: &Keypair,
         consumer: &Consumer,
         onboard: bool,
-        router: Option<Pubkey>,
+        router: Pubkey,
     ) -> TxResult {
         let ix = if onboard {
             Instruction {
@@ -857,7 +894,7 @@ impl Env {
                     factory: val_factory(),
                     consumer: consumer.address,
                     authority: authority.pubkey(),
-                    router_program: router.map(|_| uscribe_single_val_router::ID),
+                    router_program: uscribe_single_val_router::ID,
                     router,
                 }
                 .to_account_metas(None),
@@ -912,22 +949,13 @@ impl Env {
         self.send(ix, &[])
     }
 
-    pub fn create_router_as(
-        &mut self,
-        creator: &Keypair,
-        name: &str,
-        consumer_program: Pubkey,
-        consumer: Pubkey,
-        nonce: u64,
-    ) -> TxResult {
+    pub fn create_router_as(&mut self, creator: &Keypair, name: &str, nonce: u64) -> TxResult {
         let ix = Instruction {
             program_id: uscribe_single_val_router::ID,
             accounts: uscribe_single_val_router::accounts::Create {
                 factory: router_factory(),
                 router: router_pda(&creator.pubkey(), nonce),
                 creator: creator.pubkey(),
-                consumer_program,
-                consumer,
                 payer: creator.pubkey(),
                 system_program: system_program::ID,
             }
@@ -942,23 +970,48 @@ impl Env {
         self.send(ix, &[&c])
     }
 
-    /// Mints a router for `consumer`, paid by the payer.
-    pub fn create_router(&mut self, consumer: &Consumer) -> Pubkey {
+    /// Mints an unpointed router, paid by the payer. `set_consumer` points it.
+    pub fn create_router(&mut self, name: &str) -> Pubkey {
         let payer = self.payer.insecure_clone();
-        self.create_router_for(&payer, consumer)
+        self.create_router_for(&payer, name)
     }
 
-    fn create_router_for(&mut self, creator: &Keypair, consumer: &Consumer) -> Pubkey {
+    fn create_router_for(&mut self, creator: &Keypair, name: &str) -> Pubkey {
         let nonce = self.next_nonce();
-        self.create_router_as(
-            creator,
-            &consumer.name,
-            uscribe_single_val_consumer::ID,
-            consumer.address,
-            nonce,
-        )
-        .unwrap();
+        self.create_router_as(creator, name, nonce).unwrap();
         router_pda(&creator.pubkey(), nonce)
+    }
+
+    pub fn init_consumer_ix(
+        &self,
+        router: Pubkey,
+        consumer: Pubkey,
+        creator: Pubkey,
+    ) -> Instruction {
+        Instruction {
+            program_id: uscribe_single_val_router::ID,
+            accounts: uscribe_single_val_router::accounts::InitConsumer {
+                router,
+                consumer_program: uscribe_single_val_consumer::ID,
+                consumer,
+                creator,
+            }
+            .to_account_metas(None),
+            data: uscribe_single_val_router::instruction::InitConsumer {}.data(),
+        }
+    }
+
+    /// The first pointing of a fresh router. Permissionless: the router's
+    /// creator signs, not the factory owner.
+    pub fn init_consumer_as(
+        &mut self,
+        creator: &Keypair,
+        router: Pubkey,
+        consumer: Pubkey,
+    ) -> TxResult {
+        let ix = self.init_consumer_ix(router, consumer, creator.pubkey());
+        let c = creator.insecure_clone();
+        self.send(ix, &[&c])
     }
 
     fn set_consumer_ix(&self, router: Pubkey, consumer: Pubkey, authority: Pubkey) -> Instruction {
@@ -1008,48 +1061,6 @@ impl Env {
         }
     }
 
-    fn init_router_ix(&self, consumer: &Consumer, router: Pubkey, creator: Pubkey) -> Instruction {
-        Instruction {
-            program_id: uscribe_single_val_consumer::ID,
-            accounts: uscribe_single_val_consumer::accounts::InitRouter {
-                consumer: consumer.address,
-                router,
-                creator,
-            }
-            .to_account_metas(None),
-            data: uscribe_single_val_consumer::instruction::InitRouter {}.data(),
-        }
-    }
-
-    pub fn init_router_as(
-        &mut self,
-        creator: &Keypair,
-        consumer: &Consumer,
-        router: Pubkey,
-    ) -> TxResult {
-        let ix = self.init_router_ix(consumer, router, creator.pubkey());
-        let c = creator.insecure_clone();
-        self.send(ix, &[&c])
-    }
-
-    /// Calls as the consumer's creator. No other key can.
-    pub fn init_router(&mut self, consumer: &Consumer, router: Pubkey) -> TxResult {
-        let payer = self.payer.insecure_clone();
-        assert_eq!(
-            consumer.creator,
-            payer.pubkey(),
-            "harness binds as the default creator"
-        );
-        self.init_router_as(&payer, consumer, router)
-    }
-
-    /// Mints a router for `consumer`, then sets it on the consumer.
-    pub fn create_with_router(&mut self, consumer: &Consumer) -> Pubkey {
-        let router = self.create_router(consumer);
-        self.init_router(consumer, router).unwrap();
-        router
-    }
-
     /// A `pull` built by hand, to test the router on its own. The usual path
     /// is a CPI from the consumer during a poke.
     pub fn pull_ix(&self, router: Pubkey, consumer: Pubkey) -> Instruction {
@@ -1089,8 +1100,11 @@ pub struct PokeArgs {
     pub proof_uri: Option<String>,
     pub sigs: Option<Vec<Signature>>,
     pub consumer: Option<Pubkey>,
-    /// Router to push the new value into. `None` pokes unlinked.
+    /// The router the poke carries. `None` means the consumer's own, which
+    /// is what a real poke does: every consumer is bound to one.
     pub router: Option<Pubkey>,
+    /// Sends no router accounts at all, to drive the `RouterMissing` path.
+    pub omit_router: bool,
 }
 
 impl PokeArgs {
