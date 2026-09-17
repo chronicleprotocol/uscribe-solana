@@ -1,6 +1,6 @@
 //! A smoke test against a running validator. It starts the three programs,
 //! mints a consumer and a router, pokes it with a real Chronicle Signed
-//! Message, reads it back, then does an offboard and an onboard.
+//! Message, and reads it back.
 
 use anchor_lang::{InstructionData, ToAccountMetas};
 use anyhow::{bail, Result};
@@ -102,9 +102,9 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     deploy::router(rpc, deployer)?;
     ok("init-verifier, init-consumer and init-router");
 
-    // Step 8. The owner role goes to a key this test can sign with. A real
-    // deployment gives it to the vault above.
-    for program in ["verifier", "consumer", "router"] {
+    // Step 8. The owner roles go to a key this test can sign with. A real
+    // deployment gives them to the vault above. The consumer has no owner.
+    for program in ["verifier", "router"] {
         deploy::set_owner(
             rpc,
             deployer,
@@ -114,7 +114,7 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
             },
         )?;
     }
-    ok("set-owner moved all three roles");
+    ok("set-owner moved both roles");
 
     // Step 10.
     println!();
@@ -126,9 +126,8 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     );
     check!(
         status.verifier_owner == Some(owner.pubkey())
-            && status.consumer_owner == Some(owner.pubkey())
             && status.router_owner == Some(owner.pubkey()),
-        "status reports the new owner for all three programs"
+        "status reports the new owner for both programs"
     );
     check!(
         status.upgrade_authorities.len() == 3
@@ -142,7 +141,6 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     // ══ 2. consumer + router ═════════════════════════════════════════════════════
     println!("\n[2] Creating a consumer and its router…");
     let wat = chain::wat_of(&args.consumer_name);
-    let wat2 = chain::wat_of("BTC/USD");
     // An address lives in the creator's own space. Thus it is known before
     // the call, and no other key can take it.
     let store = chain::val_store(&programs.val, &anyone.pubkey(), 0);
@@ -299,81 +297,8 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
         "the router resolves to the minted consumer"
     );
 
-    // ══ 5. offboard and onboard ═══════════════════════════════════════════════
-    println!("\n[5] Retiring and reviving BTC/USD…");
-    let payload2 = chain::encode_poke_data(age, expected_val);
-    let digest2 = chain::digest_of(&wat2, &payload2, &proof_uri);
-    let sigs2: Vec<_> = validators.iter().map(|v| v.sign(&digest2)).collect();
-
-    // The second consumer has no router. Thus both accounts are `None`.
-    let role_ix = |onboard: bool| {
-        if onboard {
-            Instruction {
-                program_id: programs.val,
-                accounts: uscribe_single_val_consumer::accounts::Onboard {
-                    factory: chain::val_factory(&programs.val),
-                    consumer: store2,
-                    authority: owner.pubkey(),
-                }
-                .to_account_metas(None),
-                data: uscribe_single_val_consumer::instruction::Onboard {}.data(),
-            }
-        } else {
-            Instruction {
-                program_id: programs.val,
-                accounts: uscribe_single_val_consumer::accounts::Offboard {
-                    factory: chain::val_factory(&programs.val),
-                    consumer: store2,
-                    authority: owner.pubkey(),
-                    // store2 shares the router, which points at `store`.
-                    // Thus the pull is a no-op and the mirror is untouched.
-                    router_program: programs.router,
-                    router,
-                }
-                .to_account_metas(None),
-                data: uscribe_single_val_consumer::instruction::Offboard {}.data(),
-            }
-        }
-    };
-
-    rpc.send(&[role_ix(false)], &owner, &[])?;
-    let off: uscribe_single_val_consumer::Consumer = rpc.fetch(&store2)?;
-    check!(
-        off.offboarded && off.val == 0,
-        "the owner retired the consumer: the value is zero and pokes stop"
-    );
-
-    // store2 shares the router, which points at `store`. The poke carries it
-    // all the same, and the pull is a no-op.
-    let poke_second = |sigs: Vec<verifier::crypto::Signature>| {
-        chain::poke(
-            rpc,
-            &programs.verifier,
-            &programs.val,
-            &store2,
-            Some(router),
-            wat2,
-            payload2.clone(),
-            proof_uri.clone(),
-            sigs,
-            deployer,
-        )
-    };
-    check!(
-        poke_second(sigs2.clone()).is_err(),
-        "a poke of a retired consumer is refused"
-    );
-
-    rpc.send(&[role_ix(true)], &owner, &[])?;
-    poke_second(sigs2)?;
-    let back: uscribe_single_val_consumer::Consumer = rpc.fetch(&store2)?;
-    check!(
-        !back.offboarded && back.val == expected_val,
-        "the consumer accepts pokes again"
-    );
-
-    // ══ 6. the router follows ═══════════════════════════════════════════════════════
-    println!("\n[6] Checking that the router follows the consumer…");
+    // ══ 5. the router follows ═══════════════════════════════════════════════════════
+    println!("\n[5] Checking that the router follows the consumer…");
     let mirrored: uscribe_single_val_router::Router = rpc.fetch(&router)?;
     check!(
         mirrored.val == expected_val && mirrored.age == age,

@@ -350,26 +350,6 @@ fn poke_keeps_the_router_in_step() {
     }
 }
 
-/// The offboard accounts are pinned to what `create` bound. A substitute is
-/// refused, thus a retirement cannot be hidden from the router.
-#[test]
-fn offboard_fails_if_the_router_is_substituted() {
-    let mut env = Env::bootstrapped();
-    let consumer = env.create_consumer("ETH/USD");
-    let router = consumer.router;
-    let elsewhere = env.create_router("BTC/USD");
-    let (age, val) = (env.next_age(), 12 * E18);
-    env.poke_with_router(&consumer, age, val, router).unwrap();
-
-    let owner = env.factory_owner.insecure_clone();
-    assert_err(
-        env.offboard_with_router(&owner, &consumer, false, elsewhere),
-        "ConstraintAddress",
-    );
-    assert!(!env.consumer_state(&consumer).offboarded, "nothing changed");
-    assert_eq!(env.router_of(&router).val, val, "the router still holds it");
-}
-
 /// A consumer stays pokeable after the router moves on. The router ignores
 /// its pulls, and its own state moves.
 #[test]
@@ -381,16 +361,28 @@ fn set_consumer_leaves_the_old_consumer_pokeable() {
 
     let (age, val) = (env.next_age(), 20 * E18);
     env.poke_with_router(&consumer, age, val, router).unwrap();
+    let (age_o, val_o) = (env.next_age(), 30 * E18);
+    env.poke(&other, age_o, val_o).unwrap();
 
     // Governance moves the router to the other consumer; `consumer` is still bound.
     let owner = env.factory_owner.insecure_clone();
     env.set_consumer_as(&owner, router, other.address).unwrap();
+    let r = env.router_of(&router);
+    assert_eq!(
+        (r.val, r.age),
+        (val_o, age_o),
+        "the router took the other's value"
+    );
 
     let (age2, val2) = (env.next_age(), 99 * E18);
     env.poke_with_router(&consumer, age2, val2, router).unwrap();
     assert_eq!(env.consumer_state(&consumer).val, val2, "the poke landed");
     let r = env.router_of(&router);
-    assert_eq!((r.val, r.age), (val, age), "the router is untouched");
+    assert_eq!(
+        (r.val, r.age),
+        (val_o, age_o),
+        "the router ignores the old consumer"
+    );
 }
 
 /// Two consumers bound to one router take pokes side by side. The router
@@ -440,18 +432,18 @@ fn two_consumers_poke_in_parallel_and_the_router_switches_on_repoint() {
 }
 
 #[test]
-fn pull_emits_nothing_at_the_same_age() {
+fn pull_emits_nothing_when_nothing_changes() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let router = consumer.router;
     let (age, val) = (env.next_age(), 42 * E18);
     env.poke_with_router(&consumer, age, val, router).unwrap();
 
-    // A second pull reads the same consumer at the same age.
+    // A second pull reads the same consumer: same value, same age.
     let meta = env.pull(router, consumer.address).unwrap();
     assert!(
         events_of::<Pulled>(&meta).is_empty(),
-        "a pull at an unchanged age must make no event"
+        "a pull that changes nothing must make no event"
     );
     let r = env.router_of(&router);
     assert_eq!((r.val, r.age), (val, age), "the value is still correct");
@@ -492,34 +484,7 @@ fn pull_is_permissionless() {
 }
 
 #[test]
-fn offboard_reaches_the_router() {
-    let mut env = Env::bootstrapped();
-    let consumer = env.create_consumer("ETH/USD");
-    let router = consumer.router;
-    let (age, val) = (env.next_age(), 12 * E18);
-    env.poke_with_router(&consumer, age, val, router).unwrap();
-    assert_eq!(env.router_of(&router).val, val);
-
-    let owner = env.factory_owner.insecure_clone();
-    env.offboard_with_router(&owner, &consumer, false, router)
-        .unwrap();
-
-    let r = env.router_of(&router);
-    assert_eq!(r.val, 0, "the router shows the retirement");
-    assert_eq!(r.age, age, "the replay guard stays");
-
-    // The consumer returns to service, and the router follows again.
-    env.offboard_with_router(&owner, &consumer, true, router)
-        .unwrap();
-    let fresh = env.next_age();
-    env.poke_with_router(&consumer, fresh, 14 * E18, router)
-        .unwrap();
-    let r = env.router_of(&router);
-    assert_eq!((r.val, r.age), (14 * E18, fresh));
-}
-
-#[test]
-fn set_consumer_keeps_the_last_value() {
+fn set_consumer_pulls_the_new_consumer() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let router = consumer.router;
@@ -529,20 +494,21 @@ fn set_consumer_keeps_the_last_value() {
 
     let (age, val) = (env.next_age(), 20 * E18);
     env.poke_with_router(&consumer, age, val, router).unwrap();
+    // The successor is poked while the router still points elsewhere.
+    let (age2, val2) = (env.next_age(), 21 * E18);
+    env.poke_with_router(&consumer2, age2, val2, router)
+        .unwrap();
+    assert_eq!(env.router_of(&router).val, val, "not yet");
 
     let owner = env.factory_owner.insecure_clone();
-    env.set_consumer_as(&owner, router, consumer2.address)
+    let meta = env
+        .set_consumer_as(&owner, router, consumer2.address)
         .unwrap();
     let r = env.router_of(&router);
-    assert_eq!((r.val, r.age), (val, age), "no gap across the switchover");
     assert_eq!(r.consumer, consumer2.address);
-
-    // The new consumer is poked at a *lower* age than the old one held; an
-    // unguarded push adopts it rather than wedging the router forever.
-    env.poke_with_router(&consumer2, age - 1, 21 * E18, router)
-        .unwrap();
-    let r = env.router_of(&router);
-    assert_eq!((r.val, r.age), (21 * E18, age - 1));
+    assert_eq!((r.val, r.age), (val2, age2), "the router follows at once");
+    let ev: Pulled = event_of(&meta);
+    assert_eq!((ev.val, ev.age), (val2, age2));
 
     // The old consumer is superseded. Its pokes still land, and the router
     // ignores them.
@@ -550,7 +516,24 @@ fn set_consumer_keeps_the_last_value() {
     env.poke_with_router(&consumer, later, 22 * E18, router)
         .unwrap();
     assert_eq!(env.consumer_state(&consumer).val, 22 * E18);
-    assert_eq!(env.router_of(&router).val, 21 * E18);
+    assert_eq!(env.router_of(&router).val, val2);
+}
+
+/// A repoint to a consumer with no value leaves the router with none. The
+/// mirror is honest, and a reader sees `NoValue` rather than a stale price.
+#[test]
+fn set_consumer_to_an_unpoked_consumer_shows_no_value() {
+    let mut env = Env::bootstrapped();
+    let consumer = env.create_consumer("ETH/USD");
+    let router = consumer.router;
+    let (age, val) = (env.next_age(), 20 * E18);
+    env.poke_with_router(&consumer, age, val, router).unwrap();
+
+    let fresh = env.create_consumer("ETH/USD-v2");
+    let owner = env.factory_owner.insecure_clone();
+    env.set_consumer_as(&owner, router, fresh.address).unwrap();
+    let r = env.router_of(&router);
+    assert_eq!((r.val, r.age), (0, 0));
 }
 
 //------------------------------------------------------------------------------

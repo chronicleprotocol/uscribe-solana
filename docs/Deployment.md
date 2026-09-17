@@ -157,7 +157,7 @@ cargo xtask init-router
 ```bash
 export GOV_VAULT=<VAULT_ADDRESS>   # from step 3
 
-for PROGRAM in verifier consumer router; do
+for PROGRAM in verifier router; do
   cargo xtask set-owner --program "$PROGRAM" --new-owner "$GOV_VAULT"
 done
 ```
