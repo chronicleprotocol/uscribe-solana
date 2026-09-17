@@ -29,11 +29,7 @@ use solana_program::pubkey;
 use solana_program::pubkey::Pubkey;
 
 /// The router program.
-pub const VAL_CONSUMER_ROUTER_ID: Pubkey = pubkey!("3pjNHmz4ZuxVAU51K5EFy3g2Mb4M5XbxCMdATg7akTrS");
-
-/// The first seed of a router PDA. The whole derivation is
-/// `[ROUTER_SEED, creator, nonce.to_le_bytes(), bump]`.
-const ROUTER_SEED: &[u8] = b"router";
+pub const VAL_CONSUMER_ROUTER_ID: Pubkey = pubkey!("4rwYTjb2pjZdGYrsHseCXhBLGHr7MyPRxi6pgyqefkqi");
 
 /// Anchor discriminator of the `Router` account:
 /// `sha256("account:Router")[..8]`.
@@ -84,7 +80,9 @@ pub enum ReadError {
     InvalidOwner,
     /// The router account is too short, or has the wrong discriminator.
     InvalidRoute,
-    /// The account is not a router PDA.
+    /// Not produced any more. `read` used to derive the router PDA from the
+    /// account's own fields and compare. The number stays, thus the ones
+    /// after it do not move.
     WrongRoute,
     /// The account is too small for the val/age prefix.
     NotValAgeStore,
@@ -102,6 +100,10 @@ impl From<ReadError> for ProgramError {
 
 /// Reads `(val, age)` from a router. No CPI is necessary.
 ///
+/// It checks that the router program owns the account and that the account
+/// is a `Router`. Which router to read is the caller's choice: give the
+/// address of the feed you mean, as you would any other oracle account.
+///
 /// It fails with [`ReadError::NoValue`] while the router holds no value. Apply
 /// your own staleness limit to `age`.
 pub fn read(router: &AccountInfo) -> Result<ValueAge, ReadError> {
@@ -109,19 +111,6 @@ pub fn read(router: &AccountInfo) -> Result<ValueAge, ReadError> {
         .try_borrow_data()
         .map_err(|_| ReadError::AccountBorrowFailed)?;
     let r = parse::router(&data, router.owner)?;
-    let expected = Pubkey::create_program_address(
-        &[
-            ROUTER_SEED,
-            r.creator.as_ref(),
-            &r.nonce.to_le_bytes(),
-            &[r.bump],
-        ],
-        &VAL_CONSUMER_ROUTER_ID,
-    )
-    .map_err(|_| ReadError::WrongRoute)?;
-    if router.key != &expected {
-        return Err(ReadError::WrongRoute);
-    }
     if r.age == 0 {
         return Err(ReadError::NoValue);
     }
@@ -261,6 +250,10 @@ mod tests {
         }
     }
 
+    /// The first seed of a router PDA. The whole derivation is
+    /// `["router", creator, nonce.to_le_bytes(), bump]`.
+    const ROUTER_SEED: &[u8] = b"router";
+
     /// Builds a router account the way the program writes it, at its own PDA.
     fn router_account(val: u128, age: u64) -> (Pubkey, Vec<u8>) {
         let creator = Pubkey::new_unique();
@@ -318,25 +311,6 @@ mod tests {
         let other = Pubkey::new_unique();
         let info = AccountInfo::new(&key, false, false, &mut lamports, &mut data, &other, false);
         assert_eq!(read(&info), Err(ReadError::InvalidOwner));
-    }
-
-    /// The bytes can be correct while the address is not the PDA of the seeds
-    /// inside them. `read` refuses that account.
-    #[test]
-    fn read_rejects_an_address_that_is_not_the_pda() {
-        let (_, mut data) = router_account(1, 2);
-        let wrong = Pubkey::new_unique();
-        let mut lamports = 1u64;
-        let info = AccountInfo::new(
-            &wrong,
-            false,
-            false,
-            &mut lamports,
-            &mut data,
-            &VAL_CONSUMER_ROUTER_ID,
-            false,
-        );
-        assert_eq!(read(&info), Err(ReadError::WrongRoute));
     }
 
     /// A router with no value gives `NoValue`, not a zero price.
