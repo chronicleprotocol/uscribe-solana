@@ -13,15 +13,8 @@
 //! `val` is 18-decimal fixed point. `age` is the unix time of the value. The
 //! validators signed it.
 //!
-//! ## Which read
-//!
-//! | function         | accounts                | cost    | who validates      |
-//! |------------------|-------------------------|---------|--------------------|
-//! | [`read`]         | router                  | no CPI  | this crate         |
-//! | [`read_via_cpi`] | router + router program | one CPI | the router program |
-//!
-//! Use [`read`]. The CPI form is for a caller that prefers a CPI to a parse
-//! of the account.
+//! [`read`] parses the router account. It makes no CPI, and it needs no
+//! account but the router.
 //!
 //! ## Licence
 //!
@@ -31,8 +24,6 @@
 #![deny(missing_docs)]
 
 use solana_program::account_info::AccountInfo;
-use solana_program::instruction::{AccountMeta, Instruction};
-use solana_program::program::{get_return_data, invoke};
 use solana_program::program_error::ProgramError;
 use solana_program::pubkey;
 use solana_program::pubkey::Pubkey;
@@ -47,10 +38,6 @@ const ROUTER_SEED: &[u8] = b"router";
 /// Anchor discriminator of the `Router` account:
 /// `sha256("account:Router")[..8]`.
 const ROUTER_DISCRIMINATOR: [u8; 8] = [94, 226, 217, 169, 186, 4, 198, 7];
-
-/// Anchor discriminator of `read_with_age`:
-/// `sha256("global:read_with_age")[..8]`.
-const READ_WITH_AGE_DISCRIMINATOR: [u8; 8] = [9, 4, 74, 254, 89, 241, 83, 38];
 
 /// The val/age ABI. A router and a consumer both start with `wat ++ val ++
 /// age` after the 8-byte discriminator. Thus one parser reads both, and a
@@ -105,12 +92,6 @@ pub enum ReadError {
     NoValue,
     /// The account data is not available.
     AccountBorrowFailed,
-    /// The given program account is not the router.
-    WrongProgram,
-    /// The router CPI failed.
-    CpiFailed,
-    /// The router CPI returned no data, or bad data.
-    BadReturnData,
 }
 
 impl From<ReadError> for ProgramError {
@@ -148,29 +129,6 @@ pub fn read(router: &AccountInfo) -> Result<ValueAge, ReadError> {
         val: r.val,
         age: r.age,
     })
-}
-
-/// Reads `(val, age)` with a CPI to `read_with_age`. The answer is the same
-/// as [`read`], but the router does the checks.
-pub fn read_via_cpi<'info>(
-    router_program: &AccountInfo<'info>,
-    router: &AccountInfo<'info>,
-) -> Result<ValueAge, ReadError> {
-    if router_program.key != &VAL_CONSUMER_ROUTER_ID {
-        return Err(ReadError::WrongProgram);
-    }
-    let ix = Instruction {
-        program_id: VAL_CONSUMER_ROUTER_ID,
-        accounts: vec![AccountMeta::new_readonly(*router.key, false)],
-        data: READ_WITH_AGE_DISCRIMINATOR.to_vec(),
-    };
-    invoke(&ix, &[router.clone(), router_program.clone()]).map_err(|_| ReadError::CpiFailed)?;
-
-    let (pid, data) = get_return_data().ok_or(ReadError::BadReturnData)?;
-    if pid != VAL_CONSUMER_ROUTER_ID {
-        return Err(ReadError::BadReturnData);
-    }
-    parse::value_age(&data)
 }
 
 /// Parsers for a caller that has the raw account bytes: an RPC client, an
@@ -272,18 +230,6 @@ pub mod parse {
             return Err(ReadError::NotValAgeStore);
         }
         Ok(data[WAT_OFFSET..VAL_OFFSET].try_into().unwrap())
-    }
-
-    /// Parses the return data of a `read_with_age` CPI. Borsh writes it as
-    /// `val u128 LE ++ age u64 LE`.
-    pub fn value_age(data: &[u8]) -> Result<ValueAge, ReadError> {
-        if data.len() < 24 {
-            return Err(ReadError::BadReturnData);
-        }
-        Ok(ValueAge {
-            val: u128::from_le_bytes(data[..16].try_into().unwrap()),
-            age: u64::from_le_bytes(data[16..24].try_into().unwrap()),
-        })
     }
 }
 
@@ -410,37 +356,6 @@ mod tests {
         assert_eq!(read(&info), Err(ReadError::NoValue));
     }
 
-    /// `read_via_cpi` checks the program account before it makes the CPI.
-    #[test]
-    fn read_via_cpi_rejects_a_program_that_is_not_the_router() {
-        let not_router = Pubkey::new_unique();
-        let key = Pubkey::new_unique();
-        let (mut l1, mut l2) = (1u64, 1u64);
-        let (mut d1, mut d2) = (vec![], vec![]);
-        let program = AccountInfo::new(
-            &not_router,
-            false,
-            false,
-            &mut l1,
-            &mut d1,
-            &not_router,
-            true,
-        );
-        let router = AccountInfo::new(
-            &key,
-            false,
-            false,
-            &mut l2,
-            &mut d2,
-            &VAL_CONSUMER_ROUTER_ID,
-            false,
-        );
-        assert_eq!(
-            read_via_cpi(&program, &router),
-            Err(ReadError::WrongProgram)
-        );
-    }
-
     #[test]
     fn router_discriminator_matches() {
         assert_eq!(
@@ -467,26 +382,6 @@ mod tests {
     #[test]
     fn decimals_match_the_router() {
         assert_eq!(uscribe_single_val_router::Router::DECIMALS, VAL_DECIMALS);
-    }
-
-    #[test]
-    fn read_with_age_discriminator_matches() {
-        assert_eq!(
-            uscribe_single_val_router::instruction::ReadWithAge::DISCRIMINATOR,
-            READ_WITH_AGE_DISCRIMINATOR
-        );
-    }
-
-    #[test]
-    fn value_age_return_encoding_matches() {
-        let expected = uscribe_single_val_router::ValueAge {
-            val: 42u128 << 90,
-            age: 1_784_620_000,
-        };
-        let data = borsh::to_vec(&expected).unwrap();
-        let parsed = parse::value_age(&data).unwrap();
-        assert_eq!(parsed.val, expected.val);
-        assert_eq!(parsed.age, expected.age);
     }
 
     #[test]
@@ -629,12 +524,11 @@ mod proptests {
         /// Arbitrary bytes from an arbitrary account must never panic the
         /// parsers. They give a value or a `ReadError`.
         #[test]
-        fn parsers_never_panic(data in prop::collection::vec(any::<u8>(), 0..200), which in 0..4u8) {
+        fn parsers_never_panic(data in prop::collection::vec(any::<u8>(), 0..200), which in 0..3u8) {
             let owner = Pubkey::new_unique();
             match which {
                 0 => { let _ = parse::router(&data, &owner); }
                 1 => { let _ = parse::store(&data, &owner, &owner); }
-                2 => { let _ = parse::value_age(&data); }
                 _ => { let _ = parse::wat(&data); }
             }
         }
@@ -716,19 +610,6 @@ mod proptests {
             let mut bad = data;
             bad[..8].copy_from_slice(&disc);
             prop_assert_eq!(parse::router(&bad, &VAL_CONSUMER_ROUTER_ID), Err(ReadError::InvalidRoute));
-        }
-
-        /// `ValueAge` return data survives the CPI encoding at any value.
-        #[test]
-        fn value_age_return_data_round_trips(val: u128, age: u64) {
-            let encoded = borsh::to_vec(&uscribe_single_val_router::ValueAge { val, age }).unwrap();
-            prop_assert_eq!(parse::value_age(&encoded).unwrap(), ValueAge { val, age });
-        }
-
-        /// Truncated return data errors instead of reading past the end.
-        #[test]
-        fn short_return_data_is_refused(len in 0usize..24) {
-            prop_assert_eq!(parse::value_age(&vec![0u8; len]), Err(ReadError::BadReturnData));
         }
     }
 }
