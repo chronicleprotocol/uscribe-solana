@@ -9,11 +9,11 @@ declare_id!("4rwYTjb2pjZdGYrsHseCXhBLGHr7MyPRxi6pgyqefkqi");
 /// The largest acceptable router name, in bytes.
 pub const MAX_LEN_NAME: usize = 128;
 
-/// The val/age ABI. A consumer account starts with the 8-byte discriminator,
-/// then `wat`, then `val`, then `age`. The router reads the last two here.
+/// The single_val ABI. A consumer account starts with the 8-byte discriminator,
+/// then `wat`, then `val`, then `age`. The router reads the last two.
 const VAL_OFFSET: usize = 40;
 const AGE_OFFSET: usize = 56;
-const VAL_AGE_END: usize = 64;
+const PREFIX_END: usize = 64;
 
 /// # single_val Router
 ///
@@ -36,7 +36,7 @@ const VAL_AGE_END: usize = 64;
 pub mod uscribe_single_val_router {
     use super::*;
 
-    //------------------------------------------------------------------------------
+    //--------------------------------------------------------------------------
     // Init
 
     /// Starts the factory.
@@ -53,7 +53,7 @@ pub mod uscribe_single_val_router {
         Ok(())
     }
 
-    //------------------------------------------------------------------------------
+    //--------------------------------------------------------------------------
     // Role Management
 
     /// Gives the owner role to `new_owner`.
@@ -75,38 +75,37 @@ pub mod uscribe_single_val_router {
         Ok(())
     }
 
-    //------------------------------------------------------------------------------
+    //--------------------------------------------------------------------------
     // Router Management
 
     /// Makes a router at `["router", creator, nonce]`. A creator can make many
     /// routers for the same `wat`.
     ///
-    /// The router starts unpointed: it names no consumer, and `pull` does
-    /// nothing until `set_consumer` points it. A consumer names this router
-    /// when it is made, thus the router must exist first.
+    /// The router starts without pointing to any consumer, and `pull` does
+    /// nothing until `set_consumer` points it.
     ///
-    /// Permissionless, but the creator must sign. The seeds hold the
-    /// creator. Thus no other key can take the address, and no shared counter
-    /// puts mints in sequence.
+    /// Permissionless, but the creator must sign. The seeds hold the creator.
     ///
-    /// `name`: The name, for example `ETH/USD`. 128 bytes at most.
+    /// `name`: The router's name. 128 bytes at most.
     /// `nonce`: The creator's salt.
     pub fn create(ctx: Context<Create>, name: String, nonce: u64) -> Result<()> {
         require!(
             !name.is_empty() && name.len() <= MAX_LEN_NAME,
             RouterError::BadName
         );
+
         let wat = keccak::hash(name.as_bytes()).to_bytes();
         let creator = ctx.accounts.creator.key();
+
         let router = &mut ctx.accounts.router;
-        router.creator = creator;
-        router.nonce = nonce;
         router.wat = wat;
-        router.decimals = Router::DECIMALS;
-        router.name = name.clone();
         router.consumer_program = Pubkey::default();
         router.consumer = Pubkey::default();
+        router.creator = creator;
+        router.nonce = nonce;
+        router.decimals = Router::DECIMALS;
         router.bump = ctx.bumps.router;
+        router.name = name.clone();
         emit!(Created {
             wat,
             name,
@@ -120,15 +119,14 @@ pub mod uscribe_single_val_router {
     /// Points a fresh router at its first consumer.
     ///
     /// Only callable once, while the router points at nothing, and only by
-    /// the router's creator. Thus making an oracle stays permissionless: the
-    /// router, the consumer and this call go in one transaction. Pointing a
-    /// live router somewhere else is `set_consumer`, which is the owner's.
+    /// the router's creator.
     pub fn init_consumer(ctx: Context<InitConsumer>) -> Result<()> {
         let router = &mut ctx.accounts.router;
         require!(
             router.consumer == Pubkey::default(),
             RouterError::AlreadyPointed
         );
+
         router.consumer_program = ctx.accounts.consumer_program.key();
         router.consumer = ctx.accounts.consumer.key();
         emit!(ConsumerInitialized {
@@ -167,17 +165,17 @@ pub mod uscribe_single_val_router {
             creator: router.creator,
             nonce: router.nonce,
         });
-        mirror(router, &ctx.accounts.consumer)
+        pull_from_consumer(router, &ctx.accounts.consumer)
     }
 
-    //------------------------------------------------------------------------------
-    // Mirror
+    //--------------------------------------------------------------------------
+    // Pull
 
     /// Copies the consumer's value into the router, if the router points to
     /// that consumer.
     ///
-    /// The router reads the consumer account. The val/age ABI puts `val` and
-    /// `age` at known offsets. Thus no CPI is necessary.
+    /// The router reads the consumer account. The `(val, age)` ABI puts `val`
+    /// and `age` at known offsets. Thus no CPI is necessary.
     ///
     /// Permissionless, this is necessary to allow for consumer rotation.
     ///
@@ -185,25 +183,32 @@ pub mod uscribe_single_val_router {
     pub fn pull(ctx: Context<Pull>) -> Result<()> {
         let consumer = &ctx.accounts.consumer;
         let router = &mut ctx.accounts.router;
-        // An unpointed router copies nothing. This check comes first: the
+
+        // NO-OP if consumer not set.
+        //
+        // An unpointed router copies nothing. This check must come first as the
         // default pubkey is the system program's address, thus without it a
         // caller could pass that account and reach the comparison below.
         if router.consumer == Pubkey::default() {
             return Ok(());
         }
+
+        // NO-OP if consumer does not match.
+        //
         // Important that this doesn't error to allow a new consumer
         // try and call pull on a router that hasn't migrated to it yet.
         if consumer.key() != router.consumer {
             return Ok(());
         }
-        mirror(router, consumer)
+
+        pull_from_consumer(router, consumer)
     }
 
-    //------------------------------------------------------------------------------
+    //--------------------------------------------------------------------------
     // Read Interface
 
     /// Returns `(val, age)` as return data, for a caller that prefers a CPI
-    /// to a parse of the account.
+    /// to parsing the account.
     pub fn read_with_age(ctx: Context<ReadWithAge>) -> Result<()> {
         let router = &ctx.accounts.router;
         require!(router.age != 0, RouterError::NoValue);
@@ -218,26 +223,27 @@ pub mod uscribe_single_val_router {
     }
 }
 
-/// Copies `consumer`'s `(val, age)` into `router`. The consumer program must
-/// own the account, and it must hold the val/age prefix. An event occurs only
-/// when the value or the age changes. A retirement zeroes the value and keeps
-/// the age, thus the value is part of the test.
-fn mirror(router: &mut Account<Router>, consumer: &AccountInfo) -> Result<()> {
+/// Pulls `consumer`'s `(val, age)` into `router`. The consumer program must
+/// own the account, and the account must be long enough to hold the single_val
+/// prefix.
+fn pull_from_consumer(router: &mut Account<Router>, consumer: &AccountInfo) -> Result<()> {
     require_keys_eq!(
         *consumer.owner,
         router.consumer_program,
         RouterError::NotConsumerProgram
     );
+
     let data = consumer.try_borrow_data()?;
-    require!(data.len() >= VAL_AGE_END, RouterError::NotValAgeConsumer);
+    require!(data.len() >= PREFIX_END, RouterError::NotSingleValConsumer);
+
     let val = u128::from_le_bytes(data[VAL_OFFSET..AGE_OFFSET].try_into().unwrap());
-    let age = u64::from_le_bytes(data[AGE_OFFSET..VAL_AGE_END].try_into().unwrap());
+    let age = u64::from_le_bytes(data[AGE_OFFSET..PREFIX_END].try_into().unwrap());
     drop(data);
 
-    let moved = age != router.age || val != router.val;
-    router.val = val;
-    router.age = age;
-    if moved {
+    let updated = age != router.age || val != router.val;
+    if updated {
+        router.val = val;
+        router.age = age;
         emit!(Pulled {
             wat: router.wat,
             creator: router.creator,
@@ -495,8 +501,8 @@ pub enum RouterError {
     NotOwner,
     #[msg("Router holds no value")]
     NoValue,
-    #[msg("Account is too small to hold a val/age prefix")]
-    NotValAgeConsumer,
+    #[msg("Account does not hold a single_val payload")]
+    NotSingleValConsumer,
     #[msg("The consumer the router points to is not owned by its consumer program")]
     NotConsumerProgram,
     #[msg("Router name is empty or too long")]

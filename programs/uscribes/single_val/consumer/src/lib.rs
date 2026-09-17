@@ -20,6 +20,13 @@ pub const MAX_LEN_NAME: usize = 128;
 /// The largest acceptable proof URI, in bytes.
 pub const MAX_LEN_PROOF_URI: usize = 256;
 
+/// The poke payload: `abi.encode(PokeData { uint48 age, uint128 val })`, two
+/// 32-byte words with the padding on the left.
+const LEN_POKE_PAYLOAD: usize = 64;
+const AGE_PAD_END: usize = 26;
+const AGE_END: usize = 32;
+const VAL_PAD_END: usize = 48;
+
 /// Tells the router to pull. The router copies from this consumer only if it
 /// points to it. If not, the call is a no-op. Thus a poke lands whether or
 /// not the router points back.
@@ -58,7 +65,7 @@ fn cpi_pull<'info>(
 pub mod uscribe_single_val_consumer {
     use super::*;
 
-    //------------------------------------------------------------------------------
+    //--------------------------------------------------------------------------
     // Init
 
     /// Starts the factory and binds it to a verifier and a router program.
@@ -73,19 +80,23 @@ pub mod uscribe_single_val_consumer {
         Ok(())
     }
 
+    //--------------------------------------------------------------------------
+    // Consumer Management
+
     /// Makes a consumer at `["consumer", creator, nonce]`, where
     /// `wat = keccak256(name)`, bound to `router` for life.
     ///
     /// Permissionless, but the creator must sign. The seeds hold the
     /// creator and a salt provided by the creator.
     ///
-    /// `name`: The consumer name. 128 bytes at most.
+    /// `name`: The consumer's name. 128 bytes at most.
     /// `nonce`: The creator's salt.
     pub fn create(ctx: Context<Create>, name: String, nonce: u64) -> Result<()> {
         require!(
             !name.is_empty() && name.len() <= MAX_LEN_NAME,
             ConsumerError::BadName
         );
+
         let wat = keccak::hash(name.as_bytes()).to_bytes();
         let verifier_program = ctx.accounts.factory.verifier_program;
         let verifier_config = ctx.accounts.factory.verifier_config;
@@ -95,18 +106,16 @@ pub mod uscribe_single_val_consumer {
 
         let child = &mut ctx.accounts.child;
         child.wat = wat;
-        child.name = name.clone();
         child.verifier_program = verifier_program;
         child.verifier_config = verifier_config;
         child.router_program = router_program;
         child.router = router;
         child.creator = creator;
         child.nonce = nonce;
-        child.bump = ctx.bumps.child;
         child.decimals = Consumer::DECIMALS;
+        child.bump = ctx.bumps.child;
+        child.name = name.clone();
         child.proof_uri = String::new();
-        let child = ctx.accounts.child.key();
-
         emit!(Created {
             wat,
             name,
@@ -114,14 +123,14 @@ pub mod uscribe_single_val_consumer {
             verifier_program,
             verifier_config,
             router,
-            child,
+            child: child.key(),
             creator,
             nonce,
         });
         Ok(())
     }
 
-    //------------------------------------------------------------------------------
+    //--------------------------------------------------------------------------
     // Poke
 
     /// Takes a poke that the verifier checked.
@@ -147,21 +156,27 @@ pub mod uscribe_single_val_consumer {
             payload,
             proof_uri,
         } = args;
-        require!(payload.len() == 64, ConsumerError::BadPayload);
+        require!(payload.len() == LEN_POKE_PAYLOAD, ConsumerError::BadPayload);
         require!(
             proof_uri.len() <= MAX_LEN_PROOF_URI,
             ConsumerError::ProofUriTooLong
         );
 
         // Word 0: uint48 age. The padding must be zero, as abi.decode needs.
-        require!(payload[..26] == [0u8; 26], ConsumerError::BadPayload);
+        require!(
+            payload[..AGE_PAD_END] == [0u8; AGE_PAD_END],
+            ConsumerError::BadPayload
+        );
         let mut age_be = [0u8; 8];
-        age_be[2..].copy_from_slice(&payload[26..32]);
+        age_be[2..].copy_from_slice(&payload[AGE_PAD_END..AGE_END]);
         let age = u64::from_be_bytes(age_be);
 
         // Word 1: uint128 val.
-        require!(payload[32..48] == [0u8; 16], ConsumerError::BadPayload);
-        let val = u128::from_be_bytes(payload[48..].try_into().unwrap());
+        require!(
+            payload[AGE_END..VAL_PAD_END] == [0u8; VAL_PAD_END - AGE_END],
+            ConsumerError::BadPayload
+        );
+        let val = u128::from_be_bytes(payload[VAL_PAD_END..].try_into().unwrap());
 
         let consumer = &mut ctx.accounts.consumer;
 
@@ -180,13 +195,7 @@ pub mod uscribe_single_val_consumer {
             proof_uri
         });
 
-        // Tell the router to pull the new value. A reader then needs only the
-        // router account. Every consumer is bound to a router at `create`,
-        // thus this is unconditional.
-        //
-        // Solana needs the name of each account before execution. Thus the
-        // poker gives both accounts. The poker does not choose them: both
-        // must agree with what `create` bound.
+        // Tell the router to pull the new value.
         let [given_program, router, ..] = ctx.remaining_accounts else {
             return err!(ConsumerError::RouterMissing);
         };
@@ -210,7 +219,7 @@ pub mod uscribe_single_val_consumer {
         )
     }
 
-    //------------------------------------------------------------------------------
+    //--------------------------------------------------------------------------
     // Read Interface
 
     /// Returns the consumer identifier, `keccak256(name)`.
@@ -286,10 +295,12 @@ pub struct Consumer {
     pub verifier_config: Pubkey,
     /// Copied from the factory: the router program.
     pub router_program: Pubkey,
+    /// The creator of the PDA.
+    pub creator: Pubkey,
     /// Bound at `create` and never changed. Each poke tells this router to
     /// pull.
     pub router: Pubkey,
-    pub creator: Pubkey,
+    /// The creator's nonce for the PDA.
     pub nonce: u64,
     /// The decimal places of `val`. Always [`Self::DECIMALS`].
     pub decimals: u8,
