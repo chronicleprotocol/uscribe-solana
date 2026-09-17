@@ -342,7 +342,7 @@ pub struct Pull<'info> {
     pub consumer: UncheckedAccount<'info>,
 }
 
-/// One account. The val-reader SDK builds this instruction by hand. Thus the
+/// One account. The single_val SDK builds this instruction by hand. Thus the
 /// shape is an ABI.
 #[derive(Accounts)]
 pub struct ReadWithAge<'info> {

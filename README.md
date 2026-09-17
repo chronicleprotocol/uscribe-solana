@@ -40,9 +40,9 @@ The SDK provides two methods for reading from a `router`:
 - Non CPI: reads the `router` account's current payload directly.
 - CPI: calls the `router`'s read function.
 
-See [sdk/val-reader/Integration.md](sdk/val-reader/Integration.md) for docs on SDK usage.
+See [sdk/single_val/Integration.md](sdk/single_val/Integration.md) for docs on SDK usage.
 
-The SDK is [MIT](sdk/val-reader/LICENSE), so a program that reads a Chronicle
+The SDK is [MIT](sdk/single_val/LICENSE), so a program that reads a Chronicle
 `uScribe` oracle carries no licence obligation from it. The programs in this repo
 are [BUSL 1.1](LICENSE).
 

@@ -23,7 +23,7 @@ Add the SDK:
 
 ```toml
 [dependencies]
-uscribe-val-reader = { git = "https://github.com/chronicleprotocol/uscribe-solana" }
+uscribe-single-val-sdk = { git = "https://github.com/chronicleprotocol/uscribe-solana" }
 ```
 
 Then read the router account. The example below is Anchor, but the SDK needs
@@ -31,7 +31,7 @@ only `solana-program`:
 
 ```rust
 use anchor_lang::prelude::*;
-use uscribe_val_reader::{read, ValueAge};
+use uscribe_single_val_sdk::{read, ValueAge};
 
 /// The largest age this program accepts. Set it from the heartbeat of the
 /// pair, with room for a late poke.
