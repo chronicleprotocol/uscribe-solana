@@ -7484,6 +7484,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "uscribe-single-val-sdk"
+version = "0.1.0"
+dependencies = [
+ "anchor-lang",
+ "borsh",
+ "proptest",
+ "solana-program",
+ "uscribe-single-val-consumer",
+ "uscribe_single_val_router",
+]
+
+[[package]]
 name = "uscribe-tests"
 version = "0.1.0"
 dependencies = [
@@ -7504,18 +7516,6 @@ dependencies = [
  "uscribe-single-val-consumer",
  "uscribe_single_val_router",
  "verifier",
-]
-
-[[package]]
-name = "uscribe-val-reader"
-version = "0.1.0"
-dependencies = [
- "anchor-lang",
- "borsh",
- "proptest",
- "solana-program",
- "uscribe-single-val-consumer",
- "uscribe_single_val_router",
 ]
 
 [[package]]
@@ -8032,7 +8032,7 @@ dependencies = [
  "solana-sdk-ids 3.1.0",
  "toml 0.8.23",
  "uscribe-single-val-consumer",
- "uscribe-val-reader",
+ "uscribe-single-val-sdk",
  "uscribe_single_val_router",
  "verifier",
 ]

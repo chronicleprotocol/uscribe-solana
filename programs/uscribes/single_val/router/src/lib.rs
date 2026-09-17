@@ -6,20 +6,22 @@ use solana_program::program::set_return_data;
 
 declare_id!("3pjNHmz4ZuxVAU51K5EFy3g2Mb4M5XbxCMdATg7akTrS");
 
-/// # Single-val router
+/// # single_val Router
 ///
-/// A router is a stable address for one price. It holds a pointer to a
-/// consumer, and a copy of that consumer's value. A reader needs the router
-/// account and nothing else.
+/// Router implementation for `(val, age)` payloads.
 ///
-/// `create` makes a router at `["router", creator, nonce]`. A router does not
-/// have to hold the same `wat` as the consumer it points to.
+/// The router holds a pointer to a consumer from which it pulls its payload.
+/// Readers only need the router's account to integrate uScribe oracles.
+///
+/// Note that a router does not have to hold the same `wat` as the consumer it
+/// points to.
 ///
 /// Roles:
 ///     - `owner` - points a live router at a different consumer.
 ///
-/// author Chronicle Labs, Inc
-/// security-contact security@chroniclelabs.org
+/// ---
+///
+/// Chronicle Labs, Inc. · Security contact: <security@chroniclelabs.org>
 #[program]
 pub mod uscribe_single_val_router {
     use super::*;
@@ -340,7 +342,7 @@ pub struct Pull<'info> {
     pub consumer: UncheckedAccount<'info>,
 }
 
-/// One account. The val-reader SDK builds this instruction by hand. Thus the
+/// One account. The single_val SDK builds this instruction by hand. Thus the
 /// shape is an ABI.
 #[derive(Accounts)]
 pub struct ReadWithAge<'info> {

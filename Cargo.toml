@@ -6,7 +6,7 @@ members = [
     "crates/consumer-interface",
     "crates/tests",
     "crates/tests/forwarder",
-    "sdk/val-reader",
+    "sdk/single_val",
     "xtask",
 ]
 resolver = "2"

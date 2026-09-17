@@ -11,10 +11,10 @@ use crypto::{chronicle_signed_message, recover_evm_address, CryptoError, Signatu
 
 declare_id!("9cUeXZZtPicgqMUBmhcBF24FKnmzZ8Ai8K5nkMNBNGNR");
 
-/// # uScribe verifier
+/// # uScribe Verifier
 ///
-/// The on-chain verifier for the uScribe oracle. Its message digests agree
-/// byte for byte with the EVM version.
+/// The onchain verifier for uScribe oracles. Its message digests agree byte for
+/// byte with the EVM version.
 ///
 /// [`VerifierConfig`] is a singleton at the PDA `[b"verifier"]`. It holds the
 /// validator registry, the signature threshold `bar`, and the owner.
@@ -26,11 +26,11 @@ declare_id!("9cUeXZZtPicgqMUBmhcBF24FKnmzZ8Ai8K5nkMNBNGNR");
 /// signature is bound to the arguments. A program that receives it cannot
 /// pass it on with a different payload. See the consumer interface crate.
 ///
-/// ## Replay protection
+/// ## Replay Protection
 ///
-/// The verifier keeps no state for replay. It shows only that the registered
-/// validators signed a payload at some time. The consumer must refuse a stale
-/// or repeated payload.
+/// The verifier keeps no state for replay protection. It shows only that the
+/// current registered validators signed a payload at some time. The consumer
+/// must refuse stale or repeated payloads.
 ///
 /// ## Roles
 ///

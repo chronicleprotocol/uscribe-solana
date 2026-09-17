@@ -1,43 +1,55 @@
-# ChronicleProtocol Solana
+# uScribe-solana
 
-A Solana (Anchor) port of *ChronicleProtocol* [uScribe](https://github.com/chronicleprotocol/uscribe), in addition to all other contracts required to implement the *ChronicleProtocol* system on solana. 
+A Solana (Anchor) port of _ChronicleProtocol_'s [uScribe](https://github.com/chronicleprotocol/uscribe).
 
 ## Architecture
 
-The oracle is built around a global [`verifier`](programs/verifier/src/lib.rs) program that is responsible to validating all oracle updates. This program maintains a global config PDA with a validator set stored in the ethereum address format and a `bar` value. All oracle updates must be correctly signed by `bar` validators from the config set. 
+The `uScribe` oracle is built around a global [`verifier`](programs/verifier/src/lib.rs)
+program that is responsible for validating all oracle updates.
 
-The `verifier` program after validating an oracle update forwards the update to the relevant `consumer` which receives the update bytes. The verifier generically forwards the signed payload to consumers, meaning the consumer implementation is left open ended, depending on the oracle requirements. Currently, a (val, age) pair consumer and factory is implemented in this repo, ([consumer](/programs/uscribes/single_val/consumer/src/lib.rs) and [router](/programs/uscribes/single_val/router/src/lib.rs)).
+This program maintains a global config PDA with a validator set stored in the
+Ethereum address format and a `bar` value. All oracle updates, called `pokes`,
+must be signed by `bar` validators from the config set.
 
 The forward is a CPI signed by the verifier's *poke authority*, the PDA `["poke", keccak(wat ++ keccak(payload) ++ keccak(proof_uri))]` over the poke arguments. A consumer recomputes that digest from the arguments it receives and requires that PDA as the signer. It needs no knowledge of how the validators signed. Solana passes a signer flag on through CPI, so a program the verifier pokes could otherwise pass a fixed authority on to another consumer with a payload of its own. An authority derived from the digest is worth nothing away from its message. See the [consumer interface](crates/consumer-interface/src/lib.rs).
 
 The existing (val,age) `consumer` is also paired with a `router` which is the contract that should be read by the client. The `router` has a the `consumer` it reads from set in config, with this value being updatable by an owner. The `consumer` implementation also has its respective `router` stored and when poked it will call `pull` on the router such that the `router` and `consumer` are always in-sync. This mechanism allows for two consumers to be poked in parallel, representing the current and upgraded data model for testing. Once required the `router` can be pointed at the new `consumer` without any changes required by those reading from the `router` as an oracle. Since the `router` always stores the current (val,age) pair itself, a reader of the oracle only needs to reference the `router` in a transaction that reads the oracle and so requires no awareness of the current `consumer`.
 
+### Consumers
 
-## SDK (Reading Oracles)
+The `consumer` programs receive verified payloads from the `verifier` to to
+update its state. Importantly, the `consumer` is still required to validate the
+payload's sanity and validity, eg to prevent replay attacks.
 
-The SDK provides two methods for reading:
+Each `consumer` must have a `router` program from which customers read, allowing
+the separation of customer integration from the payload validation logic.
 
-- Non CPI: reads the router account directly. It returns the copied val/age pair. It gives an error if the router holds no value.
+The `consumer` and `router` each manage their counterparts sovereignly. During a
+`consumer`'s `poke` it requests its `router` to update its state using their
+`consumer`. This mechanism allows for two `consumers`, each aiming to control the
+same `router`, in parallel. However, it's the `router`'s decision from which
+`consumer` it pulls its state.
 
-- CPI: calls the router's `read_with_age`. Use this if you prefer the router to do the checks.
+Updating multiple `consumers` for the same `router` reduces risks during
+`consumer` upgrades.
 
-See [sdk/val-reader/Integration.md](sdk/val-reader/Integration.md) for docs on SDK usage.
+## Customer SDK
 
-The SDK is [MIT](sdk/val-reader/LICENSE), so a program that reads a Chronicle
-oracle carries no licence obligation from it. The programs in this repo are
-[BUSL 1.1](LICENSE).
+The SDK provides two methods for reading from a `router`:
 
-## Governance
+- Non CPI: reads the `router` account's current payload directly.
+- CPI: calls the `router`'s read function.
 
-Contract governance is managed a Squads v4 multisig with in built timelock.
+See [sdk/single_val/Integration.md](sdk/single_val/Integration.md) for docs on SDK usage.
 
-- Council MultiSig: Signers and threshold mirroring the governance safe on evm for *ChronicleProtocol* contracts. Responsible for any operations that might affect operational oracles.
+The SDK is [MIT](sdk/single_val/LICENSE), so a program that reads a Chronicle
+`uScribe` oracle carries no licence obligation from it. The programs in this repo
+are [BUSL 1.1](LICENSE).
 
 ## Build
 
 The repository pins Rust, Agave, `cargo-build-sbf`, platform-tools, and Anchor in
-`verify/manifest.toml`. Install those exact versions; xtask fails early when
-the active tools differ.
+`verify/manifest.toml`. Install those exact versions or otherwise xtask fails.
 
 ```bash
 cargo xtask build          # per-program cargo build-sbf → target/deploy/*.so (SBPF v3)
@@ -53,14 +65,16 @@ cargo xtask e2e            # end-to-end on a throwaway validator it boots itself
 ```
 
 The end-to-end test boots its own validator, tears it down after, and needs
-no mainnet. It uses an ephemeral wallet and an available RPC port. To additionally exercise Squads multisig
-creation by cloning its program and config from mainnet:
+no mainnet. It uses an ephemeral wallet and an available RPC port.
+
+To additionally exercise Squads multisig creation by cloning its program and
+config from mainnet:
 
 ```bash
 cargo xtask e2e --with-squads
 ```
 
-There is also an optional integration test against the API providing ECSDA
+There is also an optional integration test against the API providing ECDSA
 signatures. It runs against a local deploy, started independently:
 
 ```bash
