@@ -147,7 +147,7 @@ pub mod uscribe_single_val_consumer {
         Ok(())
     }
 
-    /// Makes a consumer at `["val", creator, nonce]`, where
+    /// Makes a consumer at `["consumer", creator, nonce]`, where
     /// `wat = keccak256(name)`.
     ///
     /// Permissionless, but the creator must sign. The seeds hold the
@@ -355,12 +355,13 @@ impl Factory {
     pub const SEED: &'static [u8] = b"factory";
 }
 
+// TODO(mp): Add _LEN suffix? Update comment re uScribe = uScribe EVM?
 /// The largest consumer name. As in uScribe, `wat = keccak256(name)`.
 pub const MAX_NAME: usize = 128;
 /// The largest proof URI.
 pub const MAX_PROOF_URI: usize = 256;
 
-/// A consumer. The PDA is at `["val", creator, nonce]`.
+/// A consumer. The PDA is at `["consumer", creator, nonce]`.
 ///
 /// The first three fields are the val/age ABI. Each val/age account starts
 /// with `wat ++ val ++ age` after the discriminator. Thus a reader parses
@@ -400,7 +401,7 @@ pub struct Consumer {
 }
 
 impl Consumer {
-    pub const SEED: &'static [u8] = b"val";
+    pub const SEED: &'static [u8] = b"consumer";
     /// The value is 18-decimal fixed point, as poked. uScribe uses uint128.
     pub const DECIMALS: u8 = 18;
 }

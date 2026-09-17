@@ -29,7 +29,7 @@ name = "single_val_consumer"
 crate = "programs/uscribes/single_val/consumer"
 artifact = "uscribe_single_val_consumer.so"
 id = "12GQBmek8oyDSCcQdA9RvdtbSeT2AvjuR4WzFohiNhJe"
-hash = "10f9accde0b6ecdbe3e26907e9d21c2cec699b9c90ce9b6532ae3694e90f11c8"
+hash = "71e9b1eb6ddb18555446d66d7d2a505afca0631006e887322736c27afc1963e8"
 
 [[program]]
 name = "single_val_router"
