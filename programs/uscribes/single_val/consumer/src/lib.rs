@@ -13,7 +13,6 @@ use consumer_interface::PokeArgs;
 declare_id!("12GQBmek8oyDSCcQdA9RvdtbSeT2AvjuR4WzFohiNhJe");
 
 /// Anchor discriminator of the router's `pull`: `sha256("global:pull")[..8]`.
-/// A test compares it with the router crate.
 pub const PULL_DISCRIMINATOR: [u8; 8] = [78, 119, 161, 115, 9, 167, 75, 125];
 
 /// Tells the router to pull. The router copies from this consumer only if it
@@ -39,20 +38,20 @@ fn cpi_pull<'info>(
     .map_err(Into::into)
 }
 
-/// # Single-val consumer
+/// # single_val Consumer
 ///
-/// One program holds the factory and all of its consumers. A consumer keeps
-/// the latest `(val, age)` and the proof URI.
+/// Consumer implementation for `(val, age)` payloads with proof URI.
 ///
-/// The verifier checks a poke, then calls `poke` here. It signs as its config
-/// PDA. This program then checks the caller and the `wat`. Each `age` must be
-/// larger than the last.
+/// The consumer receives payloads, verified to be originated from Chronicle
+/// Protocol, from the verifier. The consumer ensures `age` to be strictly
+/// increasing.
 ///
 /// Roles:
 ///     - `owner` - retires and revives consumers.
 ///
-/// author Chronicle Labs, Inc
-/// security-contact security@chroniclelabs.org
+/// ---
+///
+/// Chronicle Labs, Inc. · Security contact: <security@chroniclelabs.org>
 #[program]
 pub mod uscribe_single_val_consumer {
     use super::*;
@@ -364,7 +363,7 @@ pub const MAX_PROOF_URI: usize = 256;
 /// The first three fields are the val/age ABI. Each val/age account starts
 /// with `wat ++ val ++ age` after the discriminator. Thus a reader parses
 /// fixed offsets, and a change to the later fields does not break it. See
-/// `sdk/val-reader`.
+/// `sdk/single_val`.
 #[account]
 #[derive(InitSpace)]
 pub struct Consumer {

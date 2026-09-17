@@ -27,4 +27,4 @@ consumer-interface = { path = "../crates/consumer-interface" }
 verifier = { path = "../programs/verifier", features = ["no-entrypoint"] }
 uscribe-single-val-consumer = { path = "../programs/uscribes/single_val/consumer", features = ["no-entrypoint"] }
 uscribe_single_val_router = { path = "../programs/uscribes/single_val/router", features = ["no-entrypoint"] }
-uscribe-val-reader = { path = "../sdk/val-reader" }
+uscribe-single-val-sdk = { path = "../sdk/single_val" }

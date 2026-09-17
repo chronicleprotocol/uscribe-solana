@@ -1,11 +1,11 @@
-//! # Chronicle val-reader
+//! # Chronicle single_val SDK
 //!
 //! Read a Chronicle price from a Solana program. `solana-program` is the only
 //! dependency. This crate holds each address, discriminator and offset it
 //! needs.
 //!
 //! ```ignore
-//! use uscribe_val_reader::read;
+//! use uscribe_single_val_sdk::read;
 //!
 //! let ValueAge { val, age } = read(router)?;
 //! ```
@@ -15,9 +15,9 @@
 //!
 //! ## Which read
 //!
-//! | | accounts | cost | who validates |
-//! |---|---|---|---|
-//! | [`read`] | router | no CPI | this crate |
+//! | function         | accounts                | cost    | who validates      |
+//! |------------------|-------------------------|---------|--------------------|
+//! | [`read`]         | router                  | no CPI  | this crate         |
 //! | [`read_via_cpi`] | router + router program | one CPI | the router program |
 //!
 //! Use [`read`]. The CPI form is for a caller that prefers a CPI to a parse
@@ -40,7 +40,8 @@ use solana_program::pubkey::Pubkey;
 /// The router program.
 pub const VAL_CONSUMER_ROUTER_ID: Pubkey = pubkey!("3pjNHmz4ZuxVAU51K5EFy3g2Mb4M5XbxCMdATg7akTrS");
 
-/// Seed prefix of a router PDA (`["router", creator, nonce]`).
+/// The first seed of a router PDA. The whole derivation is
+/// `[ROUTER_SEED, creator, nonce.to_le_bytes(), bump]`.
 const ROUTER_SEED: &[u8] = b"router";
 
 /// Anchor discriminator of the `Router` account:

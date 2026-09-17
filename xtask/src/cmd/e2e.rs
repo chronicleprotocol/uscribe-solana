@@ -9,7 +9,7 @@ use solana_sdk::instruction::Instruction;
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::{Keypair, Signer};
 use solana_sdk_ids::system_program;
-use uscribe_val_reader::parse;
+use uscribe_single_val_sdk::parse;
 
 use super::{deploy, ok, Programs};
 use crate::chain;
