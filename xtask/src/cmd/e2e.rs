@@ -42,14 +42,14 @@ macro_rules! check {
 }
 
 pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
-    let programs = Programs::load()?;
-    let verifier_config = chain::verifier_config(&programs.verifier);
+    let programs = Programs::declared();
+    let verifier_config = chain::verifier_config();
 
     let expected_val = args.price * 10u128.pow(18);
 
     println!("Programs:");
     println!("  verifier              {}", programs.verifier);
-    println!("  uscribe_single_val_consumer  {}", programs.val);
+    println!("  uscribe_single_val_consumer  {}", programs.consumer);
     println!("  uscribe_single_val_router    {}", programs.router);
 
     let owner = Keypair::new();
@@ -145,16 +145,16 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     let wat2 = chain::wat_of("BTC/USD");
     // An address lives in the creator's own space. Thus it is known before
     // the call, and no other key can take it.
-    let store = chain::val_store(&programs.val, &anyone.pubkey(), 0);
-    let store2 = chain::val_store(&programs.val, &anyone.pubkey(), 1);
-    let router = chain::router(&programs.router, &anyone.pubkey(), 0);
+    let consumer = chain::consumer(&anyone.pubkey(), 0);
+    let consumer2 = chain::consumer(&anyone.pubkey(), 1);
+    let router = chain::router(&anyone.pubkey(), 0);
 
     // The router comes first: a consumer names its router when it is made.
     rpc.send(
         &[Instruction {
             program_id: programs.router,
             accounts: uscribe_single_val_router::accounts::Create {
-                factory: chain::router_factory(&programs.router),
+                factory: chain::router_factory(),
                 router,
                 creator: anyone.pubkey(),
                 payer: anyone.pubkey(),
@@ -176,15 +176,18 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
         "a fresh router points at nothing until set_consumer"
     );
 
-    for (nonce, (name, child)) in [(args.consumer_name.as_str(), store), ("BTC/USD", store2)]
-        .into_iter()
-        .enumerate()
+    for (nonce, (name, child)) in [
+        (args.consumer_name.as_str(), consumer),
+        ("BTC/USD", consumer2),
+    ]
+    .into_iter()
+    .enumerate()
     {
         rpc.send(
             &[Instruction {
-                program_id: programs.val,
+                program_id: programs.consumer,
                 accounts: uscribe_single_val_consumer::accounts::Create {
-                    factory: chain::val_factory(&programs.val),
+                    factory: chain::consumer_factory(),
                     child,
                     creator: anyone.pubkey(),
                     router,
@@ -206,7 +209,7 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
         ));
     }
 
-    let bound: uscribe_single_val_consumer::Consumer = rpc.fetch(&store)?;
+    let bound: uscribe_single_val_consumer::Consumer = rpc.fetch(&consumer)?;
     check!(
         bound.router == router,
         "the consumer is bound to its router at creation"
@@ -218,8 +221,8 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
         program_id: programs.router,
         accounts: uscribe_single_val_router::accounts::InitConsumer {
             router,
-            consumer_program: programs.val,
-            consumer: store,
+            consumer_program: programs.consumer,
+            consumer,
             creator: creator.pubkey(),
         }
         .to_account_metas(None),
@@ -237,7 +240,7 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
 
     let router_account: uscribe_single_val_router::Router = rpc.fetch(&router)?;
     check!(
-        router_account.consumer_program == programs.val && router_account.consumer == store,
+        router_account.consumer_program == programs.consumer && router_account.consumer == consumer,
         "the router points to {}",
         args.consumer_name
     );
@@ -258,9 +261,7 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
 
     chain::poke(
         rpc,
-        &programs.verifier,
-        &programs.val,
-        &store,
+        &consumer,
         Some(router),
         wat,
         payload.clone(),
@@ -269,7 +270,7 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
         deployer,
     )?;
 
-    let stored: uscribe_single_val_consumer::Consumer = rpc.fetch(&store)?;
+    let stored: uscribe_single_val_consumer::Consumer = rpc.fetch(&consumer)?;
     check!(
         stored.val == expected_val,
         "the stored value is {expected_val}"
@@ -295,7 +296,7 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
         "one-account read (the router alone) matches the poke"
     );
     check!(
-        parsed.consumer == store,
+        parsed.consumer == consumer,
         "the router resolves to the minted consumer"
     );
 
@@ -309,10 +310,10 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     let role_ix = |onboard: bool| {
         if onboard {
             Instruction {
-                program_id: programs.val,
+                program_id: programs.consumer,
                 accounts: uscribe_single_val_consumer::accounts::Onboard {
-                    factory: chain::val_factory(&programs.val),
-                    consumer: store2,
+                    factory: chain::consumer_factory(),
+                    consumer: consumer2,
                     authority: owner.pubkey(),
                 }
                 .to_account_metas(None),
@@ -320,12 +321,12 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
             }
         } else {
             Instruction {
-                program_id: programs.val,
+                program_id: programs.consumer,
                 accounts: uscribe_single_val_consumer::accounts::Offboard {
-                    factory: chain::val_factory(&programs.val),
-                    consumer: store2,
+                    factory: chain::consumer_factory(),
+                    consumer: consumer2,
                     authority: owner.pubkey(),
-                    // store2 shares the router, which points at `store`.
+                    // consumer2 shares the router, which points at `consumer`.
                     // Thus the pull is a no-op and the mirror is untouched.
                     router_program: programs.router,
                     router,
@@ -337,20 +338,18 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     };
 
     rpc.send(&[role_ix(false)], &owner, &[])?;
-    let off: uscribe_single_val_consumer::Consumer = rpc.fetch(&store2)?;
+    let off: uscribe_single_val_consumer::Consumer = rpc.fetch(&consumer2)?;
     check!(
         off.offboarded && off.val == 0,
         "the owner retired the consumer: the value is zero and pokes stop"
     );
 
-    // store2 shares the router, which points at `store`. The poke carries it
+    // consumer2 shares the router, which points at `consumer`. The poke carries it
     // all the same, and the pull is a no-op.
     let poke_second = |sigs: Vec<verifier::crypto::Signature>| {
         chain::poke(
             rpc,
-            &programs.verifier,
-            &programs.val,
-            &store2,
+            &consumer2,
             Some(router),
             wat2,
             payload2.clone(),
@@ -366,7 +365,7 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
 
     rpc.send(&[role_ix(true)], &owner, &[])?;
     poke_second(sigs2)?;
-    let back: uscribe_single_val_consumer::Consumer = rpc.fetch(&store2)?;
+    let back: uscribe_single_val_consumer::Consumer = rpc.fetch(&consumer2)?;
     check!(
         !back.offboarded && back.val == expected_val,
         "the consumer accepts pokes again"
@@ -387,9 +386,7 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     let sigs3: Vec<_> = validators.iter().map(|v| v.sign(&digest3)).collect();
     chain::poke(
         rpc,
-        &programs.verifier,
-        &programs.val,
-        &store,
+        &consumer,
         Some(router),
         wat,
         payload3,
@@ -398,7 +395,7 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
         deployer,
     )?;
     let moved: uscribe_single_val_router::Router = rpc.fetch(&router)?;
-    let stored: uscribe_single_val_consumer::Consumer = rpc.fetch(&store)?;
+    let stored: uscribe_single_val_consumer::Consumer = rpc.fetch(&consumer)?;
     check!(
         moved.val == next_val && moved.age == next_age && moved.val == stored.val,
         "a second poke moved the consumer and the router together"

@@ -7,7 +7,7 @@
 //! cargo xtask build            # SBPF v3 -> target/deploy
 //! cargo xtask test             # build, then the whole suite against those artifacts
 //! cargo xtask idl              # IDLs, which also type-check the idl-build path
-//! cargo xtask e2e         # throwaway validator + deploy + end-to-end
+//! cargo xtask e2e              # throwaway validator + deploy + end-to-end
 //!
 //! # deployment
 //! cargo xtask deploy-multisig --members <K1>,<K2> --threshold 1 --time-lock 0
@@ -72,6 +72,7 @@ enum Command {
     Idl,
     /// Boot a throwaway validator, deploy, run the end-to-end test, tear down.
     E2e {
+        /// Reuse whatever is already in target/deploy.
         #[arg(long)]
         skip_build: bool,
         /// Also clone Squads from mainnet and exercise multisig creation.
