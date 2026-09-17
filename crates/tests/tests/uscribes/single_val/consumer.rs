@@ -6,7 +6,7 @@ use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::{Keypair, Signer};
 use uscribe_tests::*;
 
-use uscribe_single_val_consumer::{Created, Offboarded, Poked, ValueAge};
+use uscribe_single_val_consumer::{Created, Poked, ValueAge};
 use verifier::PokeFinalized;
 
 //------------------------------------------------------------------------------
@@ -20,7 +20,6 @@ fn create() {
     assert_eq!(s.wat, consumer.wat);
     assert_eq!(s.name, "ETH/USD");
     assert_eq!(s.decimals, 18);
-    assert!(!s.offboarded);
     assert_eq!(s.proof_uri, "");
     assert_eq!(s.val, 0);
     assert_eq!(s.age, 0);
@@ -299,89 +298,6 @@ fn poke_fails_if_the_caller_is_not_the_verifier() {
     assert_err(env.send(ix, &[&outsider]), "NotVerifier");
 }
 
-//------------------------------------------------------------------------------
-// offboard / onboard
-
-#[test]
-fn offboard() {
-    let mut env = Env::bootstrapped();
-    let consumer = env.create_consumer("BTC/USD");
-    let age = env.next_age();
-    env.poke(&consumer, age, 60_000 * E18).unwrap();
-
-    let owner = env.factory_owner.insecure_clone();
-    let meta = env.offboard_as(&owner, &consumer, false).unwrap();
-
-    let s = env.consumer_state(&consumer);
-    assert!(s.offboarded);
-    assert_eq!(s.val, 0);
-    assert_eq!(s.proof_uri, "");
-    // The replay guard survives retirement.
-    assert_eq!(s.age, age);
-
-    let ev: Offboarded = event_of(&meta);
-    assert_eq!(ev.consumer, consumer.address);
-
-    let age = env.next_age();
-    assert_err(env.poke(&consumer, age, E18), "ConsumerOffboarded");
-}
-
-#[test]
-fn onboard() {
-    let mut env = Env::bootstrapped();
-    let consumer = env.create_consumer("BTC/USD");
-    let owner = env.factory_owner.insecure_clone();
-    env.offboard_as(&owner, &consumer, false).unwrap();
-    env.offboard_as(&owner, &consumer, true).unwrap();
-    assert!(!env.consumer_state(&consumer).offboarded);
-
-    let (age, val) = (env.next_age(), 61_000 * E18);
-    env.poke(&consumer, age, val).unwrap();
-    assert_eq!(env.consumer_state(&consumer).val, val);
-}
-
-#[test]
-fn onboard_emits_onboarded() {
-    let mut env = Env::bootstrapped();
-    let consumer = env.create_consumer("BTC/USD");
-    let owner = env.factory_owner.insecure_clone();
-    env.offboard_as(&owner, &consumer, false).unwrap();
-
-    let meta = env.offboard_as(&owner, &consumer, true).unwrap();
-
-    let ev = event_of::<uscribe_single_val_consumer::Onboarded>(&meta);
-    assert_eq!((ev.wat, ev.consumer), (consumer.wat, consumer.address));
-}
-
-/// A retirement must not open the replay window again. A message signed
-/// while the consumer was in service is still too old after it returns.
-#[test]
-fn onboard_keeps_the_replay_guard() {
-    let mut env = Env::bootstrapped();
-    let consumer = env.create_consumer("BTC/USD");
-    let age = env.next_age();
-    env.poke(&consumer, age, 60_000 * E18).unwrap();
-
-    let owner = env.factory_owner.insecure_clone();
-    env.offboard_as(&owner, &consumer, false).unwrap();
-    env.offboard_as(&owner, &consumer, true).unwrap();
-
-    assert_err(env.poke(&consumer, age, E18), "StaleMessage");
-    let fresh = env.next_age();
-    env.poke(&consumer, fresh, 61_000 * E18).unwrap();
-    assert_eq!(env.consumer_state(&consumer).val, 61_000 * E18);
-}
-
-/// Only the owner can retire a consumer.
-#[test]
-fn offboard_is_owner_gated() {
-    let mut env = Env::bootstrapped();
-    let consumer = env.create_consumer("BTC/USD");
-    let outsider = env.outsider.insecure_clone();
-    assert_err(env.offboard_as(&outsider, &consumer, false), "NotOwner");
-    assert_err(env.offboard_as(&outsider, &consumer, true), "NotOwner");
-}
-
 /// Anyone can mint a consumer. It holds no value until the validators sign
 /// for its `wat`. Thus a mint gives no power to publish a price.
 #[test]
@@ -396,59 +312,6 @@ fn create_is_permissionless() {
         env.fetch(&consumer_pda(&stranger.pubkey(), 0));
     assert_eq!(store.val, 0, "a fresh consumer holds nothing");
     assert_eq!(store.age, 0);
-    assert!(!store.offboarded);
-}
-
-//------------------------------------------------------------------------------
-// Roles
-
-#[test]
-fn set_owner() {
-    let mut env = Env::bootstrapped();
-    let next = Keypair::new();
-    env.svm.airdrop(&next.pubkey(), 1_000_000_000).unwrap();
-    let old = env.factory_owner.insecure_clone();
-
-    let set_owner = |env: &mut Env, to: &Keypair, as_: &Keypair| {
-        let ix = env.val_role_ix(
-            uscribe_single_val_consumer::instruction::SetOwner {
-                new_owner: to.pubkey(),
-            }
-            .data(),
-            as_.pubkey(),
-        );
-        env.send(ix, &[as_])
-    };
-
-    set_owner(&mut env, &next, &old).unwrap();
-    assert_err(set_owner(&mut env, &old, &old), "NotOwner");
-    set_owner(&mut env, &old, &next).unwrap();
-    let f: uscribe_single_val_consumer::Factory = env.fetch(&val_factory());
-    assert_eq!(f.owner, old.pubkey());
-}
-
-#[test]
-fn set_owner_is_owner_gated() {
-    let mut env = Env::bootstrapped();
-    let next = Keypair::new();
-    env.svm.airdrop(&next.pubkey(), 1_000_000_000).unwrap();
-    let old = env.factory_owner.insecure_clone();
-
-    let set_owner = |env: &mut Env, to: &Keypair, as_: &Keypair| {
-        let ix = env.val_role_ix(
-            uscribe_single_val_consumer::instruction::SetOwner {
-                new_owner: to.pubkey(),
-            }
-            .data(),
-            as_.pubkey(),
-        );
-        env.send(ix, &[as_])
-    };
-
-    // A non-owner cannot take the role; the owner can hand it over.
-    assert_err(set_owner(&mut env, &next, &next), "NotOwner");
-    set_owner(&mut env, &next, &old).unwrap();
-    assert_err(set_owner(&mut env, &old, &old), "NotOwner");
 }
 
 //------------------------------------------------------------------------------

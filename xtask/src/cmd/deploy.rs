@@ -203,8 +203,8 @@ pub fn verifier(rpc: &Rpc, payer: &Keypair, args: VerifierArgs) -> Result<()> {
 
 //------------------------------------------------------------------------------
 // 3. The Consumer Factory
-/// Calls `init_factory` and binds the consumer to the verifier. The deployer
-/// is the first owner. Give the role away with `set-owner`.
+/// Calls `init_factory` and binds the consumer to the verifier and the router
+/// program. The factory has no owner: nothing about it changes after this.
 pub fn consumer(rpc: &Rpc, payer: &Keypair) -> Result<()> {
     let programs = Programs::load()?;
     let factory = chain::val_factory(&programs.val);
@@ -229,15 +229,12 @@ pub fn consumer(rpc: &Rpc, payer: &Keypair) -> Result<()> {
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
-            data: uscribe_single_val_consumer::instruction::InitFactory {
-                owner: payer.pubkey(),
-            }
-            .data(),
+            data: uscribe_single_val_consumer::instruction::InitFactory {}.data(),
         }],
         payer,
         &[],
     )?;
-    ok("val.init_factory (owner = deployer; minting is permissionless)");
+    ok("val.init_factory (no owner; minting is permissionless)");
     println!("  factory   {factory}");
     Ok(())
 }
@@ -284,7 +281,7 @@ pub fn router(rpc: &Rpc, payer: &Keypair) -> Result<()> {
 
 #[derive(Args)]
 pub struct SetOwnerArgs {
-    /// One of: verifier, consumer, router.
+    /// One of: verifier, router. The consumer program has no owner.
     #[arg(long)]
     pub program: String,
     /// The new owner. Use a Squads vault.
@@ -309,15 +306,6 @@ pub fn set_owner(rpc: &Rpc, payer: &Keypair, args: SetOwnerArgs) -> Result<()> {
             .to_account_metas(None),
             data: verifier::instruction::SetOwner { new_owner }.data(),
         },
-        "consumer" => Instruction {
-            program_id: programs.val,
-            accounts: uscribe_single_val_consumer::accounts::SetOwner {
-                factory: chain::val_factory(&programs.val),
-                authority: payer.pubkey(),
-            }
-            .to_account_metas(None),
-            data: uscribe_single_val_consumer::instruction::SetOwner { new_owner }.data(),
-        },
         "router" => Instruction {
             program_id: programs.router,
             accounts: uscribe_single_val_router::accounts::SetOwner {
@@ -327,7 +315,7 @@ pub fn set_owner(rpc: &Rpc, payer: &Keypair, args: SetOwnerArgs) -> Result<()> {
             .to_account_metas(None),
             data: uscribe_single_val_router::instruction::SetOwner { new_owner }.data(),
         },
-        other => bail!("unknown program {other} (expected verifier | consumer | router)"),
+        other => bail!("unknown program {other} (expected verifier | router)"),
     };
 
     rpc.send(&[ix], payer, &[])?;
@@ -343,7 +331,6 @@ pub fn set_owner(rpc: &Rpc, payer: &Keypair, args: SetOwnerArgs) -> Result<()> {
 pub struct Status {
     pub verifier_owner: Option<Pubkey>,
     pub bar: Option<u8>,
-    pub consumer_owner: Option<Pubkey>,
     pub router_owner: Option<Pubkey>,
     pub upgrade_authorities: Vec<(String, Option<Pubkey>)>,
 }
@@ -355,7 +342,6 @@ pub fn status(rpc: &Rpc) -> Result<Status> {
     let mut out = Status {
         verifier_owner: None,
         bar: None,
-        consumer_owner: None,
         router_owner: None,
         upgrade_authorities: vec![],
     };
@@ -392,9 +378,7 @@ pub fn status(rpc: &Rpc) -> Result<Status> {
 
     let factory = chain::val_factory(&programs.val);
     if rpc.exists(&factory) {
-        let f: uscribe_single_val_consumer::Factory = rpc.fetch(&factory)?;
-        out.consumer_owner = Some(f.owner);
-        println!("  consumer owner      {}", f.owner);
+        println!("  consumer factory    {factory}  (no owner role)");
     } else {
         println!("  consumer factory    not initialized");
     }

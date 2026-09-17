@@ -50,7 +50,7 @@ fn verifier_initialize_cannot_run_twice() {
 fn consumer_init_factory_rejects_config_not_owned_by_verifier() {
     let mut env = Env::new();
     env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
-    let mut ix = env.init_val_factory_ix(env.factory_owner.pubkey(), env.payer.pubkey());
+    let mut ix = env.init_val_factory_ix(env.payer.pubkey());
     // Account 2 is `verifier_config`. The system program owns the outsider's
     // account.
     ix.accounts[2].pubkey = env.outsider.pubkey();
@@ -61,7 +61,7 @@ fn consumer_init_factory_rejects_config_not_owned_by_verifier() {
 fn consumer_init_factory_rejects_non_executable_verifier_program() {
     let mut env = Env::new();
     env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
-    let mut ix = env.init_val_factory_ix(env.factory_owner.pubkey(), env.payer.pubkey());
+    let mut ix = env.init_val_factory_ix(env.payer.pubkey());
     // Account 1 is `verifier_program`.
     ix.accounts[1].pubkey = env.outsider.pubkey();
     assert_err(env.send(ix, &[]), "ConstraintExecutable");
@@ -71,18 +71,17 @@ fn consumer_init_factory_rejects_non_executable_verifier_program() {
 fn consumer_init_factory_rejects_non_upgrade_authority_payer() {
     let mut env = Env::new();
     env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
-    let ix = env.init_val_factory_ix(env.factory_owner.pubkey(), env.outsider.pubkey());
+    let ix = env.init_val_factory_ix(env.outsider.pubkey());
     let outsider = env.outsider.insecure_clone();
     assert_err(env.send(ix, &[&outsider]), "NotUpgradeAuthority");
 }
 
 #[test]
-fn consumer_init_factory_binds_verifier_and_roles() {
+fn consumer_init_factory_binds_the_verifier() {
     let mut env = Env::new();
     env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
-    env.init_val_factory(env.factory_owner.pubkey()).unwrap();
+    env.init_val_factory().unwrap();
     let f: uscribe_single_val_consumer::Factory = env.fetch(&val_factory());
-    assert_eq!(f.owner, env.factory_owner.pubkey());
     assert_eq!(f.verifier_program, verifier::ID);
     assert_eq!(f.verifier_config, verifier_config());
 }
@@ -91,11 +90,8 @@ fn consumer_init_factory_binds_verifier_and_roles() {
 fn consumer_init_factory_cannot_run_twice() {
     let mut env = Env::new();
     env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
-    env.init_val_factory(env.factory_owner.pubkey()).unwrap();
-    assert_err(
-        env.init_val_factory(env.factory_owner.pubkey()),
-        "already in use",
-    );
+    env.init_val_factory().unwrap();
+    assert_err(env.init_val_factory(), "already in use");
 }
 
 //------------------------------------------------------------------------------

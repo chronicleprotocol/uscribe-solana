@@ -51,10 +51,6 @@ fn cpi_pull<'info>(
 /// Protocol, from the verifier. The consumer ensures `age` to be strictly
 /// increasing.
 ///
-/// ## Roles
-///
-/// - `owner` - retires and revives consumers.
-///
 /// ---
 ///
 /// Chronicle Labs, Inc. · Security contact: <security@chroniclelabs.org>
@@ -67,97 +63,13 @@ pub mod uscribe_single_val_consumer {
 
     /// Starts the factory and binds it to a verifier and a router program.
     ///
-    /// `owner`: Retires and revives consumers.
-    ///
     /// Only callable by the program upgrade authority.
-    pub fn init_factory(ctx: Context<InitFactory>, owner: Pubkey) -> Result<()> {
+    pub fn init_factory(ctx: Context<InitFactory>) -> Result<()> {
         let f = &mut ctx.accounts.factory;
-        f.owner = owner;
         f.verifier_program = ctx.accounts.verifier_program.key();
         f.verifier_config = ctx.accounts.verifier_config.key();
         f.router_program = ctx.accounts.router_program.key();
         f.bump = ctx.bumps.factory;
-        emit!(OwnerUpdated {
-            old_owner: Pubkey::default(),
-            new_owner: owner
-        });
-        Ok(())
-    }
-
-    //------------------------------------------------------------------------------
-    // Role Management
-
-    /// Gives the factory to `new_owner`.
-    ///
-    /// Only callable by the owner.
-    pub fn set_owner(ctx: Context<SetOwner>, new_owner: Pubkey) -> Result<()> {
-        // Return early if possible.
-        let f = &mut ctx.accounts.factory;
-        if f.owner == new_owner {
-            return Ok(());
-        }
-
-        // Otherwise update state.
-        emit!(OwnerUpdated {
-            old_owner: f.owner,
-            new_owner
-        });
-        f.owner = new_owner;
-        Ok(())
-    }
-
-    //------------------------------------------------------------------------------
-    // Consumer Management
-
-    /// Retires a consumer. The value becomes zero and further pokes are
-    /// disabled. Also updates the router.
-    ///
-    /// Only callable by the owner.
-    pub fn offboard(ctx: Context<Offboard>) -> Result<()> {
-        // Return early if possible.
-        if ctx.accounts.consumer.offboarded {
-            return Ok(());
-        }
-
-        // Otherwise update state.
-        let consumer = &mut ctx.accounts.consumer;
-        consumer.val = 0;
-        consumer.proof_uri = String::new();
-        consumer.offboarded = true;
-        emit!(Offboarded {
-            wat: consumer.wat, // TODO(mp): Also emit consumer.name?
-            consumer: consumer.key()
-        });
-
-        // Instruct router to pull.
-        //
-        // Anchor writes an `Account` back only after the handler ends. The
-        // router reads this account during the CPI. Thus the data must go to
-        // the account first.
-        ctx.accounts.consumer.exit(&crate::ID)?;
-        cpi_pull(
-            &ctx.accounts.router_program,
-            &ctx.accounts.router,
-            &ctx.accounts.consumer.to_account_info(),
-        )
-    }
-
-    /// Re-enable poking. The value stays zero until the next poke.
-    ///
-    /// Only callable by the owner.
-    pub fn onboard(ctx: Context<Onboard>) -> Result<()> {
-        // Return early if possible.
-        if !ctx.accounts.consumer.offboarded {
-            return Ok(());
-        }
-
-        // Otherwise update state.
-        let consumer = &mut ctx.accounts.consumer;
-        consumer.offboarded = false;
-        emit!(Onboarded {
-            wat: consumer.wat,
-            consumer: consumer.key()
-        });
         Ok(())
     }
 
@@ -253,9 +165,7 @@ pub mod uscribe_single_val_consumer {
 
         let consumer = &mut ctx.accounts.consumer;
 
-        // The consumer must be in service. The wat must agree. The age must
-        // move forward.
-        require!(!consumer.offboarded, ConsumerError::ConsumerOffboarded);
+        // The wat must agree. The age must move forward.
         require!(consumer.wat == wat, ConsumerError::WrongWat);
         require!(age > consumer.age, ConsumerError::StaleMessage);
 
@@ -336,13 +246,11 @@ pub mod uscribe_single_val_consumer {
 //------------------------------------------------------------------------------
 // State
 
-/// Holds the keys that `init_factory` bound, and the owner role. Every
-/// consumer takes a copy of these keys when it is made.
+/// Holds the keys that `init_factory` bound. Every consumer takes a copy of
+/// these keys when it is made.
 #[account]
 #[derive(InitSpace)]
 pub struct Factory {
-    /// Retires and revives consumers, and hands the role on.
-    pub owner: Pubkey,
     /// The verifier program this factory trusts. Its poke authority signs
     /// each `poke` CPI.
     pub verifier_program: Pubkey,
@@ -378,15 +286,13 @@ pub struct Consumer {
     pub verifier_config: Pubkey,
     /// Copied from the factory: the router program.
     pub router_program: Pubkey,
-    /// Bound at `create` and never changed. A poke and an offboard both
-    /// call pull on this router.
+    /// Bound at `create` and never changed. Each poke tells this router to
+    /// pull.
     pub router: Pubkey,
     pub creator: Pubkey,
     pub nonce: u64,
     /// The decimal places of `val`. Always [`Self::DECIMALS`].
     pub decimals: u8,
-    /// Set by `offboard` and cleared by `onboard`. While true, pokes fail.
-    pub offboarded: bool,
     /// PDA bump seed.
     pub bump: u8,
     #[max_len(MAX_LEN_NAME)]
@@ -485,59 +391,6 @@ pub struct Create<'info> {
     pub system_program: Program<'info, System>,
 }
 
-#[derive(Accounts)]
-pub struct SetOwner<'info> {
-    #[account(mut, seeds = [Factory::SEED], bump = factory.bump)]
-    pub factory: Account<'info, Factory>,
-    /// CHECK: must be the factory owner.
-    #[account(constraint = authority.key() == factory.owner @ ConsumerError::NotOwner)]
-    pub authority: Signer<'info>,
-}
-
-/// `offboard`: retire a consumer.
-///
-/// Only callable by the factory owner.
-#[derive(Accounts)]
-pub struct Offboard<'info> {
-    #[account(seeds = [Factory::SEED], bump = factory.bump)]
-    pub factory: Account<'info, Factory>,
-    #[account(
-        mut,
-        seeds = [Consumer::SEED, consumer.creator.as_ref(), &consumer.nonce.to_le_bytes()],
-        bump = consumer.bump
-    )]
-    pub consumer: Account<'info, Consumer>,
-    /// CHECK: must be the factory owner.
-    #[account(constraint = authority.key() == factory.owner @ ConsumerError::NotOwner)]
-    pub authority: Signer<'info>,
-    // The retirement must reach the router. Every consumer has one, thus
-    // both accounts are required and pinned to what `create` bound.
-    /// CHECK: pinned by `address` to the consumer's router program.
-    #[account(address = consumer.router_program)]
-    pub router_program: UncheckedAccount<'info>,
-    /// CHECK: pinned by `address` to the consumer's router.
-    #[account(mut, address = consumer.router)]
-    pub router: UncheckedAccount<'info>,
-}
-
-/// `onboard`: revive a consumer. The value stays zero until the next poke.
-///
-/// Only callable by the factory owner.
-#[derive(Accounts)]
-pub struct Onboard<'info> {
-    #[account(seeds = [Factory::SEED], bump = factory.bump)]
-    pub factory: Account<'info, Factory>,
-    #[account(
-        mut,
-        seeds = [Consumer::SEED, consumer.creator.as_ref(), &consumer.nonce.to_le_bytes()],
-        bump = consumer.bump
-    )]
-    pub consumer: Account<'info, Consumer>,
-    /// CHECK: must be the factory owner.
-    #[account(constraint = authority.key() == factory.owner @ ConsumerError::NotOwner)]
-    pub authority: Signer<'info>,
-}
-
 /// The context of the verifier's `poke` CPI. The CPI fixes the account order:
 /// 0 is the poke authority, which signs, and 1 is the consumer.
 #[derive(Accounts)]
@@ -589,24 +442,6 @@ pub struct Poked {
     pub proof_uri: String,
 }
 
-#[event]
-pub struct OwnerUpdated {
-    pub old_owner: Pubkey,
-    pub new_owner: Pubkey,
-}
-
-#[event]
-pub struct Offboarded {
-    pub wat: [u8; 32],
-    pub consumer: Pubkey,
-}
-
-#[event]
-pub struct Onboarded {
-    pub wat: [u8; 32],
-    pub consumer: Pubkey,
-}
-
 #[error_code]
 pub enum ConsumerError {
     #[msg("Payload is not an abi-encoded PokeData(uint48 age, uint128 val)")]
@@ -627,10 +462,6 @@ pub enum ConsumerError {
     UpgradeAuthorityMismatch,
     #[msg("Proof URI is too long")]
     ProofUriTooLong,
-    #[msg("Caller is not the factory owner")]
-    NotOwner,
-    #[msg("Consumer is retired. Onboard it before a poke")]
-    ConsumerOffboarded,
     #[msg("Given router program is not the one the factory bound")]
     NotRouter,
     #[msg("Poke does not carry this consumer's bound router")]
