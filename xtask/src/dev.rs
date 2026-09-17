@@ -23,6 +23,10 @@ const PROGRAMS: [(&str, &str); 3] = [
     ),
 ];
 
+/// Test-only programs. They go to `target/deploy` too, for the LiteSVM
+/// suite, but they are not deployed, verified, or given an IDL.
+const TEST_PROGRAMS: [(&str, &str); 1] = [("crates/tests/forwarder", "poke_forwarder")];
+
 const SQUADS_PROGRAM: &str = "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf";
 /// Squads' program-config account, cloned alongside the program itself.
 const SQUADS_PROGRAM_CONFIG: &str = "BSTq9w3kZwNwpBXJEvTZz2G9ZTNyKBvoSeXMvwb4cNZr";
@@ -38,7 +42,7 @@ pub fn build(repo: &Path) -> Result<()> {
     ));
     std::fs::create_dir_all(&out)?;
 
-    for (dir, name) in PROGRAMS {
+    for (dir, name) in PROGRAMS.iter().chain(TEST_PROGRAMS.iter()).copied() {
         step(&format!("building {dir}"));
         build_one(repo, dir, &out, &cargo_target, &toolchain.sbpf_arch)?;
 

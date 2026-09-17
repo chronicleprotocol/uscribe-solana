@@ -8,7 +8,7 @@ use solana_sdk_ids::bpf_loader_upgradeable;
 
 use anchor_lang::solana_program::instruction::{AccountMeta, Instruction};
 use anchor_lang::solana_program::program::invoke;
-use consumer_interface::PokeArgs;
+use consumer_interface::{expected_poke_authority, PokeArgs};
 
 declare_id!("12GQBmek8oyDSCcQdA9RvdtbSeT2AvjuR4WzFohiNhJe");
 
@@ -224,6 +224,13 @@ pub mod uscribe_single_val_consumer {
     ///
     /// `args`: The `wat`, the `payload` and the `proof_uri`.
     pub fn poke<'info>(ctx: Context<'info, Poke<'info>>, args: PokeArgs) -> Result<()> {
+        // The signer must be the verifier's poke authority for the given arguments.
+        require_keys_eq!(
+            ctx.accounts.poke_authority.key(),
+            expected_poke_authority(&ctx.accounts.consumer.verifier_program, &args),
+            ValError::NotVerifier
+        );
+
         // Borsh writes a struct as its fields in sequence. Thus this shared
         // struct has the same bytes as separate arguments.
         let PokeArgs {
@@ -246,12 +253,6 @@ pub mod uscribe_single_val_consumer {
 
         let consumer = &mut ctx.accounts.consumer;
 
-        // The caller must be the verifier PDA this consumer trusts.
-        require_keys_eq!(
-            ctx.accounts.verifier.key(),
-            consumer.verifier_config,
-            ValError::NotVerifier
-        );
         // The consumer must be in service. The wat must agree. The age must
         // move forward.
         require!(!consumer.offboarded, ValError::ConsumerOffboarded);
@@ -339,9 +340,10 @@ pub mod uscribe_single_val_consumer {
 pub struct Factory {
     /// Retires and revives consumers, and hands the role on.
     pub owner: Pubkey,
-    /// The verifier program this factory trusts.
+    /// The verifier program this factory trusts. Its poke authority signs
+    /// each `poke` CPI.
     pub verifier_program: Pubkey,
-    /// The verifier config PDA. It signs each `poke` CPI.
+    /// The verifier config PDA. It holds the validator set and `bar`.
     pub verifier_config: Pubkey,
     /// The router program that each consumer tells to pull.
     pub router_program: Pubkey,
@@ -370,14 +372,16 @@ pub struct Consumer {
     pub val: u128,
     pub age: u64,
 
-    /// Copied from the factory: the verifier program this consumer trusts.
+    /// Copied from the factory: the verifier program this consumer is poked
+    /// by.
+    /// Its poke authority for the message signs each `poke`.
     pub verifier_program: Pubkey,
-    /// Copied from the factory: the verifier config PDA that can `poke`.
+    /// Copied from the factory: the verifier config PDA.
     pub verifier_config: Pubkey,
     /// Copied from the factory: the router program.
     pub router_program: Pubkey,
-    /// Set by `init_router`. While it is set, a poke and an offboard tell
-    /// this router to pull.
+    /// Set by `init_router`. While it is set, a poke and an offboard
+    /// will both call pull on this router.
     pub router: Pubkey,
     pub creator: Pubkey,
     pub nonce: u64,
@@ -420,12 +424,12 @@ pub struct InitFactory<'info> {
     /// the `ProgramData` account below.
     #[account(executable)]
     pub verifier_program: UncheckedAccount<'info>,
-    /// The verifier config PDA. It signs each `poke` CPI.
+    /// The verifier config PDA.
     /// CHECK: the `owner` constraint checks it.
     #[account(owner = verifier_program.key())]
     pub verifier_config: UncheckedAccount<'info>,
 
-    /// The router program that consumers tell to pull. It is bound here, not
+    /// The router program that consumers call to pull. It is bound here, not
     /// per consumer. Anyone can call `create`, thus a caller must not be able
     /// to choose the router.
     /// CHECK: must be executable. It is only a CPI target.
@@ -519,8 +523,8 @@ pub struct Offboard<'info> {
     /// CHECK: must be the factory owner.
     #[account(constraint = authority.key() == factory.owner @ ValError::NotOwner)]
     pub authority: Signer<'info>,
-    // The retirement must reach the router. These two accounts do that.
-    // They are optional, because a consumer can have no router.
+    // The retirement must reach the router.
+    // Optional because a consumer can have no router.
     /// CHECK: pinned by `address` to the consumer's router program.
     #[account(address = consumer.router_program)]
     pub router_program: Option<UncheckedAccount<'info>>,
@@ -547,12 +551,13 @@ pub struct Onboard<'info> {
 }
 
 /// The context of the verifier's `poke` CPI. The CPI fixes the account order:
-/// 0 is the verifier authority, which signs, and 1 is the consumer.
+/// 0 is the poke authority, which signs, and 1 is the consumer.
 #[derive(Accounts)]
 pub struct Poke<'info> {
-    /// The caller. It must be the consumer's `verifier_config`, and it must
-    /// sign.
-    pub verifier: Signer<'info>,
+    /// The verifier's poke authority: the PDA `["poke", poke_digest(args)]`
+    /// of `consumer.verifier_program`. It must sign. The handler derives and
+    /// compares it.
+    pub poke_authority: Signer<'info>,
     /// The seeds prove this is a consumer the factory made.
     #[account(
         mut,
@@ -624,7 +629,7 @@ pub struct Onboarded {
 pub enum ValError {
     #[msg("Payload is not an abi-encoded PokeData(uint48 age, uint128 val)")]
     BadPayload,
-    #[msg("Caller is not the verifier this consumer trusts")]
+    #[msg("Signer is not the trusted verifier's poke authority for this message")]
     NotVerifier,
     #[msg("Consumer wat does not match the poked wat")]
     WrongWat,
