@@ -29,14 +29,14 @@ name = "single_val_consumer"
 crate = "programs/uscribes/single_val/consumer"
 artifact = "uscribe_single_val_consumer.so"
 id = "12GQBmek8oyDSCcQdA9RvdtbSeT2AvjuR4WzFohiNhJe"
-hash = "b4ed6e3a6a4a3193d08b979b12e8f8a1afdecc6bfbe473b0316c789ab79e0a98"
+hash = "10f9accde0b6ecdbe3e26907e9d21c2cec699b9c90ce9b6532ae3694e90f11c8"
 
 [[program]]
 name = "single_val_router"
 crate = "programs/uscribes/single_val/router"
 artifact = "uscribe_single_val_router.so"
 id = "3pjNHmz4ZuxVAU51K5EFy3g2Mb4M5XbxCMdATg7akTrS"
-hash = "361b0d71f8dbfcebae83704b20f1077c090e2e9a18e9d06856ca38673a8956e2"
+hash = "ec68759e663be9f8a274e0c3f723abcf95c44748042b5285ecfb2f0338173259"
 
 # A program somebody else wrote, which this system depends on. `verify` gets
 # its bytes from its own image, not from `target/deploy`.
