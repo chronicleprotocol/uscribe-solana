@@ -44,10 +44,10 @@ fn verifier_initialize_cannot_run_twice() {
 }
 
 //------------------------------------------------------------------------------
-// val.init_factory
+// consumer.init_factory
 
 #[test]
-fn val_init_factory_rejects_config_not_owned_by_verifier() {
+fn consumer_init_factory_rejects_config_not_owned_by_verifier() {
     let mut env = Env::new();
     env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
     let mut ix = env.init_val_factory_ix(env.factory_owner.pubkey(), env.payer.pubkey());
@@ -58,7 +58,7 @@ fn val_init_factory_rejects_config_not_owned_by_verifier() {
 }
 
 #[test]
-fn val_init_factory_rejects_non_executable_verifier_program() {
+fn consumer_init_factory_rejects_non_executable_verifier_program() {
     let mut env = Env::new();
     env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
     let mut ix = env.init_val_factory_ix(env.factory_owner.pubkey(), env.payer.pubkey());
@@ -68,7 +68,7 @@ fn val_init_factory_rejects_non_executable_verifier_program() {
 }
 
 #[test]
-fn val_init_factory_rejects_non_upgrade_authority_payer() {
+fn consumer_init_factory_rejects_non_upgrade_authority_payer() {
     let mut env = Env::new();
     env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
     let ix = env.init_val_factory_ix(env.factory_owner.pubkey(), env.outsider.pubkey());
@@ -77,7 +77,7 @@ fn val_init_factory_rejects_non_upgrade_authority_payer() {
 }
 
 #[test]
-fn val_init_factory_binds_verifier_and_roles() {
+fn consumer_init_factory_binds_verifier_and_roles() {
     let mut env = Env::new();
     env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
     env.init_val_factory(env.factory_owner.pubkey()).unwrap();
@@ -88,7 +88,7 @@ fn val_init_factory_binds_verifier_and_roles() {
 }
 
 #[test]
-fn val_init_factory_cannot_run_twice() {
+fn consumer_init_factory_cannot_run_twice() {
     let mut env = Env::new();
     env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
     env.init_val_factory(env.factory_owner.pubkey()).unwrap();
