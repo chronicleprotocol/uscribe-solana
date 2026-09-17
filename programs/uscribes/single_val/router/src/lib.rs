@@ -4,7 +4,7 @@ use anchor_lang::prelude::*;
 use solana_program::keccak;
 use solana_program::program::set_return_data;
 
-declare_id!("8wNEW9tmwNZ3tAtGBh7edZfkpWAXQBpU7xWinh7jVN2K");
+declare_id!("3pjNHmz4ZuxVAU51K5EFy3g2Mb4M5XbxCMdATg7akTrS");
 
 /// # single_val Router
 ///
