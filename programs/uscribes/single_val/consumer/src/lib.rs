@@ -15,6 +15,11 @@ declare_id!("12GQBmek8oyDSCcQdA9RvdtbSeT2AvjuR4WzFohiNhJe");
 /// Anchor discriminator of the router's `pull`: `sha256("global:pull")[..8]`.
 pub const PULL_DISCRIMINATOR: [u8; 8] = [78, 119, 161, 115, 9, 167, 75, 125];
 
+/// The largest acceptable consumer name, in bytes.
+pub const MAX_LEN_NAME: usize = 128;
+/// The largest acceptable proof URI, in bytes.
+pub const MAX_LEN_PROOF_URI: usize = 256;
+
 /// Tells the router to pull. The router copies from this consumer only if it
 /// points to it. If not, the call is a no-op. Thus a poke lands whether or
 /// not the router points back.
@@ -46,8 +51,9 @@ fn cpi_pull<'info>(
 /// Protocol, from the verifier. The consumer ensures `age` to be strictly
 /// increasing.
 ///
-/// Roles:
-///     - `owner` - retires and revives consumers.
+/// ## Roles
+///
+/// - `owner` - retires and revives consumers.
 ///
 /// ---
 ///
@@ -86,19 +92,21 @@ pub mod uscribe_single_val_consumer {
     /// Only callable by the owner.
     pub fn set_owner(ctx: Context<SetOwner>, new_owner: Pubkey) -> Result<()> {
         let f = &mut ctx.accounts.factory;
-        emit!(OwnerUpdated {
-            old_owner: f.owner,
-            new_owner
-        });
-        f.owner = new_owner;
+        if f.owner != new_owner {
+            emit!(OwnerUpdated {
+                old_owner: f.owner,
+                new_owner
+            });
+            f.owner = new_owner;
+        }
         Ok(())
     }
 
     //------------------------------------------------------------------------------
     // Consumer Management
 
-    /// Retires a consumer. The value becomes zero and pokes stop.
-    /// Also updates the router.
+    /// Retires a consumer. The value becomes zero and further pokes are
+    /// disabled. Also updates the router.
     ///
     /// Only callable by the owner.
     pub fn offboard(ctx: Context<Offboard>) -> Result<()> {
@@ -133,8 +141,7 @@ pub mod uscribe_single_val_consumer {
         Ok(())
     }
 
-    /// Re-enable poking. The value stays zero until
-    /// the next poke.
+    /// Re-enable poking. The value stays zero until the next poke.
     ///
     /// Only callable by the owner.
     pub fn onboard(ctx: Context<Onboard>) -> Result<()> {
@@ -153,11 +160,11 @@ pub mod uscribe_single_val_consumer {
     /// Permissionless, but the creator must sign. The seeds hold the
     /// creator and a salt provided by the creator.
     ///
-    /// `name`:  The consumer name. 128 bytes at most.
+    /// `name`: The consumer name. 128 bytes at most.
     /// `nonce`: The creator's salt.
     pub fn create(ctx: Context<Create>, name: String, nonce: u64) -> Result<()> {
         require!(
-            !name.is_empty() && name.len() <= MAX_NAME,
+            !name.is_empty() && name.len() <= MAX_LEN_NAME,
             ValError::BadName
         );
         let wat = keccak::hash(name.as_bytes()).to_bytes();
@@ -240,7 +247,10 @@ pub mod uscribe_single_val_consumer {
             proof_uri,
         } = args;
         require!(payload.len() == 64, ValError::BadPayload);
-        require!(proof_uri.len() <= MAX_PROOF_URI, ValError::ProofUriTooLong);
+        require!(
+            proof_uri.len() <= MAX_LEN_PROOF_URI,
+            ValError::ProofUriTooLong
+        );
 
         // Word 0: uint48 age. The padding must be zero, as abi.decode needs.
         require!(payload[..26] == [0u8; 26], ValError::BadPayload);
@@ -355,12 +365,6 @@ impl Factory {
     pub const SEED: &'static [u8] = b"factory";
 }
 
-// TODO(mp): Add _LEN suffix? Update comment re uScribe = uScribe EVM?
-/// The largest consumer name. As in uScribe, `wat = keccak256(name)`.
-pub const MAX_NAME: usize = 128;
-/// The largest proof URI.
-pub const MAX_PROOF_URI: usize = 256;
-
 /// A consumer. The PDA is at `["consumer", creator, nonce]`.
 ///
 /// The first three fields are the val/age ABI. Each val/age account starts
@@ -387,22 +391,23 @@ pub struct Consumer {
     pub router: Pubkey,
     pub creator: Pubkey,
     pub nonce: u64,
-    pub bump: u8,
     /// The decimal places of `val`. Always [`Self::DECIMALS`].
     pub decimals: u8,
     /// Set by `offboard` and cleared by `onboard`. While true, pokes fail.
     pub offboarded: bool,
-    #[max_len(MAX_NAME)]
+    /// PDA bump seed.
+    pub bump: u8,
+    #[max_len(MAX_LEN_NAME)]
     pub name: String,
     /// The proof URI of the latest poke, for example `ipfs://…`. It is part
     /// of the message the validators signed. Thus the value has a proof.
-    #[max_len(MAX_PROOF_URI)]
+    #[max_len(MAX_LEN_PROOF_URI)]
     pub proof_uri: String,
 }
 
 impl Consumer {
     pub const SEED: &'static [u8] = b"consumer";
-    /// The value is 18-decimal fixed point, as poked. uScribe uses uint128.
+    /// The value is a 18-decimal fixed point.
     pub const DECIMALS: u8 = 18;
 }
 
@@ -511,7 +516,9 @@ pub struct SetOwner<'info> {
     pub authority: Signer<'info>,
 }
 
-/// `offboard`: retire a consumer. Only the factory owner.
+/// `offboard`: retire a consumer.
+///
+/// Only callable by the factory owner.
 #[derive(Accounts)]
 pub struct Offboard<'info> {
     #[account(seeds = [Factory::SEED], bump = factory.bump)]
@@ -535,8 +542,9 @@ pub struct Offboard<'info> {
     pub router: Option<UncheckedAccount<'info>>,
 }
 
-/// `onboard`: put a consumer back in service. The value stays zero until the
-/// next poke. Thus the router has nothing to copy.
+/// `onboard`: revive a consumer. The value stays zero until the next poke.
+///
+/// Only callable by the factory owner.
 #[derive(Accounts)]
 pub struct Onboard<'info> {
     #[account(seeds = [Factory::SEED], bump = factory.bump)]

@@ -6,6 +6,15 @@ use solana_program::program::set_return_data;
 
 declare_id!("3pjNHmz4ZuxVAU51K5EFy3g2Mb4M5XbxCMdATg7akTrS");
 
+/// The largest acceptable router name, in bytes.
+pub const MAX_LEN_NAME: usize = 128;
+
+/// The val/age ABI. A consumer account starts with the 8-byte discriminator,
+/// then `wat`, then `val`, then `age`. The router reads the last two here.
+const VAL_OFFSET: usize = 40;
+const AGE_OFFSET: usize = 56;
+const VAL_AGE_END: usize = 64;
+
 /// # single_val Router
 ///
 /// Router implementation for `(val, age)` payloads.
@@ -16,8 +25,9 @@ declare_id!("3pjNHmz4ZuxVAU51K5EFy3g2Mb4M5XbxCMdATg7akTrS");
 /// Note that a router does not have to hold the same `wat` as the consumer it
 /// points to.
 ///
-/// Roles:
-///     - `owner` - points a live router at a different consumer.
+/// ## Roles
+///
+/// - `owner` - points a live router at a different consumer.
 ///
 /// ---
 ///
@@ -51,11 +61,13 @@ pub mod uscribe_single_val_router {
     /// Only callable by the owner.
     pub fn set_owner(ctx: Context<SetOwner>, new_owner: Pubkey) -> Result<()> {
         let f = &mut ctx.accounts.factory;
-        emit!(OwnerUpdated {
-            old_owner: f.owner,
-            new_owner
-        });
-        f.owner = new_owner;
+        if f.owner != new_owner {
+            emit!(OwnerUpdated {
+                old_owner: f.owner,
+                new_owner
+            });
+            f.owner = new_owner;
+        }
         Ok(())
     }
 
@@ -69,11 +81,11 @@ pub mod uscribe_single_val_router {
     /// creator. Thus no other key can take the address, and no shared counter
     /// puts mints in sequence.
     ///
-    /// `name`:  The pair name, for example `ETH/USD`. 128 bytes at most.
+    /// `name`: The name, for example `ETH/USD`. 128 bytes at most.
     /// `nonce`: The creator's salt.
     pub fn create(ctx: Context<Create>, name: String, nonce: u64) -> Result<()> {
         require!(
-            !name.is_empty() && name.len() <= MAX_NAME,
+            !name.is_empty() && name.len() <= MAX_LEN_NAME,
             RouterError::BadName
         );
         let wat = keccak::hash(name.as_bytes()).to_bytes();
@@ -218,25 +230,18 @@ pub struct Router {
     pub creator: Pubkey,
     /// The creator's salt. It lets one creator make many routers.
     pub nonce: u64,
-    pub bump: u8,
     /// The decimal places of `val`. Always [`Router::DECIMALS`]. It is here,
     /// and not only a constant, so a client that reads the account alone can
     /// see the scale.
     pub decimals: u8,
-    /// The pair name, for example `ETH/USD`. A reader cannot get it back from
+    /// PDA bump seed.
+    pub bump: u8,
+    // TODO(mp): NEVER USE "pair name", we support more than just pairs.
+    /// The name, for example `ETH/USD`. A reader cannot get it back from
     /// `wat`, because `wat` is a hash. Thus the name is here as well.
-    #[max_len(MAX_NAME)]
+    #[max_len(MAX_LEN_NAME)]
     pub name: String,
 }
-
-/// The largest pair name.
-pub const MAX_NAME: usize = 128;
-
-/// The val/age ABI. A consumer account starts with the 8-byte discriminator,
-/// then `wat`, then `val`, then `age`. The router reads the last two here.
-const VAL_OFFSET: usize = 40;
-const AGE_OFFSET: usize = 56;
-const VAL_AGE_END: usize = 64;
 
 impl Router {
     pub const SEED: &'static [u8] = b"router";

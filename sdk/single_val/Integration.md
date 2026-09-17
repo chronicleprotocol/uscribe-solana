@@ -77,8 +77,8 @@ offset  size  field
     96    32  consumer
    128    32  creator
    160     8  nonce
-   168     1  bump
-   169     1  decimals
+   168     1  decimals
+   169     1  bump
    170     4  name length      u32, little-endian
    174     n  name
 ```

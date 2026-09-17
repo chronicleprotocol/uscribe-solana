@@ -11,9 +11,25 @@ This program maintains a global config PDA with a validator set stored in the
 Ethereum address format and a `bar` value. All oracle updates, called `pokes`,
 must be signed by `bar` validators from the config set.
 
-The forward is a CPI signed by the verifier's *poke authority*, the PDA `["poke", keccak(wat ++ keccak(payload) ++ keccak(proof_uri))]` over the poke arguments. A consumer recomputes that digest from the arguments it receives and requires that PDA as the signer. It needs no knowledge of how the validators signed. Solana passes a signer flag on through CPI, so a program the verifier pokes could otherwise pass a fixed authority on to another consumer with a payload of its own. An authority derived from the digest is worth nothing away from its message. See the [consumer interface](crates/consumer-interface/src/lib.rs).
+The forward is a CPI signed by the verifier's *poke authority*, the PDA
+`["poke", keccak(wat ++ keccak(payload) ++ keccak(proof_uri))]` over the poke
+arguments. A consumer recomputes that digest from the arguments it receives and
+requires that PDA as the signer. It needs no knowledge of how, and which,
+validators signed.
 
-The existing (val,age) `consumer` is also paired with a `router` which is the contract that should be read by the client. The `router` has a the `consumer` it reads from set in config, with this value being updatable by an owner. The `consumer` implementation also has its respective `router` stored and when poked it will call `pull` on the router such that the `router` and `consumer` are always in-sync. This mechanism allows for two consumers to be poked in parallel, representing the current and upgraded data model for testing. Once required the `router` can be pointed at the new `consumer` without any changes required by those reading from the `router` as an oracle. Since the `router` always stores the current (val,age) pair itself, a reader of the oracle only needs to reference the `router` in a transaction that reads the oracle and so requires no awareness of the current `consumer`.
+The existing `(val, age)` `consumer` is also paired with a `router` which is the
+contract that should be read by the client. The `router` has a the `consumer` it
+reads from set in config, with this value being updatable by an owner.
+The `consumer` implementation also has its respective `router` stored and when
+poked it will call `pull` on the router such that the `router` and `consumer`
+are always in-sync. This mechanism allows for two consumers to be poked in
+parallel, representing the current and upgraded data model for testing.
+
+Once required the `router` can be pointed at the new `consumer` without any
+changes required by those reading from the `router` as an oracle.
+Since the `router` always stores the current (val,age) pair itself, a reader of
+the oracle only needs to reference the `router` in a transaction that reads the
+oracle and so requires no awareness of the current `consumer`.
 
 ### Consumers
 

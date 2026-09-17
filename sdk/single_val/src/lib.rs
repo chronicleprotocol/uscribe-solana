@@ -49,7 +49,7 @@ const AGE_OFFSET: usize = 56;
 const PREFIX_END: usize = 64;
 
 // Router layout: <val/age prefix> ++ consumer_program ++ consumer ++ creator
-// ++ nonce ++ bump ++ decimals ++ name.
+// ++ nonce ++ decimals ++ bump ++ name.
 //
 // `name` is a Borsh string: four bytes of length, then the bytes. It comes
 // last, thus a change to its length moves nothing before it.
@@ -57,8 +57,8 @@ const ROUTER_PROGRAM: usize = 64;
 const ROUTER_CONSUMER: usize = 96;
 const ROUTER_CREATOR: usize = 128;
 const ROUTER_NONCE: usize = 160;
-const ROUTER_BUMP: usize = 168;
-const ROUTER_DECIMALS: usize = 169;
+const ROUTER_DECIMALS: usize = 168;
+const ROUTER_BUMP: usize = 169;
 const ROUTER_NAME_LEN: usize = 170;
 const ROUTER_FIXED_END: usize = 174;
 
@@ -181,9 +181,9 @@ pub mod parse {
                 data[ROUTER_CONSUMER..ROUTER_CREATOR].try_into().unwrap(),
             ),
             creator: Pubkey::new_from_array(data[ROUTER_CREATOR..ROUTER_NONCE].try_into().unwrap()),
-            nonce: u64::from_le_bytes(data[ROUTER_NONCE..ROUTER_BUMP].try_into().unwrap()),
-            bump: data[ROUTER_BUMP],
+            nonce: u64::from_le_bytes(data[ROUTER_NONCE..ROUTER_DECIMALS].try_into().unwrap()),
             decimals: data[ROUTER_DECIMALS],
+            bump: data[ROUTER_BUMP],
             name: {
                 let len =
                     u32::from_le_bytes(data[ROUTER_NAME_LEN..ROUTER_FIXED_END].try_into().unwrap())

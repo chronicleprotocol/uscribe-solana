@@ -109,7 +109,7 @@ fn create_fails_if_the_name_is_empty() {
 fn create_fails_if_the_name_is_too_long() {
     let mut env = Env::bootstrapped();
     let anyone = env.outsider.insecure_clone();
-    let name = "X".repeat(129); // MAX_NAME is 128
+    let name = "X".repeat(129); // MAX_LEN_NAME is 128
     assert_err(env.create_consumer_as(&anyone, &name, 0), "BadName");
 }
 
@@ -215,7 +215,7 @@ fn poke_fails_if_the_proof_uri_is_too_long() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let age = env.next_age();
-    let uri = format!("ipfs://{}", "x".repeat(256)); // MAX_PROOF_URI is 256
+    let uri = format!("ipfs://{}", "x".repeat(256)); // MAX_LEN_PROOF_URI is 256
     let args = PokeArgs {
         proof_uri: Some(uri),
         ..PokeArgs::new(age, E18)
@@ -536,7 +536,7 @@ fn poke_accepts_a_proof_uri_of_maximum_length() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let age = env.next_age();
-    let uri = "i".repeat(128); // MAX_PROOF_URI
+    let uri = "i".repeat(128); // MAX_LEN_PROOF_URI
     let args = PokeArgs {
         proof_uri: Some(uri.clone()),
         ..PokeArgs::new(age, E18)
@@ -553,7 +553,7 @@ fn poke_accepts_a_proof_uri_of_maximum_length() {
 fn create_accepts_a_name_of_maximum_length() {
     let mut env = Env::bootstrapped();
     let anyone = env.outsider.insecure_clone();
-    let name = "N".repeat(128); // MAX_NAME
+    let name = "N".repeat(128); // MAX_LEN_NAME
     env.create_consumer_as(&anyone, &name, 0).unwrap();
     let store: uscribe_single_val_consumer::Consumer =
         env.fetch(&consumer_pda(&anyone.pubkey(), 0));
