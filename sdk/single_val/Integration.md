@@ -2,8 +2,6 @@
 
 Information on reading a Chronicle (val, age) pair oracle from a Solana program.
 
-You read **one account**: the router.
-
 The router holds the latest `(val, age)`, the pair name, and the scale. It
 also holds a pointer to the consumer behind it, but you do not need that
 account. A poke of the consumer writes the router in the same transaction,
@@ -100,9 +98,6 @@ reads both.
 | `NotValAgeStore` | 7003 | The account is too small for a val/age prefix. |
 | `NoValue` | 7004 | The router holds no value. Nobody poked it yet. |
 | `AccountBorrowFailed` | 7005 | Another borrow holds the account data. |
-| `WrongProgram` | 7006 | The given program is not the router program. |
-| `CpiFailed` | 7007 | The call to the router failed. |
-| `BadReturnData` | 7008 | The router gave no data, or bad data. |
 
 ## Licence
 

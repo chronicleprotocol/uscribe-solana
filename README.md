@@ -35,10 +35,8 @@ Updating multiple `consumers` for the same `router` reduces risks during
 
 ## Customer SDK
 
-The SDK provides two methods for reading from a `router`:
-
-- Non CPI: reads the `router` account's current payload directly.
-- CPI: calls the `router`'s read function.
+The SDK reads the `router` account directly. It makes no CPI, and it needs no
+account but the `router`.
 
 See [sdk/single_val/Integration.md](sdk/single_val/Integration.md) for docs on SDK usage.
 

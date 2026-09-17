@@ -7488,7 +7488,6 @@ name = "uscribe-single-val-sdk"
 version = "0.1.0"
 dependencies = [
  "anchor-lang",
- "borsh",
  "proptest",
  "solana-program",
  "uscribe-single-val-consumer",
