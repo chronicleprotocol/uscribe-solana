@@ -72,17 +72,6 @@ config from mainnet:
 cargo xtask e2e --with-squads
 ```
 
-There is also an optional integration test against the API providing ECDSA
-signatures. It runs against a local deploy, started independently:
-
-```bash
-# In terminal 1
-solana-test-validator --reset
-
-# In terminal 2, expects API on localhost
-cargo xtask deploy && cargo xtask integration
-```
-
 ## Deployment
 
 See [docs/Deployment.md](docs/Deployment.md).

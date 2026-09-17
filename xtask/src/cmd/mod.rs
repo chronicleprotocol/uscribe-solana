@@ -1,6 +1,5 @@
 pub mod deploy;
 pub mod e2e;
-pub mod integration;
 pub mod verify;
 
 /// The three program ids declared by the program crates.

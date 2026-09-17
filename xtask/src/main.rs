@@ -19,7 +19,6 @@
 //! cargo xtask set-upgrade-authority --new-authority <VAULT>
 //! cargo xtask status
 //! cargo xtask verify             # a repeatable build, then compare
-//! cargo xtask integration        # validators and poke data from API [optional]
 //! ```
 //!
 use anyhow::Result;
@@ -103,8 +102,6 @@ enum Command {
     SetUpgradeAuthority(cmd::deploy::UpgradeAuthorityArgs),
     /// Show what is deployed and who holds every role.
     Status,
-    /// Smoke test using validators and signed poke data from API.
-    Integration(cmd::integration::Args),
 }
 
 fn main() -> Result<()> {
@@ -143,7 +140,6 @@ fn main() -> Result<()> {
         Command::InitRouter => cmd::deploy::router(&rpc, &payer),
         Command::SetOwner(args) => cmd::deploy::set_owner(&rpc, &payer, args),
         Command::Status => cmd::deploy::status(&rpc).map(|_| ()),
-        Command::Integration(args) => cmd::integration::run(&rpc, &payer, args),
         Command::Build
         | Command::Test { .. }
         | Command::Idl

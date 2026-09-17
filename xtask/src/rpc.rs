@@ -69,16 +69,6 @@ impl Rpc {
         self.client.get_account(key).is_ok()
     }
 
-    /// Airdrops `sol`, retrying while the faucet warms up.
-    ///
-    /// `solana-test-validator` serves RPC before its faucet is ready, so the
-    /// first requests after startup can fail with a rate-limit error even on a
-    /// brand-new local cluster.
-    /// The endpoint this talks to.
-    pub fn url(&self) -> &str {
-        &self.url
-    }
-
     /// True while the endpoint is a local validator. Only such a cluster has
     /// a faucet this can draw on.
     pub fn is_local(&self) -> bool {
@@ -88,6 +78,11 @@ impl Rpc {
             .any(|h| url.contains(h))
     }
 
+    /// Airdrops `sol`, retrying while the faucet warms up.
+    ///
+    /// `solana-test-validator` serves RPC before its faucet is ready, so the
+    /// first requests after startup can fail with a rate-limit error even on a
+    /// brand-new local cluster.
     pub fn airdrop(&self, key: &Pubkey, sol: f64) -> Result<()> {
         let lamports = (sol * 1_000_000_000.0) as u64;
         let mut last = None;
