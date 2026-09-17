@@ -10,7 +10,7 @@ use anchor_lang::solana_program::instruction::{AccountMeta, Instruction};
 use anchor_lang::solana_program::program::invoke;
 use consumer_interface::{expected_poke_authority, PokeArgs};
 
-declare_id!("12GQBmek8oyDSCcQdA9RvdtbSeT2AvjuR4WzFohiNhJe");
+declare_id!("8ZhqcHyKqBhwXCCYktVcoZLNSAfMFLv6Vw3rYoNKFs5P");
 
 /// Anchor discriminator of the router's `pull`: `sha256("global:pull")[..8]`.
 pub const PULL_DISCRIMINATOR: [u8; 8] = [78, 119, 161, 115, 9, 167, 75, 125];
@@ -224,10 +224,7 @@ pub mod uscribe_single_val_consumer {
     ///
     /// `args`: The `wat`, the `payload` and the `proof_uri`.
     pub fn poke<'info>(ctx: Context<'info, Poke<'info>>, args: PokeArgs) -> Result<()> {
-        // The signer must be the verifier's poke authority for these exact
-        // arguments. A signer flag passes through CPI, thus a fixed authority
-        // would let any program the verifier poked poke this consumer with a
-        // payload of its own. The arguments in the seeds stop that.
+        // The signer must be the verifier's poke authority for the given arguments.
         require_keys_eq!(
             ctx.accounts.poke_authority.key(),
             expected_poke_authority(&ctx.accounts.consumer.verifier_program, &args),
@@ -375,15 +372,16 @@ pub struct Consumer {
     pub val: u128,
     pub age: u64,
 
-    /// Copied from the factory: the verifier program this consumer trusts.
+    /// Copied from the factory: the verifier program this consumer is poked
+    /// by.
     /// Its poke authority for the message signs each `poke`.
     pub verifier_program: Pubkey,
     /// Copied from the factory: the verifier config PDA.
     pub verifier_config: Pubkey,
     /// Copied from the factory: the router program.
     pub router_program: Pubkey,
-    /// Set by `init_router`. While it is set, a poke and an offboard tell
-    /// this router to pull.
+    /// Set by `init_router`. While it is set, a poke and an offboard 
+    /// will both call pull on this router.
     pub router: Pubkey,
     pub creator: Pubkey,
     pub nonce: u64,
@@ -431,7 +429,7 @@ pub struct InitFactory<'info> {
     #[account(owner = verifier_program.key())]
     pub verifier_config: UncheckedAccount<'info>,
 
-    /// The router program that consumers tell to pull. It is bound here, not
+    /// The router program that consumers call to pull. It is bound here, not
     /// per consumer. Anyone can call `create`, thus a caller must not be able
     /// to choose the router.
     /// CHECK: must be executable. It is only a CPI target.
@@ -525,8 +523,8 @@ pub struct Offboard<'info> {
     /// CHECK: must be the factory owner.
     #[account(constraint = authority.key() == factory.owner @ ValError::NotOwner)]
     pub authority: Signer<'info>,
-    // The retirement must reach the router. These two accounts do that.
-    // They are optional, because a consumer can have no router.
+    // The retirement must reach the router.
+    // Optional because a consumer can have no router.
     /// CHECK: pinned by `address` to the consumer's router program.
     #[account(address = consumer.router_program)]
     pub router_program: Option<UncheckedAccount<'info>>,
