@@ -94,7 +94,7 @@ reads both.
 |---|---|---|
 | `InvalidOwner` | 7000 | The router program does not own the account. |
 | `InvalidRoute` | 7001 | The account is too short, or its discriminator is wrong. |
-| `WrongRoute` | 7002 | The account is not a router PDA. |
+| `WrongRoute` | 7002 | Not produced any more. The number is kept so the others do not move. |
 | `NotValAgeStore` | 7003 | The account is too small for a val/age prefix. |
 | `NoValue` | 7004 | The router holds no value. Nobody poked it yet. |
 | `AccountBorrowFailed` | 7005 | Another borrow holds the account data. |
