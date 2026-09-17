@@ -3239,6 +3239,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "19f132c84eca552bf34cab8ec81f1c1dcc229b811638f9d283dceabe58c5569e"
 
 [[package]]
+name = "poke-forwarder"
+version = "0.1.0"
+dependencies = [
+ "solana-program",
+]
+
+[[package]]
 name = "polyval"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7498,6 +7505,7 @@ dependencies = [
  "consumer-interface",
  "k256",
  "litesvm",
+ "poke-forwarder",
  "proptest",
  "solana-commitment-config",
  "solana-compute-budget-interface",

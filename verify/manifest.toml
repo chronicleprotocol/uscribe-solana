@@ -22,21 +22,21 @@ name = "verifier"
 crate = "programs/verifier"
 artifact = "verifier.so"
 id = "9cUeXZZtPicgqMUBmhcBF24FKnmzZ8Ai8K5nkMNBNGNR"
-hash = "c9cd3355b59089be3352ec3cba14e48156d75565eefc9290dd9755ab4922d2f9"
+hash = "8622bc2ba9d08ca2c93c64d94276e89cc10883282684e597c6a2010b8965ccda"
 
 [[program]]
 name = "single_val_consumer"
 crate = "programs/uscribes/single_val/consumer"
 artifact = "uscribe_single_val_consumer.so"
 id = "12GQBmek8oyDSCcQdA9RvdtbSeT2AvjuR4WzFohiNhJe"
-hash = "53cb4de2f7544447e0251c85ffe92d5ca4d8916833806c82732e563d0b0c2069"
+hash = "b4ed6e3a6a4a3193d08b979b12e8f8a1afdecc6bfbe473b0316c789ab79e0a98"
 
 [[program]]
 name = "single_val_router"
 crate = "programs/uscribes/single_val/router"
 artifact = "uscribe_single_val_router.so"
 id = "3pjNHmz4ZuxVAU51K5EFy3g2Mb4M5XbxCMdATg7akTrS"
-hash = "ec68759e663be9f8a274e0c3f723abcf95c44748042b5285ecfb2f0338173259"
+hash = "361b0d71f8dbfcebae83704b20f1077c090e2e9a18e9d06856ca38673a8956e2"
 
 # A program somebody else wrote, which this system depends on. `verify` gets
 # its bytes from its own image, not from `target/deploy`.

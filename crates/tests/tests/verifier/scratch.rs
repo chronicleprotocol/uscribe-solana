@@ -174,6 +174,7 @@ fn poke_finalize_fails_if_the_message_does_not_match() {
                 config: verifier_config(),
                 scratch: poke_scratch_pda(&env.payer.pubkey(), &consumer.wat),
                 payer: env.payer.pubkey(),
+                poke_authority: poke_authority_pda(&consumer.wat, &other_payload, &proof_uri),
                 consumer_program: uscribe_single_val_consumer::ID,
                 consumer: consumer.address,
             },
@@ -552,4 +553,46 @@ fn poke_accumulate_emits_the_signers_of_each_batch() {
     let mut all: Vec<u8> = env.validators.iter().map(|v| v.addr[0]).collect();
     all.sort_unstable();
     assert_eq!(seen, all);
+}
+
+/// The relayer names the poke authority on finalize. It must be the PDA of
+/// the digest of the finalize arguments. Any other account fails, and the
+/// consumer is never poked.
+#[test]
+fn poke_finalize_fails_if_the_poke_authority_is_not_for_this_message() {
+    let mut env = Env::bootstrapped(); // bar = 1
+    let consumer = env.create_consumer("ETH/USD");
+    let payload = encode_poke_data(1_000_000, 3000 * E18);
+    let proof_uri = "ipfs://proof".to_string();
+    let digest = digest_of(&consumer.wat, &payload, &proof_uri);
+    env.poke_open(consumer.wat, digest).unwrap();
+    env.poke_accumulate(consumer.wat, vec![env.validators[0].sign(&digest)])
+        .unwrap();
+
+    // The authority of a different message, and a random key.
+    let other = poke_authority_pda(&consumer.wat, &encode_poke_data(2_000_000, E18), &proof_uri);
+    for wrong in [other, solana_sdk::pubkey::Pubkey::new_unique()] {
+        let ix = solana_sdk::instruction::Instruction {
+            program_id: verifier::ID,
+            accounts: anchor_lang::ToAccountMetas::to_account_metas(
+                &verifier::accounts::PokeFinalize {
+                    config: verifier_config(),
+                    scratch: poke_scratch_pda(&env.payer.pubkey(), &consumer.wat),
+                    payer: env.payer.pubkey(),
+                    poke_authority: wrong,
+                    consumer_program: uscribe_single_val_consumer::ID,
+                    consumer: consumer.address,
+                },
+                None,
+            ),
+            data: anchor_lang::InstructionData::data(&verifier::instruction::PokeFinalize {
+                wat: consumer.wat,
+                payload: payload.clone(),
+                proof_uri: proof_uri.clone(),
+            }),
+        };
+        assert_err(env.send(ix, &[]), "WrongPokeAuthority");
+    }
+    let s: uscribe_single_val_consumer::Consumer = env.fetch(&consumer.address);
+    assert_eq!(s.age, 0, "the consumer was never poked");
 }

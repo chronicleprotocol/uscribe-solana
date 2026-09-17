@@ -1,7 +1,7 @@
 //! Val consumer Tests
 
 use anchor_lang::{AnchorDeserialize, InstructionData};
-use solana_sdk::instruction::Instruction;
+use solana_sdk::instruction::{AccountMeta, Instruction};
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::{Keypair, Signer};
 use uscribe_tests::*;
@@ -261,7 +261,7 @@ fn poke_fails_if_the_caller_is_not_the_verifier() {
         program_id: uscribe_single_val_consumer::ID,
         accounts: anchor_lang::ToAccountMetas::to_account_metas(
             &uscribe_single_val_consumer::accounts::Poke {
-                verifier: env.outsider.pubkey(),
+                poke_authority: env.outsider.pubkey(),
                 consumer: consumer.address,
             },
             None,
@@ -649,4 +649,64 @@ fn init_router_is_not_open_to_a_front_runner() {
         0,
         "the attacker's router stays inert"
     );
+}
+
+//------------------------------------------------------------------------------
+// The poke authority
+
+/// The verifier pokes any program the relayer names, and a signer flag passes
+/// on through CPI. A program in the middle can therefore poke the real
+/// consumer with the authority it was handed, and a payload of its own. The
+/// authority is the PDA of the message digest, thus the consumer derives a
+/// different key from the forged arguments and refuses.
+#[test]
+fn poke_fails_if_a_forwarder_rewrites_the_payload() {
+    let mut env = Env::bootstrapped();
+    let consumer = env.create_consumer("ETH/USD");
+    let forwarder = env.install_program("poke_forwarder");
+
+    // An honest poke first, so the consumer holds a value to protect.
+    let age = env.next_age();
+    env.poke(&consumer, age, E18).unwrap();
+
+    // A relayer with real signatures over a real message finalizes into the
+    // forwarder, and hands it the real consumer as extra accounts.
+    let age = env.next_age();
+    let payload = encode_poke_data(age, 2 * E18);
+    let proof_uri = "ipfs://proof".to_string();
+    let digest = digest_of(&consumer.wat, &payload, &proof_uri);
+    env.poke_open(consumer.wat, digest).unwrap();
+    env.poke_accumulate(consumer.wat, vec![env.validators[0].sign(&digest)])
+        .unwrap();
+    let mut accounts = anchor_lang::ToAccountMetas::to_account_metas(
+        &verifier::accounts::PokeFinalize {
+            config: verifier_config(),
+            scratch: poke_scratch_pda(&env.payer.pubkey(), &consumer.wat),
+            payer: env.payer.pubkey(),
+            poke_authority: poke_authority_pda(&consumer.wat, &payload, &proof_uri),
+            consumer_program: forwarder,
+            consumer: consumer.address,
+        },
+        None,
+    );
+    accounts.push(AccountMeta::new_readonly(
+        uscribe_single_val_consumer::ID,
+        false,
+    ));
+    accounts.push(AccountMeta::new(consumer.address, false));
+    let ix = Instruction {
+        program_id: verifier::ID,
+        accounts,
+        data: anchor_lang::InstructionData::data(&verifier::instruction::PokeFinalize {
+            wat: consumer.wat,
+            payload,
+            proof_uri,
+        }),
+    };
+    assert_err(env.send(ix, &[]), "NotVerifier");
+
+    // The forged val never landed.
+    let s: uscribe_single_val_consumer::Consumer = env.fetch(&consumer.address);
+    assert_eq!(s.val, E18);
+    assert_ne!(s.val, poke_forwarder::FORGED_VAL);
 }
