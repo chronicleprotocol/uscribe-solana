@@ -321,7 +321,7 @@ pub mod uscribe_single_val_consumer {
     /// value.
     pub fn read_with_age(ctx: Context<Read>) -> Result<()> {
         let s = &ctx.accounts.consumer;
-        require!(s.age != 0, ConsumerError::NoValue); // TODO(mp): ConsumerError -> ConsumerError.
+        require!(s.age != 0, ConsumerError::NoValue);
         let mut buf = Vec::new();
         ValueAge {
             val: s.val,
