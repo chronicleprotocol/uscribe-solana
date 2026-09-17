@@ -316,7 +316,7 @@ fn poke_accumulate_fails_if_a_validator_signs_twice() {
     let d = digest("some chronicle message");
     let sig = env.validators[0].sign(&d);
     assert_err(
-        open_and_accumulate(&mut env, d, vec![sig.clone(), sig]),
+        open_and_accumulate(&mut env, d, vec![sig, sig]),
         "DuplicateSigner",
     );
 }

@@ -134,8 +134,6 @@ impl Rpc {
     }
 }
 
-/// Loads a keypair from a Solana CLI JSON file.
-
 /// Loads the deployer keypair and prints its public key.
 ///
 /// The print is the cheap check that you are about to sign as who you think you
@@ -146,6 +144,7 @@ pub fn resolve_signer(path: &str) -> Result<Keypair> {
     Ok(signer)
 }
 
+/// Loads a keypair from a Solana CLI JSON file.
 pub fn load_keypair(path: &str) -> Result<Keypair> {
     let raw = std::fs::read_to_string(path).with_context(|| format!("reading keypair {path}"))?;
     let bytes: Vec<u8> = serde_json::from_str(&raw)?;
