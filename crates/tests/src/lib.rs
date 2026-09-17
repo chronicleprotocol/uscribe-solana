@@ -365,7 +365,7 @@ impl Env {
         let mut env = Self::new();
         env.validators = gen_validators(validator_count);
         env.init_verifier(env.verifier_owner.pubkey(), bar).unwrap();
-        env.init_val_factory(env.factory_owner.pubkey()).unwrap();
+        env.init_val_factory().unwrap();
         env.init_router_factory(env.factory_owner.pubkey()).unwrap();
         let addrs: Vec<[u8; 20]> = env.validators.iter().map(|v| v.addr).collect();
         env.lift(&addrs).unwrap();
@@ -655,7 +655,7 @@ impl Env {
     //------------------------------------------------------------------------------
     // Val Consumer Instructions
 
-    pub fn init_val_factory_ix(&self, owner: Pubkey, payer: Pubkey) -> Instruction {
+    pub fn init_val_factory_ix(&self, payer: Pubkey) -> Instruction {
         Instruction {
             program_id: uscribe_single_val_consumer::ID,
             accounts: uscribe_single_val_consumer::accounts::InitFactory {
@@ -670,12 +670,12 @@ impl Env {
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
-            data: uscribe_single_val_consumer::instruction::InitFactory { owner }.data(),
+            data: uscribe_single_val_consumer::instruction::InitFactory {}.data(),
         }
     }
 
-    pub fn init_val_factory(&mut self, owner: Pubkey) -> TxResult {
-        let ix = self.init_val_factory_ix(owner, self.payer.pubkey());
+    pub fn init_val_factory(&mut self) -> TxResult {
+        let ix = self.init_val_factory_ix(self.payer.pubkey());
         self.send(ix, &[])
     }
 
@@ -855,66 +855,6 @@ impl Env {
             .data(),
         };
         self.send_ixs(&[cu, open, accumulate, finalize], &[])
-    }
-
-    /// `offboard` / `onboard` against the consumer's own bound router.
-    pub fn offboard_as(
-        &mut self,
-        authority: &Keypair,
-        consumer: &Consumer,
-        onboard: bool,
-    ) -> TxResult {
-        self.offboard_with_router(authority, consumer, onboard, consumer.router)
-    }
-
-    /// `offboard` / `onboard` naming `router` explicitly, so a test can pass
-    /// one the consumer is not bound to.
-    pub fn offboard_with_router(
-        &mut self,
-        authority: &Keypair,
-        consumer: &Consumer,
-        onboard: bool,
-        router: Pubkey,
-    ) -> TxResult {
-        let ix = if onboard {
-            Instruction {
-                program_id: uscribe_single_val_consumer::ID,
-                accounts: uscribe_single_val_consumer::accounts::Onboard {
-                    factory: val_factory(),
-                    consumer: consumer.address,
-                    authority: authority.pubkey(),
-                }
-                .to_account_metas(None),
-                data: uscribe_single_val_consumer::instruction::Onboard {}.data(),
-            }
-        } else {
-            Instruction {
-                program_id: uscribe_single_val_consumer::ID,
-                accounts: uscribe_single_val_consumer::accounts::Offboard {
-                    factory: val_factory(),
-                    consumer: consumer.address,
-                    authority: authority.pubkey(),
-                    router_program: uscribe_single_val_router::ID,
-                    router,
-                }
-                .to_account_metas(None),
-                data: uscribe_single_val_consumer::instruction::Offboard {}.data(),
-            }
-        };
-        let a = authority.insecure_clone();
-        self.send(ix, &[&a])
-    }
-
-    pub fn val_role_ix(&self, data: Vec<u8>, authority: Pubkey) -> Instruction {
-        Instruction {
-            program_id: uscribe_single_val_consumer::ID,
-            accounts: uscribe_single_val_consumer::accounts::SetOwner {
-                factory: val_factory(),
-                authority,
-            }
-            .to_account_metas(None),
-            data,
-        }
     }
 
     pub fn read_ix(&self, consumer: Pubkey, data: Vec<u8>) -> Instruction {

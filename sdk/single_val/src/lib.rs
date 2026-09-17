@@ -404,7 +404,6 @@ mod tests {
             nonce: 3,
             bump: 255,
             decimals: 18,
-            offboarded: false,
             name: "ETH/USD".into(),
             proof_uri: "ipfs://demo".into(),
         };
@@ -463,7 +462,6 @@ mod proptests {
             nonce: 7,
             bump: 254,
             decimals: 18,
-            offboarded: false,
             name: "ETH/USD".into(),
             proof_uri: "ipfs://p".into(),
         };

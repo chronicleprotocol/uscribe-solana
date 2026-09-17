@@ -141,7 +141,9 @@ pub mod uscribe_single_val_router {
         Ok(())
     }
 
-    /// Points a router at a different consumer.
+    /// Points a router at a different consumer, then copies that consumer's
+    /// value. Thus the router shows the new consumer at once. A consumer
+    /// that holds no value yet leaves the router with no value.
     ///
     /// Only callable by the owner.
     pub fn set_consumer(ctx: Context<SetConsumer>) -> Result<()> {
@@ -165,7 +167,7 @@ pub mod uscribe_single_val_router {
             creator: router.creator,
             nonce: router.nonce,
         });
-        Ok(())
+        mirror(router, &ctx.accounts.consumer)
     }
 
     //------------------------------------------------------------------------------
@@ -179,7 +181,7 @@ pub mod uscribe_single_val_router {
     ///
     /// Permissionless, this is necessary to allow for consumer rotation.
     ///
-    /// An event occurs only when `age` changes.
+    /// An event occurs only when the value or the age changes.
     pub fn pull(ctx: Context<Pull>) -> Result<()> {
         let consumer = &ctx.accounts.consumer;
         let router = &mut ctx.accounts.router;
@@ -189,35 +191,12 @@ pub mod uscribe_single_val_router {
         if router.consumer == Pubkey::default() {
             return Ok(());
         }
+        // Important that this doesn't error to allow a new consumer
+        // try and call pull on a router that hasn't migrated to it yet.
         if consumer.key() != router.consumer {
             return Ok(());
         }
-        require_keys_eq!(
-            *consumer.owner,
-            router.consumer_program,
-            RouterError::NotConsumerProgram
-        );
-
-        let data = consumer.try_borrow_data()?;
-        require!(data.len() >= VAL_AGE_END, RouterError::NotValAgeConsumer);
-        let val = u128::from_le_bytes(data[VAL_OFFSET..AGE_OFFSET].try_into().unwrap());
-        let age = u64::from_le_bytes(data[AGE_OFFSET..VAL_AGE_END].try_into().unwrap());
-        drop(data);
-
-        let moved = age != router.age;
-        router.val = val;
-        router.age = age;
-
-        if moved {
-            emit!(Pulled {
-                wat: router.wat,
-                creator: router.creator,
-                nonce: router.nonce,
-                val,
-                age,
-            });
-        }
-        Ok(())
+        mirror(router, consumer)
     }
 
     //------------------------------------------------------------------------------
@@ -237,6 +216,37 @@ pub mod uscribe_single_val_router {
         set_return_data(&buf);
         Ok(())
     }
+}
+
+/// Copies `consumer`'s `(val, age)` into `router`. The consumer program must
+/// own the account, and it must hold the val/age prefix. An event occurs only
+/// when the value or the age changes. A retirement zeroes the value and keeps
+/// the age, thus the value is part of the test.
+fn mirror(router: &mut Account<Router>, consumer: &AccountInfo) -> Result<()> {
+    require_keys_eq!(
+        *consumer.owner,
+        router.consumer_program,
+        RouterError::NotConsumerProgram
+    );
+    let data = consumer.try_borrow_data()?;
+    require!(data.len() >= VAL_AGE_END, RouterError::NotValAgeConsumer);
+    let val = u128::from_le_bytes(data[VAL_OFFSET..AGE_OFFSET].try_into().unwrap());
+    let age = u64::from_le_bytes(data[AGE_OFFSET..VAL_AGE_END].try_into().unwrap());
+    drop(data);
+
+    let moved = age != router.age || val != router.val;
+    router.val = val;
+    router.age = age;
+    if moved {
+        emit!(Pulled {
+            wat: router.wat,
+            creator: router.creator,
+            nonce: router.nonce,
+            val,
+            age,
+        });
+    }
+    Ok(())
 }
 
 //------------------------------------------------------------------------------
@@ -284,7 +294,6 @@ pub struct Router {
     pub decimals: u8,
     /// PDA bump seed.
     pub bump: u8,
-    // TODO(mp): NEVER USE "pair name", we support more than just pairs.
     /// The name, for example `ETH/USD`. A reader cannot get it back from
     /// `wat`, because `wat` is a hash. Thus the name is here as well.
     #[max_len(MAX_LEN_NAME)]
