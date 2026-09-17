@@ -80,10 +80,6 @@ pub enum ReadError {
     InvalidOwner,
     /// The router account is too short, or has the wrong discriminator.
     InvalidRoute,
-    /// Not produced any more. `read` used to derive the router PDA from the
-    /// account's own fields and compare. The number stays, thus the ones
-    /// after it do not move.
-    WrongRoute,
     /// The account is too small for the val/age prefix.
     NotValAgeStore,
     /// The router exists but holds no value.
