@@ -343,14 +343,15 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
         "the owner retired the consumer: the value is zero and pokes stop"
     );
 
-    // store2 carries no router, so there is no mirror to refresh.
+    // store2 shares the router, which points at `store`. The poke carries it
+    // all the same, and the pull is a no-op.
     let poke_second = |sigs: Vec<verifier::crypto::Signature>| {
         chain::poke(
             rpc,
             &programs.verifier,
             &programs.val,
             &store2,
-            None,
+            Some(router),
             wat2,
             payload2.clone(),
             proof_uri.clone(),
