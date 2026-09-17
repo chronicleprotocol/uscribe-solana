@@ -194,7 +194,7 @@ The steps above give an empty system. An oracle needs three more calls. Anyone
 can make the first two.
 
 1. `create` on the consumer factory. It makes a consumer at
-   `["val", creator, nonce]`. The creator must sign.
+   `["consumer", creator, nonce]`. The creator must sign.
 2. `create` on the router factory. It makes a router at
    `["router", creator, nonce]`, which points at that consumer. The creator
    must sign.
