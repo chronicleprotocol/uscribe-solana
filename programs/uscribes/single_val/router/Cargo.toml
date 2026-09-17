@@ -1,7 +1,7 @@
 [package]
 name = "uscribe_single_val_router"
 version = "0.1.0"
-description = "Stable read endpoint for val consumer feeds — routes clients to the active store per feed, so data-model migrations are a governance retarget instead of a client change"
+description = "Stable read endpoint for val consumer oracles"
 edition = "2021"
 
 [lib]
