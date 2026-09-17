@@ -151,15 +151,19 @@ pub mod verifier {
     ///
     /// Only callable by the owner.
     pub fn set_bar(ctx: Context<OwnerOnly>, bar: u8) -> Result<()> {
-        require!(bar != 0, VerifierError::InvalidBar);
+        // Return early if possible.
         let mut cfg = ctx.accounts.config.load_mut()?;
-        if cfg.bar != bar {
-            emit!(BarUpdated {
-                old_bar: cfg.bar,
-                new_bar: bar
-            });
-            cfg.bar = bar;
+        if cfg.bar == bar {
+            return Ok(());
         }
+
+        // Otherwise update state.
+        require!(bar != 0, VerifierError::InvalidBar);
+        emit!(BarUpdated {
+            old_bar: cfg.bar,
+            new_bar: bar
+        });
+        cfg.bar = bar;
         Ok(())
     }
 

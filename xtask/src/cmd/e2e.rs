@@ -149,6 +149,33 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     let store2 = chain::val_store(&programs.val, &anyone.pubkey(), 1);
     let router = chain::router(&programs.router, &anyone.pubkey(), 0);
 
+    // The router comes first: a consumer names its router when it is made.
+    rpc.send(
+        &[Instruction {
+            program_id: programs.router,
+            accounts: uscribe_single_val_router::accounts::Create {
+                factory: chain::router_factory(&programs.router),
+                router,
+                creator: anyone.pubkey(),
+                payer: anyone.pubkey(),
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+            data: uscribe_single_val_router::instruction::Create {
+                name: args.consumer_name.clone(),
+                nonce: 0,
+            }
+            .data(),
+        }],
+        &anyone,
+        &[],
+    )?;
+    let fresh: uscribe_single_val_router::Router = rpc.fetch(&router)?;
+    check!(
+        fresh.consumer == Pubkey::default(),
+        "a fresh router points at nothing until set_consumer"
+    );
+
     for (nonce, (name, child)) in [(args.consumer_name.as_str(), store), ("BTC/USD", store2)]
         .into_iter()
         .enumerate()
@@ -160,6 +187,7 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
                     factory: chain::val_factory(&programs.val),
                     child,
                     creator: anyone.pubkey(),
+                    router,
                     payer: anyone.pubkey(),
                     system_program: system_program::ID,
                 }
@@ -178,54 +206,33 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
         ));
     }
 
-    rpc.send(
-        &[Instruction {
-            program_id: programs.router,
-            accounts: uscribe_single_val_router::accounts::Create {
-                factory: chain::router_factory(&programs.router),
-                router,
-                creator: anyone.pubkey(),
-                consumer_program: programs.val,
-                consumer: store,
-                payer: anyone.pubkey(),
-                system_program: system_program::ID,
-            }
-            .to_account_metas(None),
-            data: uscribe_single_val_router::instruction::Create {
-                name: args.consumer_name.clone(),
-                nonce: 0,
-            }
-            .data(),
-        }],
-        &anyone,
-        &[],
-    )?;
-    // The router exists now. Thus the consumer points to a real account, not
-    // to an address computed before the fact.
-    // Only the creator can do this. See `init_router`.
-    let bind_ix = |creator: &Keypair| Instruction {
-        program_id: programs.val,
-        accounts: uscribe_single_val_consumer::accounts::InitRouter {
-            consumer: store,
-            router,
-            creator: creator.pubkey(),
-        }
-        .to_account_metas(None),
-        data: uscribe_single_val_consumer::instruction::InitRouter {}.data(),
-    };
-    check!(
-        rpc.send(&[bind_ix(&owner)], &owner, &[]).is_err(),
-        "only the consumer's creator can initialize its router"
-    );
-    rpc.send(&[bind_ix(&anyone)], &anyone, &[])?;
     let bound: uscribe_single_val_consumer::Consumer = rpc.fetch(&store)?;
     check!(
         bound.router == router,
-        "the creator set the consumer's router"
+        "the consumer is bound to its router at creation"
     );
+
+    // The first pointing is the router creator's, and needs no role. Thus a
+    // key with nothing but rent made the whole oracle.
+    let init_ix = |creator: &Keypair| Instruction {
+        program_id: programs.router,
+        accounts: uscribe_single_val_router::accounts::InitConsumer {
+            router,
+            consumer_program: programs.val,
+            consumer: store,
+            creator: creator.pubkey(),
+        }
+        .to_account_metas(None),
+        data: uscribe_single_val_router::instruction::InitConsumer {}.data(),
+    };
     check!(
-        rpc.send(&[bind_ix(&anyone)], &anyone, &[]).is_err(),
-        "binding is once only"
+        rpc.send(&[init_ix(&owner)], &owner, &[]).is_err(),
+        "only the router's creator can point it the first time"
+    );
+    rpc.send(&[init_ix(&anyone)], &anyone, &[])?;
+    check!(
+        rpc.send(&[init_ix(&anyone)], &anyone, &[]).is_err(),
+        "the first pointing is once only; a repoint is set_consumer"
     );
 
     let router_account: uscribe_single_val_router::Router = rpc.fetch(&router)?;
@@ -318,8 +325,10 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
                     factory: chain::val_factory(&programs.val),
                     consumer: store2,
                     authority: owner.pubkey(),
-                    router_program: None,
-                    router: None,
+                    // store2 shares the router, which points at `store`.
+                    // Thus the pull is a no-op and the mirror is untouched.
+                    router_program: programs.router,
+                    router,
                 }
                 .to_account_metas(None),
                 data: uscribe_single_val_consumer::instruction::Offboard {}.data(),
@@ -334,14 +343,15 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
         "the owner retired the consumer: the value is zero and pokes stop"
     );
 
-    // store2 carries no router, so there is no mirror to refresh.
+    // store2 shares the router, which points at `store`. The poke carries it
+    // all the same, and the pull is a no-op.
     let poke_second = |sigs: Vec<verifier::crypto::Signature>| {
         chain::poke(
             rpc,
             &programs.verifier,
             &programs.val,
             &store2,
-            None,
+            Some(router),
             wat2,
             payload2.clone(),
             proof_uri.clone(),

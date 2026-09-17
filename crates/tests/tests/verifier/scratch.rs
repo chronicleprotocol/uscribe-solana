@@ -49,7 +49,7 @@ fn poke_accumulate_holds_256_signatures_at_max_bar() {
     assert_eq!(scratch.signer_count(), 256);
     assert_eq!(scratch.bloom, [u64::MAX; 4]); // every registry bit set
 
-    env.poke_finalize(consumer.address, consumer.wat, payload, proof_uri)
+    env.poke_finalize(&consumer, consumer.wat, payload, proof_uri)
         .unwrap();
 
     let store: uscribe_single_val_consumer::Consumer = env.fetch(&consumer.address);
@@ -77,18 +77,13 @@ fn poke_finalize_fails_below_bar_then_passes_at_bar() {
     let sig0 = env.validators[0].sign(&digest);
     env.poke_accumulate(consumer.wat, vec![sig0]).unwrap();
     assert_err(
-        env.poke_finalize(
-            consumer.address,
-            consumer.wat,
-            payload.clone(),
-            proof_uri.clone(),
-        ),
+        env.poke_finalize(&consumer, consumer.wat, payload.clone(), proof_uri.clone()),
         "BarNotReached",
     );
 
     let sig1 = env.validators[1].sign(&digest);
     env.poke_accumulate(consumer.wat, vec![sig1]).unwrap();
-    env.poke_finalize(consumer.address, consumer.wat, payload, proof_uri)
+    env.poke_finalize(&consumer, consumer.wat, payload, proof_uri)
         .unwrap();
     assert_eq!(
         env.fetch::<uscribe_single_val_consumer::Consumer>(&consumer.address)
@@ -145,7 +140,7 @@ fn poke_accumulate_fails_if_the_registry_changed() {
         "StaleScratch",
     );
     assert_err(
-        env.poke_finalize(consumer.address, consumer.wat, payload, proof_uri),
+        env.poke_finalize(&consumer, consumer.wat, payload, proof_uri),
         "StaleScratch",
     );
 }
@@ -251,7 +246,7 @@ fn poke_open_gives_each_opener_its_own_scratch() {
         payload,
         proof_uri,
         &relayer,
-        None,
+        Some(consumer.router),
     )
     .unwrap();
     assert_eq!(
@@ -285,7 +280,7 @@ fn poke_accumulate_survives_a_no_op_registry_write() {
         .unwrap();
     env.drop_as(&owner, vec![empty_slot]).unwrap();
 
-    env.poke_finalize(consumer.address, consumer.wat, payload, proof_uri)
+    env.poke_finalize(&consumer, consumer.wat, payload, proof_uri)
         .unwrap();
     assert_eq!(
         env.fetch::<uscribe_single_val_consumer::Consumer>(&consumer.address)
@@ -349,19 +344,14 @@ fn poke_open_discards_the_signatures_from_before() {
     // So bar is only reached once enough signatures for the *new* message land.
     let payload = encode_poke_data(2_000_000, 2 * E18);
     assert_err(
-        env.poke_finalize(
-            consumer.address,
-            consumer.wat,
-            payload.clone(),
-            "ipfs://b".into(),
-        ),
+        env.poke_finalize(&consumer, consumer.wat, payload.clone(), "ipfs://b".into()),
         "BarNotReached",
     );
     for v in [0usize, 1] {
         env.poke_accumulate(consumer.wat, vec![env.validators[v].sign(&second)])
             .unwrap();
     }
-    env.poke_finalize(consumer.address, consumer.wat, payload, "ipfs://b".into())
+    env.poke_finalize(&consumer, consumer.wat, payload, "ipfs://b".into())
         .unwrap();
     assert_eq!(
         env.fetch::<uscribe_single_val_consumer::Consumer>(&consumer.address)
@@ -383,7 +373,7 @@ fn poke_open_reuses_one_scratch_for_a_consumer() {
         env.poke_open(consumer.wat, digest).unwrap();
         env.poke_accumulate(consumer.wat, vec![env.validators[0].sign(&digest)])
             .unwrap();
-        env.poke_finalize(consumer.address, consumer.wat, payload, "ipfs://p".into())
+        env.poke_finalize(&consumer, consumer.wat, payload, "ipfs://p".into())
             .unwrap();
         assert_eq!(
             env.fetch::<uscribe_single_val_consumer::Consumer>(&consumer.address)
@@ -430,14 +420,14 @@ fn poke_open_gives_one_scratch_for_each_consumer() {
     env.poke_accumulate(btc.wat, vec![env.validators[0].sign(&d_btc)])
         .unwrap();
     env.poke_finalize(
-        eth.address,
+        &eth,
         eth.wat,
         encode_poke_data(1_000_000, E18),
         "ipfs://e".into(),
     )
     .unwrap();
     env.poke_finalize(
-        btc.address,
+        &btc,
         btc.wat,
         encode_poke_data(1_000_000, 2 * E18),
         "ipfs://b".into(),
@@ -489,7 +479,7 @@ fn poke_emits_an_event_at_each_step() {
     env.poke_verify(consumer.wat, &env.payer.pubkey()).unwrap();
 
     let meta = env
-        .poke_finalize(consumer.address, consumer.wat, payload, uri.clone())
+        .poke_finalize(&consumer, consumer.wat, payload, uri.clone())
         .unwrap();
     let poked: verifier::PokeFinalized = event_of(&meta);
     assert_eq!(poked.wat, consumer.wat);
@@ -510,6 +500,8 @@ fn poke_accumulate_emits_the_signers_of_each_batch() {
     env.validators = gen_validators(5);
     env.init_verifier(env.verifier_owner.pubkey(), 5).unwrap();
     env.init_val_factory(env.factory_owner.pubkey()).unwrap();
+    // `create_consumer` mints a router first, thus its factory must exist.
+    env.init_router_factory(env.factory_owner.pubkey()).unwrap();
     let addrs: Vec<[u8; 20]> = env.validators.iter().map(|v| v.addr).collect();
     env.lift(&addrs).unwrap();
 

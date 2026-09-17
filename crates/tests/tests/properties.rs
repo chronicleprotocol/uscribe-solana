@@ -126,7 +126,7 @@ proptest! {
             env.fetch(&poke_scratch_pda(&env.payer.pubkey(), &consumer.wat));
         prop_assert_eq!(scratch.signer_count() as usize, signer_count);
 
-        let finalize = env.poke_finalize(consumer.address, consumer.wat, payload, proof_uri);
+        let finalize = env.poke_finalize(&consumer, consumer.wat, payload, proof_uri);
         if signer_count >= bar as usize {
             prop_assert!(finalize.is_ok(), "{signer_count} signers should satisfy bar {bar}");
             prop_assert_eq!(age_of(&env, &consumer), age);

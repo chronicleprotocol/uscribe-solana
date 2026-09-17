@@ -168,7 +168,7 @@ pub fn e2e(
         crate::toolchain::check_host(repo, false, false)?;
     }
 
-    let (rpc_port, faucet_port) = available_validator_ports(requested_rpc_port)?;
+    let (rpc_port, faucet_port, gossip_port) = available_validator_ports(requested_rpc_port)?;
     let rpc_url = format!("http://127.0.0.1:{rpc_port}");
     let state = repo
         .join("target/localnet")
@@ -194,6 +194,7 @@ pub fn e2e(
         .arg(&ledger)
         .args(["--rpc-port", &rpc_port.to_string()])
         .args(["--faucet-port", &faucet_port.to_string()])
+        .args(["--gossip-port", &gossip_port.to_string()])
         .args(["--upgradeable-program", &programs.verifier.to_string()])
         .arg(repo.join("target/deploy/verifier.so"))
         .arg(&authority)
@@ -261,7 +262,13 @@ fn wait_for_rpc(rpc_url: &str, log_path: &Path, validator: &mut Validator) -> Re
     )
 }
 
-fn available_validator_ports(requested_rpc_port: Option<u16>) -> Result<(u16, u16)> {
+/// The RPC, faucet and gossip ports to run on.
+///
+/// Gossip is here because `solana-test-validator` defaults it to 8000 and
+/// panics when that is taken. A developer machine often has something there
+/// already, and the failure reads as "the validator exited immediately",
+/// which does not name the port. Choosing one keeps the run self-contained.
+fn available_validator_ports(requested_rpc_port: Option<u16>) -> Result<(u16, u16, u16)> {
     for _ in 0..100 {
         let rpc = match requested_rpc_port {
             Some(port) => TcpListener::bind(("127.0.0.1", port))
@@ -280,8 +287,11 @@ fn available_validator_ports(requested_rpc_port: Option<u16>) -> Result<(u16, u1
         };
         let faucet = TcpListener::bind(("127.0.0.1", 0))?;
         let faucet_port = faucet.local_addr()?.port();
-        if faucet_port != rpc_port && faucet_port != websocket_port {
-            return Ok((rpc_port, faucet_port));
+        let gossip = TcpListener::bind(("127.0.0.1", 0))?;
+        let gossip_port = gossip.local_addr()?.port();
+        let taken = [rpc_port, websocket_port, faucet_port, gossip_port];
+        if taken.iter().collect::<std::collections::HashSet<_>>().len() == taken.len() {
+            return Ok((rpc_port, faucet_port, gossip_port));
         }
     }
     bail!("could not reserve local validator ports")
