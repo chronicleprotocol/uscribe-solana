@@ -305,8 +305,10 @@ fn offboard_fails_if_the_router_accounts_are_missing() {
     assert_eq!(env.router_of(&router).val, val, "the router still holds it");
 }
 
+/// A consumer stays pokeable after the router moves on. The router ignores
+/// its pulls, and its own state moves.
 #[test]
-fn set_consumer_ends_the_old_link() {
+fn set_consumer_leaves_the_old_consumer_pokeable() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let other = env.create_consumer("BTC/USD");
@@ -320,12 +322,56 @@ fn set_consumer_ends_the_old_link() {
     env.set_consumer_as(&owner, router, other.address).unwrap();
 
     let (age2, val2) = (env.next_age(), 99 * E18);
-    assert_err(
-        env.poke_with_router(&consumer, age2, val2, router),
-        "ConstraintAddress",
-    );
+    env.poke_with_router(&consumer, age2, val2, router).unwrap();
+    assert_eq!(env.consumer_state(&consumer).val, val2, "the poke landed");
     let r = env.router_of(&router);
     assert_eq!((r.val, r.age), (val, age), "the router is untouched");
+}
+
+/// Two consumers bound to one router take pokes side by side. The router
+/// follows the one it points to, and the owner switches with `set_consumer`.
+/// Neither consumer ever fails because of where the router points.
+#[test]
+fn two_consumers_poke_in_parallel_and_the_router_switches_on_repoint() {
+    let mut env = Env::bootstrapped();
+    let a = env.create_consumer("ETH/USD");
+    let b = env.create_consumer("ETH/USD-v2");
+    let router = env.create_with_router(&a);
+    env.init_router(&b, router).unwrap();
+    let owner = env.factory_owner.insecure_clone();
+
+    let poke_both = |env: &mut Env, va: u128, vb: u128| -> ((u64, u128), (u64, u128)) {
+        let age_a = env.next_age();
+        env.poke_with_router(&a, age_a, va, router).unwrap();
+        let age_b = env.next_age();
+        env.poke_with_router(&b, age_b, vb, router).unwrap();
+        assert_eq!(env.consumer_state(&a).val, va, "a took its poke");
+        assert_eq!(env.consumer_state(&b).val, vb, "b took its poke");
+        ((age_a, va), (age_b, vb))
+    };
+
+    // The router points to `a`: it follows `a`, and ignores `b`.
+    let ((age_a, va), _) = poke_both(&mut env, 10 * E18, 20 * E18);
+    assert_eq!(
+        (env.router_of(&router).val, env.router_of(&router).age),
+        (va, age_a)
+    );
+
+    // The switch: the router points to `b`. Both consumers still take pokes.
+    env.set_consumer_as(&owner, router, b.address).unwrap();
+    let (_, (age_b, vb)) = poke_both(&mut env, 11 * E18, 21 * E18);
+    assert_eq!(
+        (env.router_of(&router).val, env.router_of(&router).age),
+        (vb, age_b)
+    );
+
+    // And back.
+    env.set_consumer_as(&owner, router, a.address).unwrap();
+    let ((age_a, va), _) = poke_both(&mut env, 12 * E18, 22 * E18);
+    assert_eq!(
+        (env.router_of(&router).val, env.router_of(&router).age),
+        (va, age_a)
+    );
 }
 
 #[test]
@@ -373,9 +419,11 @@ fn pull_is_permissionless() {
     let r = env.router_of(&router);
     assert_eq!((r.val, r.age), (val, age));
 
-    // Another consumer's account fails. The caller must give the consumer
-    // the router points to.
-    assert_err(env.pull(router, other.address), "ConstraintAddress");
+    // Another consumer's account is ignored: the call succeeds, and the
+    // router keeps its value.
+    env.pull(router, other.address).unwrap();
+    let r = env.router_of(&router);
+    assert_eq!((r.val, r.age), (val, age));
 }
 
 #[test]
@@ -430,12 +478,12 @@ fn set_consumer_keeps_the_last_value() {
     let r = env.router_of(&router);
     assert_eq!((r.val, r.age), (21 * E18, age - 1));
 
-    // The old consumer is superseded, and its pokes now fail.
+    // The old consumer is superseded. Its pokes still land, and the router
+    // ignores them.
     let later = env.next_age();
-    assert_err(
-        env.poke_with_router(&consumer, later, 22 * E18, router),
-        "ConstraintAddress",
-    );
+    env.poke_with_router(&consumer, later, 22 * E18, router)
+        .unwrap();
+    assert_eq!(env.consumer_state(&consumer).val, 22 * E18);
     assert_eq!(env.router_of(&router).val, 21 * E18);
 }
 
