@@ -7,12 +7,9 @@ resolution = true
 skip-lint = false
 
 [programs.localnet]
-uscribe_single_val_consumer = "12GQBmek8oyDSCcQdA9RvdtbSeT2AvjuR4WzFohiNhJe"
-uscribe_single_val_router = "3pjNHmz4ZuxVAU51K5EFy3g2Mb4M5XbxCMdATg7akTrS"
-verifier = "9cUeXZZtPicgqMUBmhcBF24FKnmzZ8Ai8K5nkMNBNGNR"
-
-[registry]
-url = "https://api.apr.dev"
+uscribe_single_val_consumer = "3GuVb3xKXzGaMq2vc2koewLkuQvaLGACe6kpxNoFoQ9p"
+uscribe_single_val_router = "4rwYTjb2pjZdGYrsHseCXhBLGHr7MyPRxi6pgyqefkqi"
+verifier = "GGSyn1H7HAuw9cKs59rKsmaDyMxX6rY26WwX8ByQWL9o"
 
 [provider]
 cluster = "localnet"
@@ -23,3 +20,5 @@ members = ["programs/verifier", "programs/uscribes/single_val/consumer", "progra
 
 [scripts]
 test = "cargo test --workspace"
+
+[hooks]
