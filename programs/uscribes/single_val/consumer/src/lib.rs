@@ -380,7 +380,7 @@ pub struct Consumer {
     pub verifier_config: Pubkey,
     /// Copied from the factory: the router program.
     pub router_program: Pubkey,
-    /// Set by `init_router`. While it is set, a poke and an offboard 
+    /// Set by `init_router`. While it is set, a poke and an offboard
     /// will both call pull on this router.
     pub router: Pubkey,
     pub creator: Pubkey,
