@@ -25,6 +25,7 @@ verifier = { path = "../../programs/verifier", features = ["no-entrypoint"] }
 uscribe-single-val-consumer = { path = "../../programs/uscribes/single_val/consumer", features = ["no-entrypoint"] }
 uscribe_single_val_router = { path = "../../programs/uscribes/single_val/router", features = ["no-entrypoint"] }
 consumer-interface = { path = "../consumer-interface" }
+poke-forwarder = { path = "forwarder", features = ["no-entrypoint"] }
 
 [dev-dependencies]
 proptest = "1"
@@ -54,3 +55,9 @@ path = "tests/uscribes/single_val/consumer.rs"
 [[test]]
 name = "single_val_router"
 path = "tests/uscribes/single_val/router.rs"
+
+# `TxResult` carries LiteSVM's failure metadata, logs included, so the `Err`
+# is large by design. A box would touch every call site for no gain. This
+# covers the test binaries as well as the lib.
+[lints.clippy]
+result_large_err = "allow"

@@ -152,7 +152,7 @@ proptest! {
 
         let sigs: Vec<_> =
             env.validators[..signer_count].iter().map(|v| v.sign(&digest)).collect();
-        let again = sigs[repeat].clone();
+        let again = sigs[repeat];
 
         if same_call {
             let mut batch = sigs.clone();

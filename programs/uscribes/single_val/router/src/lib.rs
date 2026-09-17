@@ -119,23 +119,33 @@ pub mod uscribe_single_val_router {
     //------------------------------------------------------------------------------
     // Mirror
 
-    /// Copies the consumer's value into the router.
+    /// Copies the consumer's value into the router, if the router points to
+    /// that consumer.
     ///
     /// The router reads the consumer account. The val/age ABI puts `val` and
     /// `age` at known offsets. Thus no CPI is necessary.
     ///
-    /// Permissionless. The account constraints are the authority, not the
-    /// caller. The caller must give the consumer that the router points to.
+    /// Permissionless, this is necessary to allow for consumer rotation.
     ///
     /// An event occurs only when `age` changes.
     pub fn pull(ctx: Context<Pull>) -> Result<()> {
-        let data = ctx.accounts.consumer.try_borrow_data()?;
+        let consumer = &ctx.accounts.consumer;
+        let router = &mut ctx.accounts.router;
+        if consumer.key() != router.consumer {
+            return Ok(());
+        }
+        require_keys_eq!(
+            *consumer.owner,
+            router.consumer_program,
+            RouterError::NotConsumerProgram
+        );
+
+        let data = consumer.try_borrow_data()?;
         require!(data.len() >= VAL_AGE_END, RouterError::NotValAgeConsumer);
         let val = u128::from_le_bytes(data[VAL_OFFSET..AGE_OFFSET].try_into().unwrap());
         let age = u64::from_le_bytes(data[AGE_OFFSET..VAL_AGE_END].try_into().unwrap());
         drop(data);
 
-        let router = &mut ctx.accounts.router;
         let moved = age != router.age;
         router.val = val;
         router.age = age;
@@ -336,9 +346,10 @@ pub struct Pull<'info> {
     )]
     pub router: Account<'info, Router>,
 
-    /// The consumer that this router points to.
-    /// CHECK: pinned by `address`, and the consumer program must own it.
-    #[account(address = router.consumer, owner = router.consumer_program)]
+    /// A consumer. The router copies from it only if it is the consumer the
+    /// router points to.
+    /// CHECK: the handler compares it with `router.consumer`, and then
+    /// checks that the consumer program owns it.
     pub consumer: UncheckedAccount<'info>,
 }
 
@@ -401,6 +412,8 @@ pub enum RouterError {
     NoValue,
     #[msg("Account is too small to hold a val/age prefix")]
     NotValAgeConsumer,
+    #[msg("The consumer the router points to is not owned by its consumer program")]
+    NotConsumerProgram,
     #[msg("Router name is empty or too long")]
     BadName,
 }
