@@ -114,7 +114,6 @@ pub fn cpi_poke<'info>(
         infos.push(acc.clone());
     }
 
-
     // Construct the ix and invoke it with the authority's seeds.
     let ix = Instruction {
         program_id: *consumer_program.key,
