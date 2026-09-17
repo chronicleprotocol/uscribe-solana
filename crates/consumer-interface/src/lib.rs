@@ -53,8 +53,7 @@ pub fn poke_authority(verifier_program: &Pubkey, digest: &[u8; 32]) -> (Pubkey, 
     Pubkey::find_program_address(&[POKE_AUTHORITY_SEED, digest], verifier_program)
 }
 
-/// Returns the poke authority that must sign a `poke` with `args`. A
-/// consumer compares it with the signer it received.
+/// Returns the poke authority that must sign a `poke` with `args`.
 pub fn expected_poke_authority(verifier_program: &Pubkey, args: &PokeArgs) -> Pubkey {
     poke_authority(verifier_program, &poke_digest(args)).0
 }
@@ -83,19 +82,26 @@ pub fn cpi_poke<'info>(
     extra: &[AccountInfo<'info>],
     args: PokeArgs,
 ) -> Result<()> {
+    // Compute the poke digest to derive the signing authority from.
     let digest = poke_digest(&args);
     let (expected, bump) = poke_authority(verifier_program, &digest);
+
+    // Require that the derived poke authority matches that passed by the caller.
     require_keys_eq!(*authority.key, expected, PokeError::WrongPokeAuthority);
+
     let seeds: &[&[u8]] = &[POKE_AUTHORITY_SEED, &digest, &[bump]];
 
+    // Construct the ix call args
     let mut data = POKE_DISCRIMINATOR.to_vec();
     args.serialize(&mut data)?;
 
+    // Construct the ix call accounts.
     let mut metas = Vec::with_capacity(2 + extra.len());
     // Read-only. The authority only proves who pokes.
     metas.push(AccountMeta::new_readonly(*authority.key, true));
     metas.push(AccountMeta::new(*store.key, false));
 
+    // Construct the ix call infos.
     let mut infos = Vec::with_capacity(3 + extra.len());
     infos.push(authority);
     infos.push(store);
@@ -108,6 +114,8 @@ pub fn cpi_poke<'info>(
         infos.push(acc.clone());
     }
 
+
+    // Construct the ix and invoke it with the authority's seeds.
     let ix = Instruction {
         program_id: *consumer_program.key,
         accounts: metas,

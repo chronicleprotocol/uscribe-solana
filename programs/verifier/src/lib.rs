@@ -301,9 +301,7 @@ pub mod verifier {
             consumer: ctx.accounts.consumer.key(),
         });
 
-        // Poke the consumer. The poke authority for `args` signs. `cpi_poke`
-        // derives it, checks the account, and signs. Thus its signature
-        // proves these exact arguments, wherever it ends up.
+        // Poke the consumer. The poke authority for `args` signs.
         cpi_poke(
             ctx.program_id,
             ctx.accounts.consumer_program.to_account_info(),
