@@ -295,6 +295,12 @@ fn install_upgradeable(svm: &mut LiteSVM, program_id: Pubkey, so: &[u8], authori
     .unwrap();
 }
 
+impl Default for Env {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Env {
     /// A new SVM. It holds the three programs, and each actor has funds. No
     /// program is started.

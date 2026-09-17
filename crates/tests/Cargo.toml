@@ -54,3 +54,9 @@ path = "tests/uscribes/single_val/consumer.rs"
 [[test]]
 name = "single_val_router"
 path = "tests/uscribes/single_val/router.rs"
+
+# `TxResult` carries LiteSVM's failure metadata, logs included, so the `Err`
+# is large by design. A box would touch every call site for no gain. This
+# covers the test binaries as well as the lib.
+[lints.clippy]
+result_large_err = "allow"

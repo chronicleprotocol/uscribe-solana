@@ -104,7 +104,7 @@ fn poke_accumulate_fails_if_a_signer_repeats() {
     let digest = digest_of(&wat, &encode_poke_data(1, 1), "ipfs://p");
     env.poke_open(wat, digest).unwrap();
     let sig = env.validators[0].sign(&digest);
-    env.poke_accumulate(wat, vec![sig.clone()]).unwrap();
+    env.poke_accumulate(wat, vec![sig]).unwrap();
     assert_err(env.poke_accumulate(wat, vec![sig]), "DuplicateSigner");
 }
 
@@ -141,7 +141,7 @@ fn poke_accumulate_fails_if_the_registry_changed() {
     env.drop_as(&owner, vec![dropped]).unwrap();
 
     assert_err(
-        env.poke_accumulate(consumer.wat, vec![sigs[1].clone()]),
+        env.poke_accumulate(consumer.wat, vec![sigs[1]]),
         "StaleScratch",
     );
     assert_err(
@@ -206,7 +206,7 @@ fn poke_close_refunds_only_the_opener() {
     let closed = env
         .svm
         .get_account(&poke_scratch_pda(&env.payer.pubkey(), &wat))
-        .map_or(true, |a| a.lamports == 0);
+        .is_none_or(|a| a.lamports == 0);
     assert!(closed, "scratch should be closed");
     assert!(env.svm.get_balance(&payer.pubkey()).unwrap() > before);
 }

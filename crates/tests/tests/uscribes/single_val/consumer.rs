@@ -346,7 +346,7 @@ fn onboard_keeps_the_replay_guard() {
     env.offboard_as(&owner, &consumer, false).unwrap();
     env.offboard_as(&owner, &consumer, true).unwrap();
 
-    assert_err(env.poke(&consumer, age, 1 * E18), "StaleMessage");
+    assert_err(env.poke(&consumer, age, E18), "StaleMessage");
     let fresh = env.next_age();
     env.poke(&consumer, fresh, 61_000 * E18).unwrap();
     assert_eq!(env.consumer_state(&consumer).val, 61_000 * E18);

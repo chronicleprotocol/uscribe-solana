@@ -61,7 +61,7 @@ fn parse_validators(list: &str) -> Result<Vec<[u8; 20]>> {
 }
 
 fn decode_hex(s: &str) -> Result<Vec<u8>> {
-    if s.len() % 2 != 0 {
+    if !s.len().is_multiple_of(2) {
         bail!("odd-length hex string");
     }
     (0..s.len())
