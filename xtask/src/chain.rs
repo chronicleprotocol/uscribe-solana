@@ -14,39 +14,52 @@ use crate::rpc::Rpc;
 
 //------------------------------------------------------------------------------
 // PDAs
+//
+// Each derivation names the program by its `declare_id!` constant. xtask
+// builds and deploys the programs in this repository, thus that is the only
+// id it can mean. Pointing xtask at a cluster running other ids would take
+// reading them from a deployment record, not a parameter here.
 
-pub fn verifier_config(verifier_id: &Pubkey) -> Pubkey {
-    Pubkey::find_program_address(&[verifier::VerifierConfig::SEED], verifier_id).0
+pub fn verifier_config() -> Pubkey {
+    Pubkey::find_program_address(&[verifier::VerifierConfig::SEED], &verifier::ID).0
 }
 
-pub fn val_factory(val_id: &Pubkey) -> Pubkey {
-    Pubkey::find_program_address(&[uscribe_single_val_consumer::Factory::SEED], val_id).0
+pub fn consumer_factory() -> Pubkey {
+    Pubkey::find_program_address(
+        &[uscribe_single_val_consumer::Factory::SEED],
+        &uscribe_single_val_consumer::ID,
+    )
+    .0
 }
 
-pub fn val_store(val_id: &Pubkey, creator: &Pubkey, nonce: u64) -> Pubkey {
+pub fn consumer(creator: &Pubkey, nonce: u64) -> Pubkey {
     Pubkey::find_program_address(
         &[
             uscribe_single_val_consumer::Consumer::SEED,
             creator.as_ref(),
             &nonce.to_le_bytes(),
         ],
-        val_id,
+        &uscribe_single_val_consumer::ID,
     )
     .0
 }
 
-pub fn router_factory(router_id: &Pubkey) -> Pubkey {
-    Pubkey::find_program_address(&[uscribe_single_val_router::Factory::SEED], router_id).0
+pub fn router_factory() -> Pubkey {
+    Pubkey::find_program_address(
+        &[uscribe_single_val_router::Factory::SEED],
+        &uscribe_single_val_router::ID,
+    )
+    .0
 }
 
-pub fn router(router_id: &Pubkey, creator: &Pubkey, nonce: u64) -> Pubkey {
+pub fn router(creator: &Pubkey, nonce: u64) -> Pubkey {
     Pubkey::find_program_address(
         &[
             uscribe_single_val_router::Router::SEED,
             creator.as_ref(),
             &nonce.to_le_bytes(),
         ],
-        router_id,
+        &uscribe_single_val_router::ID,
     )
     .0
 }
@@ -54,25 +67,20 @@ pub fn router(router_id: &Pubkey, creator: &Pubkey, nonce: u64) -> Pubkey {
 /// The verifier's poke authority for the finalize arguments: the PDA
 /// `["poke", poke_digest(args)]`. It signs the `poke` CPI, thus the relayer
 /// must name it on finalize.
-pub fn poke_authority(
-    verifier_id: &Pubkey,
-    wat: &[u8; 32],
-    payload: &[u8],
-    proof_uri: &str,
-) -> Pubkey {
+pub fn poke_authority(wat: &[u8; 32], payload: &[u8], proof_uri: &str) -> Pubkey {
     let args = consumer_interface::PokeArgs {
         wat: *wat,
         payload: payload.to_vec(),
         proof_uri: proof_uri.to_string(),
     };
-    consumer_interface::expected_poke_authority(verifier_id, &args)
+    consumer_interface::expected_poke_authority(&verifier::ID, &args)
 }
 
 /// One scratch per `(opener, wat)`: a relayer reuses it for every poke of a consumer.
-pub fn poke_scratch(verifier_id: &Pubkey, opener: &Pubkey, wat: &[u8; 32]) -> Pubkey {
+pub fn poke_scratch(opener: &Pubkey, wat: &[u8; 32]) -> Pubkey {
     Pubkey::find_program_address(
         &[verifier::PokeScratch::SEED, opener.as_ref(), wat],
-        verifier_id,
+        &verifier::ID,
     )
     .0
 }
@@ -144,6 +152,7 @@ pub fn gen_validators(count: usize) -> Vec<Validator> {
 
 //------------------------------------------------------------------------------
 // The Poke Flow
+
 /// Signatures per accumulate instruction. Each one is 65 bytes, against a
 /// packet limit of 1232 bytes.
 ///
@@ -164,8 +173,6 @@ const SIGS_PER_TX: usize = 13;
 #[allow(clippy::too_many_arguments)]
 pub fn poke(
     rpc: &Rpc,
-    verifier_id: &Pubkey,
-    consumer_program: &Pubkey,
     consumer: &Pubkey,
     router: Option<Pubkey>,
     wat: [u8; 32],
@@ -174,12 +181,12 @@ pub fn poke(
     sigs: Vec<Signature>,
     opener: &Keypair,
 ) -> Result<()> {
-    let config = verifier_config(verifier_id);
+    let config = verifier_config();
     let digest = digest_of(&wat, &payload, &proof_uri);
-    let scratch = poke_scratch(verifier_id, &opener.pubkey(), &wat);
+    let scratch = poke_scratch(&opener.pubkey(), &wat);
 
     let open = Instruction {
-        program_id: *verifier_id,
+        program_id: verifier::ID,
         accounts: verifier::accounts::PokeOpen {
             config,
             scratch,
@@ -199,7 +206,7 @@ pub fn poke(
     let batches: Vec<Instruction> = sigs
         .chunks(per_tx)
         .map(|chunk| Instruction {
-            program_id: *verifier_id,
+            program_id: verifier::ID,
             accounts: verifier::accounts::PokeAccumulate {
                 config,
                 scratch,
@@ -217,8 +224,8 @@ pub fn poke(
         config,
         scratch,
         payer: opener.pubkey(),
-        poke_authority: poke_authority(verifier_id, &wat, &payload, &proof_uri),
-        consumer_program: *consumer_program,
+        poke_authority: poke_authority(&wat, &payload, &proof_uri),
+        consumer_program: uscribe_single_val_consumer::ID,
         consumer: *consumer,
     }
     .to_account_metas(None);
@@ -233,7 +240,7 @@ pub fn poke(
         finalize_accounts.push(AccountMeta::new(router, false));
     }
     let finalize = Instruction {
-        program_id: *verifier_id,
+        program_id: verifier::ID,
         accounts: finalize_accounts,
         data: verifier::instruction::PokeFinalize {
             wat,

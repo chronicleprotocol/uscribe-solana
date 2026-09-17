@@ -147,9 +147,9 @@ pub struct VerifierArgs {
 /// Calls `initialize` with the deployer as owner, then `lift`. Give the owner
 /// role to the vault after that, with `set-owner`.
 pub fn verifier(rpc: &Rpc, payer: &Keypair, args: VerifierArgs) -> Result<()> {
-    let programs = Programs::load()?;
+    let programs = Programs::declared();
     let validators = parse_validators(&args.validators)?;
-    let config = chain::verifier_config(&programs.verifier);
+    let config = chain::verifier_config();
 
     if rpc.exists(&config) {
         ok("verifier already initialized");
@@ -206,8 +206,8 @@ pub fn verifier(rpc: &Rpc, payer: &Keypair, args: VerifierArgs) -> Result<()> {
 /// Calls `init_factory` and binds the consumer to the verifier and the router
 /// program. The factory has no owner: nothing about it changes after this.
 pub fn consumer(rpc: &Rpc, payer: &Keypair) -> Result<()> {
-    let programs = Programs::load()?;
-    let factory = chain::val_factory(&programs.val);
+    let programs = Programs::declared();
+    let factory = chain::consumer_factory();
     if rpc.exists(&factory) {
         ok("consumer factory already initialized");
         println!("  factory   {factory}");
@@ -216,15 +216,15 @@ pub fn consumer(rpc: &Rpc, payer: &Keypair) -> Result<()> {
 
     rpc.send(
         &[Instruction {
-            program_id: programs.val,
+            program_id: programs.consumer,
             accounts: uscribe_single_val_consumer::accounts::InitFactory {
                 factory,
                 verifier_program: programs.verifier,
-                verifier_config: chain::verifier_config(&programs.verifier),
+                verifier_config: chain::verifier_config(),
                 router_program: programs.router,
                 payer: payer.pubkey(),
-                program: programs.val,
-                program_data: rpc::program_data_address(&programs.val),
+                program: programs.consumer,
+                program_data: rpc::program_data_address(&programs.consumer),
                 verifier_program_data: rpc::program_data_address(&programs.verifier),
                 system_program: system_program::ID,
             }
@@ -244,8 +244,8 @@ pub fn consumer(rpc: &Rpc, payer: &Keypair) -> Result<()> {
 /// `init_factory` for the router factory. Owner starts as the deployer; hand it
 /// over with `set-owner`.
 pub fn router(rpc: &Rpc, payer: &Keypair) -> Result<()> {
-    let programs = Programs::load()?;
-    let factory = chain::router_factory(&programs.router);
+    let programs = Programs::declared();
+    let factory = chain::router_factory();
     if rpc.exists(&factory) {
         ok("router factory already initialized");
         println!("  factory   {factory}");
@@ -293,14 +293,14 @@ pub struct SetOwnerArgs {
 /// deployment step, not a governed action. After the vault holds the role,
 /// each change goes through Squads.
 pub fn set_owner(rpc: &Rpc, payer: &Keypair, args: SetOwnerArgs) -> Result<()> {
-    let programs = Programs::load()?;
+    let programs = Programs::declared();
     let new_owner = Pubkey::from_str(&args.new_owner)?;
 
     let ix = match args.program.as_str() {
         "verifier" => Instruction {
             program_id: programs.verifier,
             accounts: verifier::accounts::OwnerOnly {
-                config: chain::verifier_config(&programs.verifier),
+                config: chain::verifier_config(),
                 authority: payer.pubkey(),
             }
             .to_account_metas(None),
@@ -309,7 +309,7 @@ pub fn set_owner(rpc: &Rpc, payer: &Keypair, args: SetOwnerArgs) -> Result<()> {
         "router" => Instruction {
             program_id: programs.router,
             accounts: uscribe_single_val_router::accounts::SetOwner {
-                factory: chain::router_factory(&programs.router),
+                factory: chain::router_factory(),
                 authority: payer.pubkey(),
             }
             .to_account_metas(None),
@@ -338,7 +338,7 @@ pub struct Status {
 /// Prints what is on chain and who holds each role. Run it after the runbook,
 /// and before you give the upgrade authority away.
 pub fn status(rpc: &Rpc) -> Result<Status> {
-    let programs = Programs::load()?;
+    let programs = Programs::declared();
     let mut out = Status {
         verifier_owner: None,
         bar: None,
@@ -348,7 +348,7 @@ pub fn status(rpc: &Rpc) -> Result<Status> {
     println!("programs");
     for (name, id) in [
         ("verifier", programs.verifier),
-        ("consumer", programs.val),
+        ("consumer", programs.consumer),
         ("router", programs.router),
     ] {
         let deployed = if rpc.exists(&id) {
@@ -363,7 +363,7 @@ pub fn status(rpc: &Rpc) -> Result<Status> {
     }
 
     println!("\nroles");
-    let config = chain::verifier_config(&programs.verifier);
+    let config = chain::verifier_config();
     if rpc.exists(&config) {
         let data = rpc.account_data(&config)?;
         // zero-copy layout: discriminator ++ validators[256][20] ++ owner ++ bar ++ bump
@@ -376,14 +376,14 @@ pub fn status(rpc: &Rpc) -> Result<Status> {
         println!("  verifier            not initialized");
     }
 
-    let factory = chain::val_factory(&programs.val);
+    let factory = chain::consumer_factory();
     if rpc.exists(&factory) {
         println!("  consumer factory    {factory}  (no owner role)");
     } else {
         println!("  consumer factory    not initialized");
     }
 
-    let router_factory = chain::router_factory(&programs.router);
+    let router_factory = chain::router_factory();
     if rpc.exists(&router_factory) {
         let f: uscribe_single_val_router::Factory = rpc.fetch(&router_factory)?;
         out.router_owner = Some(f.owner);
@@ -404,12 +404,8 @@ pub fn status(rpc: &Rpc) -> Result<Status> {
 /// recovering from a partial upload is exactly the kind of thing not worth
 /// reimplementing.
 pub fn programs(rpc_url: &str, keypair: &str, repo: &Path) -> Result<()> {
-    let declared = Programs::declared(repo)?;
-    for (name, expected_id) in [
-        ("verifier", declared.verifier),
-        ("uscribe_single_val_consumer", declared.val),
-        ("uscribe_single_val_router", declared.router),
-    ] {
+    let declared = Programs::declared();
+    for (name, expected_id) in declared.named() {
         let keypair_id = rpc::program_id(name)?;
         if keypair_id != expected_id {
             bail!(
@@ -445,12 +441,8 @@ pub struct UpgradeAuthorityArgs {
 /// bootstrap instructions require the deployer to still hold it.
 pub fn upgrade_authority(rpc_url: &str, keypair: &str, args: UpgradeAuthorityArgs) -> Result<()> {
     let new = Pubkey::from_str(&args.new_authority)?;
-    let programs = Programs::load()?;
-    for (name, id) in [
-        ("verifier", programs.verifier),
-        ("uscribe_single_val_consumer", programs.val),
-        ("uscribe_single_val_router", programs.router),
-    ] {
+    let programs = Programs::declared();
+    for (name, id) in programs.named() {
         println!("  {name} -> {new}");
         let status = Command::new("solana")
             .args(["program", "set-upgrade-authority"])

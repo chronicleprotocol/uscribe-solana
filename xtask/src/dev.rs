@@ -186,7 +186,7 @@ pub fn e2e(
     };
     step(message);
     let log = std::fs::File::create(&log_path)?;
-    let programs = crate::cmd::Programs::declared(repo)?;
+    let programs = crate::cmd::Programs::declared();
     let authority = deployer.pubkey().to_string();
     let mut command = Command::new("solana-test-validator");
     command
@@ -198,7 +198,7 @@ pub fn e2e(
         .args(["--upgradeable-program", &programs.verifier.to_string()])
         .arg(repo.join("target/deploy/verifier.so"))
         .arg(&authority)
-        .args(["--upgradeable-program", &programs.val.to_string()])
+        .args(["--upgradeable-program", &programs.consumer.to_string()])
         .arg(repo.join("target/deploy/uscribe_single_val_consumer.so"))
         .arg(&authority)
         .args(["--upgradeable-program", &programs.router.to_string()])
