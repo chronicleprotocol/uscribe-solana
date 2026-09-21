@@ -103,6 +103,46 @@ fn poke_accumulate_fails_if_a_signer_repeats() {
     assert_err(env.poke_accumulate(wat, vec![sig]), "DuplicateSigner");
 }
 
+/// The syscall accepts a high `s`. Thus each signature has a second valid
+/// form, `(r, n - s, v')`. Both recover to the same address. The scratch
+/// counts that address once, so a malleated pair cannot raise the count to
+/// `bar`.
+#[test]
+fn poke_accumulate_does_not_count_a_malleated_signature_twice() {
+    let mut env = Env::bootstrapped_with(2, 2);
+    let wat = wat_of("ETH/USD");
+    let digest = digest_of(&wat, &encode_poke_data(1, 1), "ipfs://p");
+    let low = env.validators[0].sign(&digest);
+    let high = malleate(&low);
+    assert_ne!(low, high);
+    assert_eq!(low.r, high.r);
+
+    // Both forms are real signatures from validator 0. Each lands alone.
+    env.poke_open(wat, digest).unwrap();
+    env.poke_accumulate(wat, vec![high]).unwrap();
+    let scratch = |env: &Env| -> verifier::PokeScratch {
+        env.fetch(&poke_scratch_pda(&env.payer.pubkey(), &wat))
+    };
+    assert_eq!(scratch(&env).signer_count(), 1);
+
+    // The pair in a later call: the second form is the same signer.
+    assert_err(env.poke_accumulate(wat, vec![low]), "DuplicateSigner");
+    assert_eq!(scratch(&env).signer_count(), 1);
+
+    // The pair in one call: the batch is all or nothing, so nothing lands.
+    env.poke_open(wat, digest).unwrap();
+    assert_err(env.poke_accumulate(wat, vec![low, high]), "DuplicateSigner");
+    assert_eq!(scratch(&env).signer_count(), 0);
+
+    // With `bar = 2`, one key in two forms cannot finalize.
+    env.poke_accumulate(wat, vec![low]).unwrap();
+    let consumer = env.create_consumer("ETH/USD");
+    assert_err(
+        env.poke_finalize(&consumer, wat, encode_poke_data(1, 1), "ipfs://p".into()),
+        "BarNotReached",
+    );
+}
+
 #[test]
 fn poke_accumulate_fails_if_the_signer_is_not_a_validator() {
     let mut env = Env::bootstrapped();
