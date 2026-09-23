@@ -110,6 +110,20 @@ impl Validator {
     }
 }
 
+/// Makes the other valid signature over the same digest from the same key:
+/// `(r, n - s, v')`, where `n` is the curve order and `v'` flips the parity.
+/// A verifier that does not bind `s` accepts both. Both recover to the same
+/// address.
+pub fn malleate(sig: &Signature) -> Signature {
+    use k256::elliptic_curve::PrimeField;
+    let s = k256::Scalar::from_repr(sig.s.into()).unwrap();
+    Signature {
+        v: if sig.v == 27 { 28 } else { 27 },
+        r: sig.r,
+        s: (-s).to_bytes().into(),
+    }
+}
+
 //------------------------------------------------------------------------------
 // Message Encoding (mirrors the EVM uScribe wire format)
 
