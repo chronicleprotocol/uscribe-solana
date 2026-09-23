@@ -19,6 +19,6 @@ wallet = "~/.config/solana/id.json"
 members = ["programs/verifier", "programs/uscribes/single_val/consumer", "programs/uscribes/single_val/router"]
 
 [scripts]
-test = "cargo test --workspace"
+test = "cargo xtask test"
 
 [hooks]
