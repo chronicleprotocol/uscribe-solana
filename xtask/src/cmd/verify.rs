@@ -1,20 +1,29 @@
-//! Shows that the code in this repository makes the bytes we say it makes.
+//! Shows that the code in this repository makes the bytes it says it makes.
 //!
-//! The check builds each program in a fixed image, then compares the hash of
-//! the result with the hash in `verify/manifest.toml`. It does not read the
-//! chain. A build on any machine with Docker gives the same answer.
+//! The check builds each program in a fixed image and prints the hash of the
+//! result. A build on any machine with Docker gives the same bytes. With
+//! `--twice` it builds again and requires the same hash. With `--against` it
+//! reads the deployed program from a cluster and compares.
 //!
 //! A hash is the SHA-256 of the ELF, with the trailing zeroes removed. That
 //! is the value other Solana tools report, thus the numbers are comparable.
+//!
+//! The repository records no hash of its own programs. A hash describes one
+//! build, and the release that ships that build is where it lives, next to
+//! the artifact. A third-party program is frozen, thus its hash stays in the
+//! manifest.
 
 use anyhow::{bail, Context, Result};
 use clap::Args as ClapArgs;
 use sha2::{Digest, Sha256};
-use std::path::Path;
+use solana_sdk::pubkey::Pubkey;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::str::FromStr;
 
 use super::ok;
 use crate::dev;
+use crate::rpc::{program_data_address, Rpc};
 
 #[derive(ClapArgs)]
 pub struct Args {
@@ -24,6 +33,15 @@ pub struct Args {
     /// Also fetch and build third-party programs such as Squads.
     #[arg(long)]
     pub include_externals: bool,
+    /// Build a second time, and require the same bytes.
+    #[arg(long)]
+    pub twice: bool,
+    /// Compare each build with the program deployed on this cluster.
+    #[arg(long, value_name = "RPC_URL")]
+    pub against: Option<String>,
+    /// Write one `name id hash` line per program to this file.
+    #[arg(long, value_name = "PATH")]
+    pub hashes_out: Option<PathBuf>,
 }
 
 /// A program in this repository.
@@ -32,7 +50,6 @@ pub struct Program {
     pub krate: String,
     pub artifact: String,
     pub id: String,
-    pub hash: String,
 }
 
 /// A program somebody else wrote, which this system depends on. Its image
@@ -77,7 +94,6 @@ fn load_manifest(repo: &Path) -> Result<Manifest> {
             krate: field(p, "crate")?,
             artifact: field(p, "artifact")?,
             id: field(p, "id")?,
-            hash: field(p, "hash").unwrap_or_default(),
         });
     }
 
@@ -111,6 +127,19 @@ fn hash_elf(bytes: &[u8]) -> String {
     let mut h = Sha256::new();
     h.update(&bytes[..end]);
     format!("{:x}", h.finalize())
+}
+
+/// The hash of the program deployed at `id`. The loader keeps the ELF in the
+/// ProgramData account after a 45-byte header, padded with zeroes to the
+/// account size. The padding falls to [`hash_elf`].
+fn deployed_hash(rpc: &Rpc, id: &str) -> Result<String> {
+    const HEADER: usize = 45;
+    let program = Pubkey::from_str(id)?;
+    let data = rpc.account_data(&program_data_address(&program))?;
+    if data.len() <= HEADER {
+        bail!("the ProgramData account of {id} holds no program");
+    }
+    Ok(hash_elf(&data[HEADER..]))
 }
 
 /// The caller's user and group. A container runs as root, thus it must give
@@ -193,6 +222,18 @@ fn build_programs(repo: &Path, m: &Manifest) -> Result<()> {
     Ok(())
 }
 
+/// The hash of each built program, in manifest order.
+fn built_hashes(repo: &Path, m: &Manifest) -> Result<Vec<String>> {
+    m.programs
+        .iter()
+        .map(|p| {
+            let so = repo.join("target/verify/deploy").join(&p.artifact);
+            let bytes = std::fs::read(&so).with_context(|| format!("reading {}", so.display()))?;
+            Ok(hash_elf(&bytes))
+        })
+        .collect()
+}
+
 /// Builds one external program in its own image, and returns its bytes.
 fn build_external(repo: &Path, e: &External) -> Result<Vec<u8>> {
     let tag = format!(
@@ -246,7 +287,7 @@ fn build_external(repo: &Path, e: &External) -> Result<Vec<u8>> {
     std::fs::read(&path).with_context(|| format!("reading {}", path.display()))
 }
 
-/// Compares one hash with the manifest, and says what it found.
+/// Compares an external's hash with the manifest, and says what it found.
 fn compare(built: &str, expected: &str, failures: &mut usize) {
     println!("  built     {built}");
     if expected.is_empty() {
@@ -274,14 +315,23 @@ pub fn run(repo: &Path, args: Args) -> Result<()> {
     }
 
     let mut failures = 0;
+    let mut lines = vec![];
 
     if !m.programs.is_empty() {
         build_programs(repo, &m)?;
+        let first = built_hashes(repo, &m)?;
+        let second = if args.twice {
+            build_programs(repo, &m)?;
+            Some(built_hashes(repo, &m)?)
+        } else {
+            None
+        };
+        let rpc = args.against.as_deref().map(Rpc::new);
 
         // The id in the manifest must be the id the code declares. A rename
         // or a new keypair can move one and not the other.
         let declared = super::Programs::declared();
-        for p in &m.programs {
+        for (i, p) in m.programs.iter().enumerate() {
             println!("\n{} ({})", p.name, p.id);
             let expected = match p.name.as_str() {
                 "verifier" => Some(declared.verifier),
@@ -296,9 +346,32 @@ pub fn run(repo: &Path, args: Args) -> Result<()> {
                 }
             }
 
-            let so = repo.join("target/verify/deploy").join(&p.artifact);
-            let bytes = std::fs::read(&so).with_context(|| format!("reading {}", so.display()))?;
-            compare(&hash_elf(&bytes), &p.hash, &mut failures);
+            let built = &first[i];
+            println!("  built     {built}");
+            if let Some(second) = &second {
+                if &second[i] == built {
+                    ok("the second build gave the same bytes");
+                } else {
+                    println!("  ✗ the second build gave {}", second[i]);
+                    failures += 1;
+                }
+            }
+            if let Some(rpc) = &rpc {
+                match deployed_hash(rpc, &p.id) {
+                    Ok(deployed) if &deployed == built => {
+                        ok("it matches the program on the cluster")
+                    }
+                    Ok(deployed) => {
+                        println!("  ✗ the cluster holds {deployed}");
+                        failures += 1;
+                    }
+                    Err(e) => {
+                        println!("  ✗ the deployed program could not be read: {e}");
+                        failures += 1;
+                    }
+                }
+            }
+            lines.push(format!("{} {} {built}", p.name, p.id));
         }
     }
 
@@ -308,10 +381,20 @@ pub fn run(repo: &Path, args: Args) -> Result<()> {
         compare(&hash_elf(&bytes), &e.hash, &mut failures);
     }
 
+    if let Some(path) = &args.hashes_out {
+        let mut text = lines.join("\n");
+        text.push('\n');
+        std::fs::write(path, text).with_context(|| format!("writing {}", path.display()))?;
+    }
+
     println!();
     if failures > 0 {
         bail!("{failures} check(s) failed");
     }
-    ok("every program makes the bytes the manifest records");
+    ok(match (args.against.is_some(), args.twice) {
+        (true, _) => "every program matches the program on the cluster",
+        (false, true) => "every program builds to the same bytes twice",
+        (false, false) => "every program built. The hashes are above",
+    });
     Ok(())
 }

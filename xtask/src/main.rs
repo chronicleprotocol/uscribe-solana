@@ -18,7 +18,7 @@
 //! cargo xtask set-owner --program verifier --new-owner <VAULT>
 //! cargo xtask set-upgrade-authority --new-authority <VAULT>
 //! cargo xtask status
-//! cargo xtask verify             # a repeatable build, then compare
+//! cargo xtask verify             # a repeatable build; --twice or --against <rpc> compares
 //! ```
 //!
 use anyhow::Result;
@@ -82,7 +82,8 @@ enum Command {
         #[arg(long)]
         rpc_port: Option<u16>,
     },
-    /// Build each program in a fixed image and compare it with the manifest.
+    /// Build each program in a fixed image and print its hash. `--twice`
+    /// builds again; `--against <rpc>` compares with a cluster.
     Verify(cmd::verify::Args),
 
     //------------------------------------------------------------------------------

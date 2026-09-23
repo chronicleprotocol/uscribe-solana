@@ -76,14 +76,23 @@ jobs:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
 
-      # This builds each program in the image of verify/Dockerfile and
-      # compares the result with verify/manifest.toml. It fails when the code
-      # and the recorded hashes disagree.
-      - name: Verify the recorded hashes
+      # This builds each program in the image of verify/Dockerfile and prints
+      # the hash of each result. It fails only when a build fails. The
+      # repository records no hash of its own programs: the release workflow
+      # publishes them, and `cargo xtask verify --against <rpc>` compares a
+      # build with a cluster.
+      - name: Build in the fixed image
+        run: cargo xtask verify --hashes-out hashes.txt
+
+      - name: Report the hashes
         run: |
-          for program in verifier single_val_consumer single_val_router; do
-            cargo xtask verify --program "$program"
-          done
+          {
+            echo '### Program hashes'
+            echo
+            echo '| program | id | hash |'
+            echo '|---|---|---|'
+            awk '{ print "| " $1 " | `" $2 "` | `" $3 "` |" }' hashes.txt
+          } >> "$GITHUB_STEP_SUMMARY"
 
   clippy:
     name: Clippy lint

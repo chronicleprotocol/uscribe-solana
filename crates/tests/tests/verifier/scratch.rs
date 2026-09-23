@@ -329,6 +329,33 @@ fn poke_accumulate_survives_a_no_op_registry_write() {
     );
 }
 
+/// `bar` is not part of the registry. A write of the same bar, and a change
+/// of it, both leave an open scratch valid. Finalize reads the bar of the
+/// moment.
+#[test]
+fn poke_accumulate_survives_a_bar_write() {
+    let mut env = Env::bootstrapped();
+    env.set_bar(2).unwrap();
+    let consumer = env.create_consumer("ETH/USD");
+    let payload = encode_poke_data(1_000_000, 3000 * E18);
+    let proof_uri = "ipfs://proof".to_string();
+    let digest = digest_of(&consumer.wat, &payload, &proof_uri);
+
+    env.poke_open(consumer.wat, digest).unwrap();
+    let sigs: Vec<_> = env.validators.iter().map(|v| v.sign(&digest)).collect();
+    env.poke_accumulate(consumer.wat, sigs).unwrap();
+
+    // The same bar again: a no-op. Then a real change. Neither strands the
+    // poke, because neither moves the registry revision.
+    env.set_bar(2).unwrap();
+    env.set_bar(1).unwrap();
+    env.poke_verify(consumer.wat, &env.payer.pubkey()).unwrap();
+
+    env.poke_finalize(&consumer, consumer.wat, payload, proof_uri)
+        .unwrap();
+    assert_eq!(env.consumer_state(&consumer).age, 1_000_000);
+}
+
 #[test]
 fn poke_verify_goes_stale_on_registry_change() {
     let mut env = Env::bootstrapped();
