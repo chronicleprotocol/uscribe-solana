@@ -1,12 +1,11 @@
-# What each program is, and what it must hash to.
+# The toolchain, and what each program is.
 #
-# `cargo xtask verify` builds each program in its image, then compares the
-# result with the hash here. A hash is the SHA-256 of the ELF, with the
-# trailing zeroes removed.
-#
-# After a change to the code, the build gives a new hash. Read it from the
-# output of `cargo xtask verify`, then put it here. This is on purpose: a
-# person decides what the record says, not a tool.
+# `cargo xtask verify` builds each program in its image and prints the hash
+# of the result. A hash is the SHA-256 of the ELF, with the trailing zeroes
+# removed. No hash of a repository program lives here: a hash describes one
+# build, and the release that ships that build records it, next to the
+# artifact. `cargo xtask verify --against <rpc-url>` compares a build with a
+# deployed program. A third-party program is frozen, thus its hash stays.
 
 [toolchain]
 rust = "1.97.1"
@@ -22,23 +21,20 @@ name = "verifier"
 crate = "programs/verifier"
 artifact = "verifier.so"
 id = "GGSyn1H7HAuw9cKs59rKsmaDyMxX6rY26WwX8ByQWL9o"
-hash = "182b0bdab09d54a9765cf99e91994a9a92d0ecd42617b0ff59ece6d74dd515e4"
 
 [[program]]
 name = "single_val_consumer"
 crate = "programs/uscribes/single_val/consumer"
 artifact = "uscribe_single_val_consumer.so"
 id = "3GuVb3xKXzGaMq2vc2koewLkuQvaLGACe6kpxNoFoQ9p"
-hash = "ec70d43b24d0bf47307e13f3dbe100c11f5b2463026229ac5b94518f0e2d19d3"
 
 [[program]]
 name = "single_val_router"
 crate = "programs/uscribes/single_val/router"
 artifact = "uscribe_single_val_router.so"
 id = "4rwYTjb2pjZdGYrsHseCXhBLGHr7MyPRxi6pgyqefkqi"
-hash = "83438e1574465e7a7a7d242da65070ec24c44d2c6f88748f1423e533777ee5d3"
 
-# A program somebody else wrote, which this system depends on. `verify` gets
+# Programs not written by chronicle, which this system depends on. `verify` gets
 # its bytes from its own image, not from `target/deploy`.
 [[external]]
 name = "squads_multisig"

@@ -1,8 +1,7 @@
 # A build environment with a fixed toolchain, for a repeatable build.
 #
 # Each version below is a version this repository builds with today. A change
-# to any one of them changes the bytes of the programs. Thus a change here
-# needs a new hash in `verify/manifest.toml`.
+# to any one of them changes the bytes of the programs.
 FROM --platform=linux/amd64 docker.io/library/rust:1.97.1-slim-bookworm@sha256:39f68a3e8e3ff425f8945ffa91128e60ff930d53e17fbb5214e95824bdd46f1b
 
 ARG AGAVE_VERSION=4.1.1

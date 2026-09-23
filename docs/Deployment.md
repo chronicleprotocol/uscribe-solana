@@ -84,6 +84,16 @@ anchor keys sync   # writes each new id into its `declare_id!`
 
 ## 2. Build
 
+Deploy the files a release made, so the bytes on chain are the bytes on the
+release page. Tag the commit, wait for the `Release` workflow, then download
+its `*.so` files into `target/deploy`:
+
+```bash
+gh release download v1.2.3 --pattern '*.so' --dir target/deploy
+```
+
+For a rehearsal, a local build serves as well:
+
 ```bash
 cargo xtask build   # writes target/deploy/*.so
 ```
@@ -206,17 +216,21 @@ can make the first two.
 
 A client then reads the router account alone. It needs no other account.
 
-## 11. Record the build
+## 11. Verify the deployment
 
-Build each program in its fixed image:
+Build each program in its fixed image at the released tag, and compare with
+what the cluster holds:
 
 ```bash
-cargo xtask verify
+git checkout v1.2.3
+cargo xtask verify --against "$RPC_URL"
 ```
 
-Put the hashes it prints into `verify/manifest.toml`, commit that file, then
-tag the commit. Anyone with Docker can repeat the build and get the same
-hashes.
+Each program must match. The hashes it prints are the ones on the release
+page, and the ones a multisig signer compared with the buffer before the
+upgrade. Anyone with Docker can repeat the build and get the same numbers.
+
+The repository records no hash of its own programs. The release does.
 
 See [verify/README.md](../verify/README.md).
 

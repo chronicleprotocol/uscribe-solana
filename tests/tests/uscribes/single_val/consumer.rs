@@ -434,7 +434,7 @@ fn create_accepts_a_name_of_maximum_length() {
 }
 
 //------------------------------------------------------------------------------
-// The router binding
+// Router binding
 
 /// `create` binds the router, thus a consumer never exists without one.
 #[test]
@@ -470,7 +470,7 @@ fn create_lets_two_consumers_share_a_router() {
 }
 
 //------------------------------------------------------------------------------
-// The poke authority
+// Poke authority
 
 /// The verifier pokes any program the relayer names, and a signer flag passes
 /// on through CPI. A program in the middle can therefore poke the real

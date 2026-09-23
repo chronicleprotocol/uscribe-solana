@@ -1,15 +1,14 @@
 # A build environment for the Squads v4 multisig program.
 #
-# This program is not ours. Governance holds its power through a Squads vault,
-# thus this program matters as much as our own.
+# This program is not built by Chronicle. Governance holds its power
+# through a Squads vault.
 #
 # The base image holds Anchor 0.29.0 and Solana 1.17. `Anchor.toml` at the
 # commit below asks for Anchor 0.29.0 and Solana 1.18.16, thus the Agave
 # release goes in over the top. Those are from November 2024, and they are
 # not the versions our programs use. That is why this image is separate.
 #
-# The revision is a commit, not a branch and not a tag. A branch moves. An
-# older tag can ask for an older toolchain, which this image does not hold.
+# The revision is a commit, not a branch and not a tag.
 FROM --platform=linux/amd64 docker.io/backpackapp/build:v0.29.0@sha256:9aee169b2d8b89b4a4243419ae35c176773136e78d751b3e439eff692c9c1293
 
 ARG SQUADS_REPO=https://github.com/Squads-Protocol/v4

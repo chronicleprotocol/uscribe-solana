@@ -13,7 +13,7 @@ use uscribe_single_val_router::{Pulled, ValueAge};
 //------------------------------------------------------------------------------
 // create
 
-/// A fresh router names no consumer. `set_consumer` points it.
+/// A fresh router names no consumer. `init_consumer` points it.
 #[test]
 fn create() {
     let mut env = Env::bootstrapped();
@@ -225,6 +225,21 @@ fn set_consumer_emits_consumer_updated() {
     );
 }
 
+#[test]
+fn set_consumer_emits_nothing_for_the_same_consumer() {
+    let mut env = Env::bootstrapped();
+    let consumer = env.create_consumer("ETH/USD");
+    let owner = env.factory_owner.insecure_clone();
+
+    let meta = env
+        .set_consumer_as(&owner, consumer.router, consumer.address)
+        .unwrap();
+
+    assert!(events_of::<uscribe_single_val_router::ConsumerUpdated>(&meta).is_empty());
+    assert!(events_of::<Pulled>(&meta).is_empty());
+    assert_eq!(env.router_of(&consumer.router).consumer, consumer.address);
+}
+
 //------------------------------------------------------------------------------
 // Roles
 
@@ -251,6 +266,38 @@ fn set_owner() {
     set_owner(&mut env, &old, &next).unwrap();
     let f: uscribe_single_val_router::Factory = env.fetch(&router_factory());
     assert_eq!(f.owner, old.pubkey());
+}
+
+#[test]
+fn set_owner_is_owner_gated() {
+    let mut env = Env::bootstrapped();
+    let outsider = env.outsider.insecure_clone();
+    let ix = env.router_role_ix(
+        uscribe_single_val_router::instruction::SetOwner {
+            new_owner: outsider.pubkey(),
+        }
+        .data(),
+        outsider.pubkey(),
+    );
+    assert_err(env.send(ix, &[&outsider]), "NotOwner");
+    let f: uscribe_single_val_router::Factory = env.fetch(&router_factory());
+    assert_eq!(f.owner, env.factory_owner.pubkey(), "nothing changed");
+}
+
+/// A write of the owner it already holds changes nothing, and makes no event.
+#[test]
+fn set_owner_emits_nothing_for_the_same_owner() {
+    let mut env = Env::bootstrapped();
+    let owner = env.factory_owner.insecure_clone();
+    let ix = env.router_role_ix(
+        uscribe_single_val_router::instruction::SetOwner {
+            new_owner: owner.pubkey(),
+        }
+        .data(),
+        owner.pubkey(),
+    );
+    let meta = env.send(ix, &[&owner]).unwrap();
+    assert!(events_of::<uscribe_single_val_router::OwnerUpdated>(&meta).is_empty());
 }
 
 //------------------------------------------------------------------------------
