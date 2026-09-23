@@ -4,8 +4,8 @@ members = [
     "programs/uscribes/single_val/consumer",
     "programs/uscribes/single_val/router",
     "crates/consumer-interface",
-    "crates/tests",
-    "crates/tests/forwarder",
+    "tests",
+    "tests/forwarder",
     "sdk/single_val",
     "xtask",
 ]

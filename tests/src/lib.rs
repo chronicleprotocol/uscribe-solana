@@ -268,10 +268,7 @@ pub struct Env {
 /// that go on chain. LiteSVM 0.13 loads v3. Thus the tests run the bytecode a
 /// validator runs, and there is no second set of files.
 fn so_bytes(name: &str) -> Vec<u8> {
-    let path = format!(
-        "{}/../../target/deploy/{name}.so",
-        env!("CARGO_MANIFEST_DIR")
-    );
+    let path = format!("{}/../target/deploy/{name}.so", env!("CARGO_MANIFEST_DIR"));
     std::fs::read(&path)
         .unwrap_or_else(|e| panic!("missing {path} ({e}) — run `cargo xtask build` first"))
 }

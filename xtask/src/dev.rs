@@ -25,7 +25,7 @@ const PROGRAMS: [(&str, &str); 3] = [
 
 /// Test-only programs. They go to `target/deploy` too, for the LiteSVM
 /// suite, but they are not deployed, verified, or given an IDL.
-const TEST_PROGRAMS: [(&str, &str); 1] = [("crates/tests/forwarder", "poke_forwarder")];
+const TEST_PROGRAMS: [(&str, &str); 1] = [("tests/forwarder", "poke_forwarder")];
 
 const SQUADS_PROGRAM: &str = "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf";
 /// Squads' program-config account, cloned alongside the program itself.
