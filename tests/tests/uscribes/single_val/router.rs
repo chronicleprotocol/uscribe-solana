@@ -104,6 +104,7 @@ fn init_consumer_points_a_fresh_router() {
 
     let ev = event_of::<uscribe_single_val_router::ConsumerInitialized>(&meta);
     assert_eq!((ev.wat, ev.consumer), (r.wat, consumer.address));
+    assert_eq!(ev.router, router, "the event names the router");
 }
 
 /// The router's address is seeded on its creator, thus the creator is the
@@ -223,6 +224,7 @@ fn set_consumer_emits_consumer_updated() {
         (ev.wat, ev.consumer, ev.consumer_program),
         (next.wat, next.address, uscribe_single_val_consumer::ID)
     );
+    assert_eq!(ev.router, router, "the event names the router");
 }
 
 #[test]
@@ -318,6 +320,7 @@ fn poke_pulls_into_the_router() {
 
     let ev: Pulled = event_of(&meta);
     assert_eq!(ev.wat, consumer.wat);
+    assert_eq!(ev.router, router, "the event names the router");
     assert_eq!((ev.val, ev.age), (val, age));
 }
 
@@ -629,4 +632,156 @@ fn read_refuses_a_router_never_poked_through() {
     env.poke_with_router(&consumer, age, val, router).unwrap();
     let ix = env.router_read_ix(router);
     env.send(ix, &[]).unwrap();
+}
+
+//------------------------------------------------------------------------------
+// What a router may point to
+
+/// A router must follow the consumer it points to. A consumer bound to
+/// another router never pulls into this one, thus a repoint to it must be
+/// refused, or the mirror silently freezes at one snapshot.
+#[test]
+#[ignore = "review finding: set_consumer accepts a consumer bound to another router"]
+fn set_consumer_refuses_a_consumer_bound_to_another_router() {
+    let mut env = Env::bootstrapped();
+    let a = env.create_consumer("ETH/USD");
+    let b = env.create_consumer("ETH/USD"); // bound to its own router
+    let owner = env.factory_owner.insecure_clone();
+    assert!(env.set_consumer_as(&owner, a.router, b.address).is_err());
+}
+
+/// An account too short for the val/age prefix is refused, whichever
+/// program owns it. The router factory is 41 bytes.
+#[test]
+fn set_consumer_rejects_an_account_without_the_prefix() {
+    let mut env = Env::bootstrapped();
+    let a = env.create_consumer("ETH/USD");
+    let owner = env.factory_owner.insecure_clone();
+    let ix = Instruction {
+        program_id: uscribe_single_val_router::ID,
+        accounts: uscribe_single_val_router::accounts::SetConsumer {
+            factory: router_factory(),
+            router: a.router,
+            consumer_program: uscribe_single_val_router::ID,
+            consumer: router_factory(),
+            authority: owner.pubkey(),
+        }
+        .to_account_metas(None),
+        data: uscribe_single_val_router::instruction::SetConsumer {}.data(),
+    };
+    assert_err(env.send(ix, &[&owner]), "NotSingleValConsumer");
+    assert_eq!(env.router_of(&a.router).consumer, a.address, "unchanged");
+}
+
+/// An account the consumer program owns that is not a consumer must be
+/// refused. The consumer factory is long enough to pass a length check, and
+/// its bytes would read as a price.
+#[test]
+#[ignore = "review finding: set_consumer checks owner and length only, not the prefix"]
+fn set_consumer_refuses_an_account_that_is_not_a_consumer() {
+    let mut env = Env::bootstrapped();
+    let a = env.create_consumer("ETH/USD");
+    let owner = env.factory_owner.insecure_clone();
+    assert!(env
+        .set_consumer_as(&owner, a.router, val_factory())
+        .is_err());
+}
+
+//------------------------------------------------------------------------------
+// Names and events
+
+#[test]
+fn create_accepts_a_name_of_maximum_length() {
+    let mut env = Env::bootstrapped();
+    let payer = env.payer.insecure_clone();
+    let name = "n".repeat(uscribe_single_val_router::MAX_LEN_NAME);
+    env.create_router_as(&payer, &name, 9_001).unwrap();
+}
+
+#[test]
+fn create_fails_if_the_name_is_too_long() {
+    let mut env = Env::bootstrapped();
+    let payer = env.payer.insecure_clone();
+    let name = "n".repeat(uscribe_single_val_router::MAX_LEN_NAME + 1);
+    assert_err(env.create_router_as(&payer, &name, 9_002), "BadName");
+}
+
+#[test]
+fn create_emits_created() {
+    let mut env = Env::bootstrapped();
+    let payer = env.payer.insecure_clone();
+    let meta = env.create_router_as(&payer, "ETH/USD", 4_242).unwrap();
+    let ev: uscribe_single_val_router::Created = event_of(&meta);
+    assert_eq!(ev.wat, wat_of("ETH/USD"));
+    assert_eq!(ev.name, "ETH/USD");
+    assert_eq!((ev.creator, ev.nonce), (payer.pubkey(), 4_242));
+    assert_eq!(ev.router, router_pda(&payer.pubkey(), 4_242));
+}
+
+#[test]
+fn set_owner_emits_owner_updated() {
+    let mut env = Env::bootstrapped();
+    let next = Keypair::new();
+    let old = env.factory_owner.insecure_clone();
+    let ix = env.router_role_ix(
+        uscribe_single_val_router::instruction::SetOwner {
+            new_owner: next.pubkey(),
+        }
+        .data(),
+        old.pubkey(),
+    );
+    let meta = env.send(ix, &[&old]).unwrap();
+    let ev: uscribe_single_val_router::OwnerUpdated = event_of(&meta);
+    assert_eq!((ev.old_owner, ev.new_owner), (old.pubkey(), next.pubkey()));
+}
+
+//------------------------------------------------------------------------------
+// init_consumer mirrors
+
+/// A consumer can be poked before its router points at it: the pull is a
+/// no-op then. The first pointing copies the value it already holds, thus a
+/// reader never waits for the next poke.
+#[test]
+fn init_consumer_mirrors_a_poked_consumer() {
+    let mut env = Env::bootstrapped();
+    let payer = env.payer.insecure_clone();
+    let router = env.create_router("ETH/USD");
+    let consumer = env.create_consumer_on(&payer, "ETH/USD", router);
+    let (age, val) = (env.next_age(), 42 * E18);
+    env.poke(&consumer, age, val).unwrap();
+    assert_eq!(env.router_of(&router).age, 0, "not pointed yet");
+
+    let meta = env
+        .init_consumer_as(&payer, router, consumer.address)
+        .unwrap();
+    let r = env.router_of(&router);
+    assert_eq!((r.val, r.age), (val, age));
+    let ev: Pulled = event_of(&meta);
+    assert_eq!((ev.val, ev.age), (val, age));
+}
+
+/// The first pointing refuses an account too short for the prefix, as a
+/// repoint does. The router factory is 41 bytes.
+#[test]
+fn init_consumer_rejects_an_account_without_the_prefix() {
+    let mut env = Env::bootstrapped();
+    let payer = env.payer.insecure_clone();
+    let router = env.create_router("ETH/USD");
+    let ix = Instruction {
+        program_id: uscribe_single_val_router::ID,
+        accounts: uscribe_single_val_router::accounts::InitConsumer {
+            router,
+            consumer_program: uscribe_single_val_router::ID,
+            consumer: router_factory(),
+            creator: payer.pubkey(),
+        }
+        .to_account_metas(None),
+        data: uscribe_single_val_router::instruction::InitConsumer {}.data(),
+    };
+    assert_err(env.send(ix, &[&payer]), "NotSingleValConsumer");
+    assert_eq!(
+        env.router_of(&router).consumer,
+        Pubkey::default(),
+        "still unpointed"
+    );
 }

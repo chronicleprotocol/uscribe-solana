@@ -1,5 +1,3 @@
-#![allow(deprecated)] // anchor-lang 0.31 #[program] macro uses AccountInfo::realloc
-
 use anchor_lang::prelude::*;
 use anchor_lang::AccountsExit;
 use solana_program::keccak;
@@ -123,7 +121,7 @@ pub mod uscribe_single_val_consumer {
             verifier_program,
             verifier_config,
             router,
-            child: child.key(),
+            consumer: child.key(),
             creator,
             nonce,
         });
@@ -190,7 +188,9 @@ pub mod uscribe_single_val_consumer {
         consumer.proof_uri = proof_uri.clone();
         let (router_program, bound_router) = (consumer.router_program, consumer.router);
         emit!(Poked {
+            consumer: consumer.key(),
             wat,
+            val,
             age,
             proof_uri
         });
@@ -441,14 +441,16 @@ pub struct Created {
     pub verifier_program: Pubkey,
     pub verifier_config: Pubkey,
     pub router: Pubkey,
-    pub child: Pubkey,
+    pub consumer: Pubkey,
     pub creator: Pubkey,
     pub nonce: u64,
 }
 
 #[event]
 pub struct Poked {
+    pub consumer: Pubkey,
     pub wat: [u8; 32],
+    pub val: u128,
     pub age: u64,
     pub proof_uri: String,
 }

@@ -62,7 +62,6 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     // ══ 1. the runbook: multisig, init, hand over, status ═══════════════════
     //
     // These are the same functions `cargo xtask` runs for a real deployment.
-    // The test calls them, thus the runbook itself is under test.
     println!("\n[1] Running the deployment steps…");
 
     if !args.skip_multisig {

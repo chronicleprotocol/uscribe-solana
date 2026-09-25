@@ -169,7 +169,7 @@ fn poke_accumulate_fails_if_the_registry_changed() {
     let sigs: Vec<_> = env.validators.iter().map(|v| v.sign(&digest)).collect();
     env.poke_accumulate(consumer.wat, sigs.clone()).unwrap();
 
-    // Dropping a validator bumps the registry epoch: the accumulated
+    // Dropping a validator bumps the registry revision: the accumulated
     // signatures (which may include the dropped validator's) no longer count.
     let dropped = env.validators[0].addr[0];
     let owner = env.verifier_owner.insecure_clone();
@@ -231,9 +231,23 @@ fn poke_close_refunds_only_the_opener() {
     let digest = digest_of(&wat, &encode_poke_data(1, 1), "ipfs://p");
     env.poke_open(wat, digest).unwrap();
 
-    // Another key's scratch simply doesn't exist: the PDA is seeded by the
-    // opener, so a squatter can neither close nor cancel this accumulation.
+    // The PDA is seeded by the opener. A squatter who names this scratch
+    // with their own key fails the seeds, and their own scratch does not
+    // exist. Neither path closes or cancels this accumulation.
     let outsider = env.outsider.insecure_clone();
+    let victim = poke_scratch_pda(&env.payer.pubkey(), &wat);
+    let squat = solana_sdk::instruction::Instruction {
+        program_id: verifier::ID,
+        accounts: anchor_lang::ToAccountMetas::to_account_metas(
+            &verifier::accounts::PokeClose {
+                scratch: victim,
+                payer: outsider.pubkey(),
+            },
+            None,
+        ),
+        data: anchor_lang::InstructionData::data(&verifier::instruction::PokeClose {}),
+    };
+    assert_err(env.send(squat, &[&outsider]), "ConstraintSeeds");
     assert_err(env.poke_close_as(wat, &outsider), "AccountNotInitialized");
 
     let payer = env.payer.insecure_clone();
@@ -310,7 +324,7 @@ fn poke_accumulate_survives_a_no_op_registry_write() {
     env.poke_accumulate(consumer.wat, sigs).unwrap();
 
     // Re-lifting an already-registered validator and dropping an empty slot
-    // both change nothing, so neither may bump the epoch and strand a poke
+    // both change nothing, so neither may bump the revision and strand a poke
     // that is mid-flight.
     let addr = env.validators[0].addr;
     env.lift(&[addr]).unwrap();
@@ -654,4 +668,294 @@ fn poke_finalize_fails_if_the_poke_authority_is_not_for_this_message() {
     }
     let s: uscribe_single_val_consumer::Consumer = env.fetch(&consumer.address);
     assert_eq!(s.age, 0, "the consumer was never poked");
+}
+
+//------------------------------------------------------------------------------
+// The opener gate, and the scratch lifecycle
+
+/// Each scratch instruction seeds the PDA on the signer. A signer who names
+/// another relayer's scratch fails the seeds. Thus nobody adds to, finishes
+/// or closes a scratch they did not open.
+#[test]
+fn scratch_instructions_refuse_another_relayers_scratch() {
+    let mut env = Env::bootstrapped();
+    let consumer = env.create_consumer("ETH/USD");
+    let payload = encode_poke_data(1_000_000, 3000 * E18);
+    let proof_uri = "ipfs://proof".to_string();
+    let digest = digest_of(&consumer.wat, &payload, &proof_uri);
+    env.poke_open(consumer.wat, digest).unwrap();
+    let sig = env.validators[0].sign(&digest);
+    let victim = poke_scratch_pda(&env.payer.pubkey(), &consumer.wat);
+    let outsider = env.outsider.insecure_clone();
+    let ix = |accounts: Vec<solana_sdk::instruction::AccountMeta>, data: Vec<u8>| {
+        solana_sdk::instruction::Instruction {
+            program_id: verifier::ID,
+            accounts,
+            data,
+        }
+    };
+
+    let accumulate = ix(
+        anchor_lang::ToAccountMetas::to_account_metas(
+            &verifier::accounts::PokeAccumulate {
+                config: verifier_config(),
+                scratch: victim,
+                payer: outsider.pubkey(),
+            },
+            None,
+        ),
+        anchor_lang::InstructionData::data(&verifier::instruction::PokeAccumulate {
+            sigs: vec![sig],
+        }),
+    );
+    assert_err(env.send(accumulate, &[&outsider]), "ConstraintSeeds");
+
+    let finalize = ix(
+        anchor_lang::ToAccountMetas::to_account_metas(
+            &verifier::accounts::PokeFinalize {
+                config: verifier_config(),
+                scratch: victim,
+                payer: outsider.pubkey(),
+                poke_authority: poke_authority_pda(&consumer.wat, &payload, &proof_uri),
+                consumer_program: uscribe_single_val_consumer::ID,
+                consumer: consumer.address,
+            },
+            None,
+        ),
+        anchor_lang::InstructionData::data(&verifier::instruction::PokeFinalize {
+            wat: consumer.wat,
+            payload,
+            proof_uri,
+        }),
+    );
+    assert_err(env.send(finalize, &[&outsider]), "ConstraintSeeds");
+
+    let scratch: verifier::PokeScratch = env.fetch(&victim);
+    assert_eq!(
+        scratch.signer_count(),
+        0,
+        "the victim's scratch is untouched"
+    );
+}
+
+/// `poke_verify` gives the digest as return data, for a program that wants
+/// to show that enough validators signed a message.
+#[test]
+fn poke_verify_returns_the_digest() {
+    let mut env = Env::bootstrapped();
+    let wat = wat_of("ETH/USD");
+    let digest = digest_of(&wat, &encode_poke_data(1, 1), "ipfs://p");
+    env.poke_open(wat, digest).unwrap();
+    env.poke_accumulate(wat, vec![env.validators[0].sign(&digest)])
+        .unwrap();
+
+    let meta = env.poke_verify(wat, &env.payer.pubkey()).unwrap();
+    assert_eq!(meta.return_data.program_id, verifier::ID);
+    assert_eq!(meta.return_data.data, digest.to_vec());
+}
+
+/// A scratch is keyed by `wat`. A finalize whose `wat` is not the scratch's
+/// must fail, even when the digest agrees because the scratch was opened
+/// for another consumer's message.
+#[test]
+fn poke_finalize_fails_if_the_wat_is_not_the_scratch_wat() {
+    let mut env = Env::bootstrapped();
+    let eth = env.create_consumer("ETH/USD");
+    let btc = env.create_consumer("BTC/USD");
+    let payload = encode_poke_data(1_000_000, 3000 * E18);
+    let proof_uri = "ipfs://proof".to_string();
+
+    // ETH's scratch, bound to BTC's message.
+    let digest = digest_of(&btc.wat, &payload, &proof_uri);
+    env.poke_open(eth.wat, digest).unwrap();
+    env.poke_accumulate(eth.wat, vec![env.validators[0].sign(&digest)])
+        .unwrap();
+
+    let mut accounts = anchor_lang::ToAccountMetas::to_account_metas(
+        &verifier::accounts::PokeFinalize {
+            config: verifier_config(),
+            scratch: poke_scratch_pda(&env.payer.pubkey(), &eth.wat),
+            payer: env.payer.pubkey(),
+            poke_authority: poke_authority_pda(&btc.wat, &payload, &proof_uri),
+            consumer_program: uscribe_single_val_consumer::ID,
+            consumer: btc.address,
+        },
+        None,
+    );
+    accounts.push(solana_sdk::instruction::AccountMeta::new_readonly(
+        uscribe_single_val_router::ID,
+        false,
+    ));
+    accounts.push(solana_sdk::instruction::AccountMeta::new(btc.router, false));
+    let ix = solana_sdk::instruction::Instruction {
+        program_id: verifier::ID,
+        accounts,
+        data: anchor_lang::InstructionData::data(&verifier::instruction::PokeFinalize {
+            wat: btc.wat,
+            payload,
+            proof_uri,
+        }),
+    };
+    assert_err(env.send(ix, &[]), "ScratchWatMismatch");
+}
+
+/// A closed scratch is gone. The next open makes it again, empty, and a
+/// full poke lands through it.
+#[test]
+fn poke_close_then_open_makes_a_fresh_scratch() {
+    let mut env = Env::bootstrapped();
+    let consumer = env.create_consumer("ETH/USD");
+    let payload = encode_poke_data(1_000_000, 3000 * E18);
+    let proof_uri = "ipfs://proof".to_string();
+    let digest = digest_of(&consumer.wat, &payload, &proof_uri);
+    env.poke_open(consumer.wat, digest).unwrap();
+    env.poke_accumulate(consumer.wat, vec![env.validators[0].sign(&digest)])
+        .unwrap();
+    env.poke_close(consumer.wat).unwrap();
+
+    assert_err(
+        env.poke_accumulate(consumer.wat, vec![env.validators[0].sign(&digest)]),
+        "AccountNotInitialized",
+    );
+
+    env.poke_open(consumer.wat, digest).unwrap();
+    let pda = poke_scratch_pda(&env.payer.pubkey(), &consumer.wat);
+    assert_eq!(
+        env.fetch::<verifier::PokeScratch>(&pda).signer_count(),
+        0,
+        "the new scratch starts empty"
+    );
+    env.poke_accumulate(consumer.wat, vec![env.validators[0].sign(&digest)])
+        .unwrap();
+    env.poke_finalize(&consumer, consumer.wat, payload, proof_uri)
+        .unwrap();
+    assert_eq!(env.consumer_state(&consumer).age, 1_000_000);
+}
+
+/// A stale scratch is not stuck. A new open takes the current registry
+/// revision, and the poke goes on from nothing.
+#[test]
+fn poke_open_recovers_a_stale_scratch() {
+    let mut env = Env::bootstrapped();
+    let consumer = env.create_consumer("ETH/USD");
+    let payload = encode_poke_data(1_000_000, 3000 * E18);
+    let proof_uri = "ipfs://proof".to_string();
+    let digest = digest_of(&consumer.wat, &payload, &proof_uri);
+    env.poke_open(consumer.wat, digest).unwrap();
+    env.poke_accumulate(consumer.wat, vec![env.validators[0].sign(&digest)])
+        .unwrap();
+
+    // The registry moves: the other validator leaves.
+    let owner = env.verifier_owner.insecure_clone();
+    env.drop_as(&owner, vec![env.validators[1].addr[0]])
+        .unwrap();
+    assert_err(
+        env.poke_accumulate(consumer.wat, vec![env.validators[0].sign(&digest)]),
+        "StaleScratch",
+    );
+
+    env.poke_open(consumer.wat, digest).unwrap();
+    env.poke_accumulate(consumer.wat, vec![env.validators[0].sign(&digest)])
+        .unwrap();
+    env.poke_finalize(&consumer, consumer.wat, payload, proof_uri)
+        .unwrap();
+    assert_eq!(env.consumer_state(&consumer).age, 1_000_000);
+}
+
+//------------------------------------------------------------------------------
+// `bar` against the registry
+
+/// A bar above the registry size stops every poke, and nothing is stranded:
+/// a lower bar lets the same scratch finish.
+#[test]
+fn set_bar_above_the_registry_blocks_finalize_until_lowered() {
+    let mut env = Env::bootstrapped(); // 2 validators
+    env.set_bar(3).unwrap();
+    let consumer = env.create_consumer("ETH/USD");
+    let payload = encode_poke_data(1_000_000, 3000 * E18);
+    let proof_uri = "ipfs://proof".to_string();
+    let digest = digest_of(&consumer.wat, &payload, &proof_uri);
+    env.poke_open(consumer.wat, digest).unwrap();
+    let sigs: Vec<_> = env.validators.iter().map(|v| v.sign(&digest)).collect();
+    env.poke_accumulate(consumer.wat, sigs).unwrap();
+
+    assert_err(
+        env.poke_verify(consumer.wat, &env.payer.pubkey()),
+        "BarNotReached",
+    );
+    assert_err(
+        env.poke_finalize(&consumer, consumer.wat, payload.clone(), proof_uri.clone()),
+        "BarNotReached",
+    );
+
+    env.set_bar(2).unwrap();
+    env.poke_finalize(&consumer, consumer.wat, payload, proof_uri)
+        .unwrap();
+    assert_eq!(env.consumer_state(&consumer).age, 1_000_000);
+}
+
+/// Finalize reads the bar of the moment. A bar raised after the signatures
+/// came in asks for more of them, and the scratch takes them.
+#[test]
+fn poke_finalize_reads_the_bar_of_the_moment() {
+    let mut env = Env::bootstrapped(); // bar 1
+    let consumer = env.create_consumer("ETH/USD");
+    let payload = encode_poke_data(1_000_000, 3000 * E18);
+    let proof_uri = "ipfs://proof".to_string();
+    let digest = digest_of(&consumer.wat, &payload, &proof_uri);
+    env.poke_open(consumer.wat, digest).unwrap();
+    env.poke_accumulate(consumer.wat, vec![env.validators[0].sign(&digest)])
+        .unwrap();
+
+    env.set_bar(2).unwrap();
+    assert_err(
+        env.poke_finalize(&consumer, consumer.wat, payload.clone(), proof_uri.clone()),
+        "BarNotReached",
+    );
+    env.poke_accumulate(consumer.wat, vec![env.validators[1].sign(&digest)])
+        .unwrap();
+    env.poke_finalize(&consumer, consumer.wat, payload, proof_uri)
+        .unwrap();
+}
+
+//------------------------------------------------------------------------------
+// Registry slots
+
+/// A drop frees the slot. Another address takes it, and the old key no
+/// longer counts.
+#[test]
+fn drop_frees_the_slot_for_another_address() {
+    let mut env = Env::bootstrapped();
+    let wat = wat_of("ETH/USD");
+    let digest = digest_of(&wat, &encode_poke_data(1, 1), "ipfs://p");
+    let slot = env.validators[0].addr[0];
+    let old_sig = env.validators[0].sign(&digest);
+    let new = gen_validator_in_slot(slot);
+
+    let owner = env.verifier_owner.insecure_clone();
+    env.drop_as(&owner, vec![slot]).unwrap();
+    env.lift(&[new.addr]).unwrap();
+    assert_eq!(env.verifier_cfg().validators[slot as usize], new.addr);
+
+    env.poke_open(wat, digest).unwrap();
+    assert_err(env.poke_accumulate(wat, vec![old_sig]), "UnknownValidator");
+    env.poke_accumulate(wat, vec![new.sign(&digest)]).unwrap();
+}
+
+/// Two new addresses in one slot cannot both be lifted, and a lift is all or
+/// nothing: the first of them is not in the registry either.
+#[test]
+fn lift_fails_if_two_new_addresses_share_a_slot() {
+    let mut env = Env::bootstrapped();
+    let free = (0..=255u8)
+        .find(|id| env.verifier_cfg().validators[*id as usize] == [0u8; 20])
+        .unwrap();
+    let a = gen_validator_in_slot(free);
+    let b = gen_validator_in_slot(free);
+    assert_err(env.lift(&[a.addr, b.addr]), "ValidatorSlotTaken");
+    assert_eq!(
+        env.verifier_cfg().validators[free as usize],
+        [0u8; 20],
+        "the batch is all or nothing"
+    );
 }

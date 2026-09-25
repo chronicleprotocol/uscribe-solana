@@ -25,6 +25,8 @@ fn create() {
     assert_eq!(s.age, 0);
     assert_eq!(s.verifier_program, verifier::ID);
     assert_eq!(s.verifier_config, verifier_config());
+    assert_eq!(s.router_program, uscribe_single_val_router::ID);
+    assert_eq!(s.router, consumer.router);
     assert_eq!((s.creator, s.nonce), (consumer.creator, consumer.nonce));
 }
 
@@ -40,6 +42,8 @@ fn create_emits_created() {
     let ev: Created = event_of(&meta);
     assert_eq!(ev.wat, wat);
     assert_eq!(ev.name, "ETH/USD");
+    assert_eq!(ev.consumer, consumer_pda(&anyone.pubkey(), 0));
+    assert_eq!(ev.router, aux_router);
     assert_eq!((ev.creator, ev.nonce), (anyone.pubkey(), 0));
 }
 
@@ -156,8 +160,12 @@ fn poke() {
     assert_eq!(s.proof_uri, "ipfs://proof-1");
 
     let poked: Poked = event_of(&meta);
+    assert_eq!(
+        poked.consumer, consumer.address,
+        "the event names the account"
+    );
     assert_eq!(poked.wat, consumer.wat);
-    assert_eq!(poked.age, age);
+    assert_eq!((poked.val, poked.age), (val, age));
     assert_eq!(poked.proof_uri, "ipfs://proof-1");
 
     let upoked: PokeFinalized = event_of(&meta);
@@ -406,7 +414,7 @@ fn poke_accepts_a_proof_uri_of_maximum_length() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let age = env.next_age();
-    let uri = "i".repeat(128); // MAX_LEN_PROOF_URI
+    let uri = "i".repeat(uscribe_single_val_consumer::MAX_LEN_PROOF_URI);
     let args = PokeArgs {
         proof_uri: Some(uri.clone()),
         ..PokeArgs::new(age, E18)
@@ -527,4 +535,88 @@ fn poke_fails_if_a_forwarder_rewrites_the_payload() {
     let s: uscribe_single_val_consumer::Consumer = env.fetch(&consumer.address);
     assert_eq!(s.val, E18);
     assert_ne!(s.val, poke_forwarder::FORGED_VAL);
+}
+
+//------------------------------------------------------------------------------
+// The router accounts a poke carries
+
+/// The poker must name the router program the factory bound. Another
+/// program in that place is refused before anything is written.
+#[test]
+fn poke_fails_if_the_router_program_is_substituted() {
+    let mut env = Env::bootstrapped();
+    let consumer = env.create_consumer("ETH/USD");
+    let age = env.next_age();
+    let args = PokeArgs {
+        extra_accounts: Some(vec![
+            AccountMeta::new_readonly(verifier::ID, false),
+            AccountMeta::new(consumer.router, false),
+        ]),
+        ..PokeArgs::new(age, E18)
+    };
+    assert_err(env.poke_with(&consumer, args), "NotRouter");
+    assert_eq!(env.consumer_state(&consumer).age, 0, "nothing landed");
+}
+
+/// The router program alone is not enough: the router account must follow.
+#[test]
+fn poke_fails_if_only_the_router_program_is_given() {
+    let mut env = Env::bootstrapped();
+    let consumer = env.create_consumer("ETH/USD");
+    let age = env.next_age();
+    let args = PokeArgs {
+        extra_accounts: Some(vec![AccountMeta::new_readonly(
+            uscribe_single_val_router::ID,
+            false,
+        )]),
+        ..PokeArgs::new(age, E18)
+    };
+    assert_err(env.poke_with(&consumer, args), "RouterMissing");
+}
+
+/// `create` binds the consumer to a router. An account the router program
+/// owns that is not a router must be refused, or the consumer can never be
+/// poked: each poke fails inside the router's `pull`.
+#[test]
+#[ignore = "review finding: create accepts any router-program-owned account as the router"]
+fn create_fails_if_the_router_is_not_a_router() {
+    let mut env = Env::bootstrapped();
+    let stranger = env.outsider.insecure_clone();
+    assert!(env
+        .create_consumer_as(&stranger, "ETH/USD", 0, router_factory())
+        .is_err());
+}
+
+//------------------------------------------------------------------------------
+// The poke authority binds the verifier program
+
+/// The forwarder test shows the digest binds. This shows the program id
+/// binds: a program that derives the same seeds under its own id, and signs
+/// a poke with the arguments unchanged, is refused.
+#[test]
+fn poke_fails_if_another_program_signs_with_its_own_poke_authority() {
+    let mut env = Env::bootstrapped();
+    let consumer = env.create_consumer("ETH/USD");
+    let rogue = env.install_program("rogue_verifier");
+    let age = env.next_age();
+
+    let args = consumer_interface::PokeArgs {
+        wat: consumer.wat,
+        payload: encode_poke_data(age, E18),
+        proof_uri: "ipfs://p".into(),
+    };
+    let authority = consumer_interface::expected_poke_authority(&rogue, &args);
+    let ix = Instruction {
+        program_id: rogue,
+        accounts: vec![
+            AccountMeta::new_readonly(authority, false),
+            AccountMeta::new(consumer.address, false),
+            AccountMeta::new_readonly(uscribe_single_val_consumer::ID, false),
+            AccountMeta::new_readonly(uscribe_single_val_router::ID, false),
+            AccountMeta::new(consumer.router, false),
+        ],
+        data: uscribe_single_val_consumer::instruction::Poke { args }.data(),
+    };
+    assert_err(env.send(ix, &[]), "NotVerifier");
+    assert_eq!(env.consumer_state(&consumer).age, 0, "nothing landed");
 }

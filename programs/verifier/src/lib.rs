@@ -1,5 +1,3 @@
-#![allow(deprecated)] // anchor-lang 0.31 #[program] macro uses AccountInfo::realloc
-
 use anchor_lang::prelude::*;
 use solana_program::program::set_return_data;
 
@@ -285,6 +283,9 @@ pub mod verifier {
         let scratch = &ctx.accounts.scratch;
         scratch.check_registry_rev(&cfg)?;
 
+        // The scratch is keyed by `wat`.
+        // Should be validated anyway by the message digest.
+        require!(scratch.wat == wat, VerifierError::ScratchWatMismatch);
         let digest = chronicle_signed_message(&SCHEME_ECDSA, &wat, &payload, &proof_uri);
         require!(
             scratch.digest == digest,
@@ -522,8 +523,8 @@ pub struct PokeAccumulate<'info> {
 pub struct PokeFinalize<'info> {
     #[account(seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
     pub config: AccountLoader<'info, VerifierConfig>,
+    /// Read only: finalize leaves the scratch for the next poke.
     #[account(
-        mut,
         seeds = [PokeScratch::SEED, payer.key().as_ref(), scratch.wat.as_ref()],
         bump = scratch.bump,
     )]
@@ -677,6 +678,8 @@ pub enum VerifierError {
     DuplicateSigner,
     #[msg("Signature count is below `bar`")]
     BarNotReached,
+    #[msg("Finalize wat does not match the scratch wat")]
+    ScratchWatMismatch,
 }
 
 impl From<CryptoError> for VerifierError {
@@ -699,7 +702,7 @@ mod tests {
     use super::*;
 
     fn zero_cfg() -> Box<VerifierConfig> {
-        // A zero-initialized config: all slots are empty, `bar` is 0, `epoch`
+        // A zero-initialized config: all slots are empty, `bar` is 0, `registry_rev`
         // is 0. The tests do not depend on those fields.
         Box::new(bytemuck::Zeroable::zeroed())
     }

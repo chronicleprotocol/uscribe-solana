@@ -316,16 +316,18 @@ fn poke_accumulate_fails_if_a_signature_is_for_another_message() {
     );
 }
 
+/// `v` must be an EVM 27 or 28. A raw recovery id, a neighbour, or any
+/// other byte fails before the registry is consulted.
 #[test]
 fn poke_accumulate_fails_if_the_recovery_id_is_invalid() {
-    let env = Env::bootstrapped();
+    let mut env = Env::bootstrapped();
     let d = digest("some chronicle message");
-    for v in [26u8, 29] {
+    env.poke_open(test_wat(), d).unwrap();
+    for v in [0u8, 1, 26, 29, 255] {
         let mut sig = env.validators[0].sign(&d);
         sig.v = v;
-        let mut fresh = Env::bootstrapped();
         assert_err(
-            open_and_accumulate(&mut fresh, d, vec![sig]),
+            env.poke_accumulate(test_wat(), vec![sig]),
             "SignatureInvalid",
         );
     }

@@ -23,9 +23,37 @@ const PROGRAMS: [(&str, &str); 3] = [
     ),
 ];
 
-/// Test-only programs. They go to `target/deploy` too, for the LiteSVM
-/// suite, but they are not deployed, verified, or given an IDL.
-const TEST_PROGRAMS: [(&str, &str); 1] = [("tests/forwarder", "poke_forwarder")];
+/// Test-only programs: every crate under `tests/` whose `[lib]` builds a
+/// `cdylib`. They go to `target/deploy` too, for the LiteSVM suite, but they
+/// are not deployed, verified, or given an IDL. A new fixture program needs
+/// no entry here.
+fn test_programs(repo: &Path) -> Result<Vec<(String, String)>> {
+    let mut out = vec![];
+    for entry in std::fs::read_dir(repo.join("tests"))? {
+        let dir = entry?.path();
+        let manifest = dir.join("Cargo.toml");
+        if !manifest.is_file() {
+            continue;
+        }
+        let doc: toml::Value = std::fs::read_to_string(&manifest)?
+            .parse()
+            .with_context(|| format!("parsing {}", manifest.display()))?;
+        let Some(lib) = doc.get("lib") else { continue };
+        let is_program = lib
+            .get("crate-type")
+            .and_then(|t| t.as_array())
+            .is_some_and(|kinds| kinds.iter().any(|k| k.as_str() == Some("cdylib")));
+        let Some(name) = lib.get("name").and_then(|n| n.as_str()) else {
+            continue;
+        };
+        if is_program {
+            let rel = dir.strip_prefix(repo).unwrap_or(&dir).display().to_string();
+            out.push((rel, name.to_string()));
+        }
+    }
+    out.sort();
+    Ok(out)
+}
 
 const SQUADS_PROGRAM: &str = "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf";
 /// Squads' program-config account, cloned alongside the program itself.
@@ -42,7 +70,13 @@ pub fn build(repo: &Path) -> Result<()> {
     ));
     std::fs::create_dir_all(&out)?;
 
-    for (dir, name) in PROGRAMS.iter().chain(TEST_PROGRAMS.iter()).copied() {
+    let fixtures = test_programs(repo)?;
+    let all = PROGRAMS
+        .iter()
+        .map(|(d, n)| (d.to_string(), n.to_string()))
+        .chain(fixtures);
+    for (dir, name) in all {
+        let (dir, name) = (dir.as_str(), name.as_str());
         step(&format!("building {dir}"));
         build_one(repo, dir, &out, &cargo_target, &toolchain.sbpf_arch)?;
 

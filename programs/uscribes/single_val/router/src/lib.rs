@@ -1,5 +1,3 @@
-#![allow(deprecated)] // anchor-lang 0.31 #[program] macro uses AccountInfo::realloc
-
 use anchor_lang::prelude::*;
 use solana_program::keccak;
 use solana_program::program::set_return_data;
@@ -116,7 +114,9 @@ pub mod uscribe_single_val_router {
         Ok(())
     }
 
-    /// Points a fresh router at its first consumer.
+    /// Points a fresh router at its first consumer, then copies that
+    /// consumer's value. Thus a consumer poked before the pointing shows at
+    /// once.
     ///
     /// Only callable once, while the router points at nothing, and only by
     /// the router's creator.
@@ -131,12 +131,11 @@ pub mod uscribe_single_val_router {
         router.consumer = ctx.accounts.consumer.key();
         emit!(ConsumerInitialized {
             wat: router.wat,
+            router: router.key(),
             consumer_program: router.consumer_program,
             consumer: router.consumer,
-            creator: router.creator,
-            nonce: router.nonce,
         });
-        Ok(())
+        pull_from_consumer(router, &ctx.accounts.consumer)
     }
 
     /// Points a router at a different consumer, then copies that consumer's
@@ -160,10 +159,9 @@ pub mod uscribe_single_val_router {
         router.consumer = consumer;
         emit!(ConsumerUpdated {
             wat: router.wat,
+            router: router.key(),
             consumer_program: router.consumer_program,
             consumer: router.consumer,
-            creator: router.creator,
-            nonce: router.nonce,
         });
         pull_from_consumer(router, &ctx.accounts.consumer)
     }
@@ -246,8 +244,7 @@ fn pull_from_consumer(router: &mut Account<Router>, consumer: &AccountInfo) -> R
         router.age = age;
         emit!(Pulled {
             wat: router.wat,
-            creator: router.creator,
-            nonce: router.nonce,
+            router: router.key(),
             val,
             age,
         });
@@ -454,7 +451,7 @@ pub struct OwnerUpdated {
     pub new_owner: Pubkey,
 }
 
-/// A router was made. It is unpointed until `set_consumer`.
+/// A router was made. It is unpointed until `init_consumer`.
 #[event]
 pub struct Created {
     pub wat: [u8; 32],
@@ -469,26 +466,23 @@ pub struct Created {
 #[event]
 pub struct ConsumerInitialized {
     pub wat: [u8; 32],
+    pub router: Pubkey,
     pub consumer_program: Pubkey,
     pub consumer: Pubkey,
-    pub creator: Pubkey,
-    pub nonce: u64,
 }
 
 #[event]
 pub struct ConsumerUpdated {
     pub wat: [u8; 32],
+    pub router: Pubkey,
     pub consumer_program: Pubkey,
     pub consumer: Pubkey,
-    pub creator: Pubkey,
-    pub nonce: u64,
 }
 
 #[event]
 pub struct Pulled {
     pub wat: [u8; 32],
-    pub creator: Pubkey,
-    pub nonce: u64,
+    pub router: Pubkey,
     pub val: u128,
     pub age: u64,
 }

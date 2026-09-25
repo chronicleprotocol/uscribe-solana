@@ -228,3 +228,48 @@ proptest! {
         prop_assert_eq!(age_of(&env, &consumer), 0);
     }
 }
+
+proptest! {
+    #![proptest_config(cases(24))]
+
+    /// A proof URI lands up to the limit and reads back byte for byte; one
+    /// byte more fails. The limit is bytes, not characters: a two-byte
+    /// character counts twice.
+    #[test]
+    fn prop_proof_uri_is_bounded_by_bytes(len in 0usize..=300, wide: bool) {
+        let mut env = Env::bootstrapped();
+        let consumer = env.create_consumer("ETH/USD");
+        let age = env.next_age();
+        let unit = if wide { "é" } else { "i" };
+        let mut uri = String::new();
+        while uri.len() + unit.len() <= len {
+            uri.push_str(unit);
+        }
+        let res = env.poke_with(&consumer, PokeArgs {
+            proof_uri: Some(uri.clone()),
+            ..PokeArgs::new(age, E18)
+        });
+        if uri.len() <= uscribe_single_val_consumer::MAX_LEN_PROOF_URI {
+            res.unwrap();
+            prop_assert_eq!(env.consumer_state(&consumer).proof_uri, uri);
+        } else {
+            assert_err(res, "ProofUriTooLong");
+        }
+    }
+
+    /// A consumer name of one to `MAX_LEN_NAME` bytes is accepted; empty or
+    /// longer is `BadName`.
+    #[test]
+    fn prop_consumer_name_is_bounded_by_bytes(len in 0usize..=160) {
+        let mut env = Env::bootstrapped();
+        let payer = env.payer.insecure_clone();
+        let router = env.create_router("aux");
+        let name = "n".repeat(len);
+        let res = env.create_consumer_as(&payer, &name, 7_000 + len as u64, router);
+        if (1..=uscribe_single_val_consumer::MAX_LEN_NAME).contains(&len) {
+            res.unwrap();
+        } else {
+            assert_err(res, "BadName");
+        }
+    }
+}

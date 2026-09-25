@@ -72,6 +72,17 @@ fn random_validator() -> Validator {
     Validator { sk, addr }
 }
 
+/// A validator whose address falls in registry slot `slot`. About 256 keys
+/// are tried on average.
+pub fn gen_validator_in_slot(slot: u8) -> Validator {
+    loop {
+        let v = gen_validators(1).pop().unwrap();
+        if v.addr[0] == slot {
+            return v;
+        }
+    }
+}
+
 /// `count` validators with a different `addr[0]`. That byte is the slot.
 pub fn gen_validators(count: usize) -> Vec<Validator> {
     let mut out: Vec<Validator> = vec![];
@@ -363,6 +374,12 @@ impl Env {
         let id = Pubkey::new_unique();
         install_upgradeable(&mut self.svm, id, &so_bytes(name), self.payer.pubkey());
         id
+    }
+
+    /// Installs a program again at its own id, under another upgrade
+    /// authority. For the tests of what an authority mismatch refuses.
+    pub fn reinstall_program(&mut self, id: Pubkey, name: &str, authority: Pubkey) {
+        install_upgradeable(&mut self.svm, id, &so_bytes(name), authority);
     }
 
     /// `new()` + all three programs initialized + validators lifted.
@@ -802,8 +819,11 @@ impl Env {
             .unwrap_or_else(|| encode_poke_data(args.age, args.val));
         let proof_uri = args.proof_uri.unwrap_or_else(|| "ipfs://proof".to_string());
         let signed_digest = digest_of(&wat, &payload, &proof_uri);
+        // Sign with the bar of the moment, not the bootstrap constant. A test
+        // that raises the bar gets a poke that still lands.
         let sigs = args.sigs.unwrap_or_else(|| {
-            self.validators[..BAR as usize]
+            let bar = (self.verifier_cfg().bar as usize).min(self.validators.len());
+            self.validators[..bar]
                 .iter()
                 .map(|v| v.sign(&signed_digest))
                 .collect()
@@ -854,7 +874,10 @@ impl Env {
         } else {
             Some(args.router.unwrap_or(consumer.router))
         };
-        finalize_accounts.extend(router_metas(router));
+        match args.extra_accounts {
+            Some(extra) => finalize_accounts.extend(extra),
+            None => finalize_accounts.extend(router_metas(router)),
+        }
         let finalize = Instruction {
             program_id: verifier::ID,
             accounts: finalize_accounts,
@@ -1056,6 +1079,9 @@ pub struct PokeArgs {
     pub router: Option<Pubkey>,
     /// Sends no router accounts at all, to drive the `RouterMissing` path.
     pub omit_router: bool,
+    /// Replaces the trailing router accounts with these, for the paths where
+    /// the poker names the wrong program or too few accounts.
+    pub extra_accounts: Option<Vec<solana_sdk::instruction::AccountMeta>>,
 }
 
 impl PokeArgs {

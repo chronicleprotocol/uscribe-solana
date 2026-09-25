@@ -22,6 +22,7 @@ fn field(table: &toml::Value, key: &str) -> Result<String> {
         .with_context(|| format!("no `toolchain.{key}` in verify/manifest.toml"))
 }
 
+/// Loads the expected toolchain using the manifest in `verify/manifest.toml``.
 pub fn load(repo: &Path) -> Result<Toolchain> {
     let path = repo.join("verify/manifest.toml");
     let raw =

@@ -13,7 +13,7 @@ anchor-lang = "1.1.2"
 solana-commitment-config = "3"
 solana-compute-budget-interface = "3"
 solana-sdk-ids = "3"
-solana-loader-v3-interface = { version = "3", features = ["bincode"] }
+solana-loader-v3-interface = { version = "6", features = ["bincode"] }
 solana-program = "3"
 bincode = "1"
 base64 = "0.22"
@@ -26,6 +26,7 @@ uscribe-single-val-consumer = { path = "../programs/uscribes/single_val/consumer
 uscribe_single_val_router = { path = "../programs/uscribes/single_val/router", features = ["no-entrypoint"] }
 consumer-interface = { path = "../crates/consumer-interface" }
 poke-forwarder = { path = "forwarder", features = ["no-entrypoint"] }
+rogue-verifier = { path = "rogue", features = ["no-entrypoint"] }
 
 [dev-dependencies]
 proptest = "1"

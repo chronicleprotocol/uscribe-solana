@@ -1,4 +1,4 @@
-# The toolchain, and what each program is.
+# The toolchain, and the id of each program.
 #
 # `cargo xtask verify` builds each program in its image and prints the hash
 # of the result. A hash is the SHA-256 of the ELF, with the trailing zeroes

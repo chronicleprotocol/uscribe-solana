@@ -25,7 +25,8 @@ uscribe-single-val-sdk = { git = "https://github.com/chronicleprotocol/uscribe-s
 ```
 
 Then read the router account. The example below is Anchor, but the SDK needs
-only `solana-program`:
+only the `solana-account-info`, `solana-program-error` and `solana-pubkey`
+crates, at whichever framework version you use:
 
 ```rust
 use anchor_lang::prelude::*;

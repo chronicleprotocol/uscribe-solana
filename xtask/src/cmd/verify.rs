@@ -1,4 +1,4 @@
-//! Shows that the code in this repository makes the bytes it says it makes.
+//! Generates the expected build hashes of each of the programs in this repo.
 //!
 //! The check builds each program in a fixed image and prints the hash of the
 //! result. A build on any machine with Docker gives the same bytes. With

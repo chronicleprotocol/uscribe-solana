@@ -6,6 +6,7 @@ members = [
     "crates/consumer-interface",
     "tests",
     "tests/forwarder",
+    "tests/rogue",
     "sdk/single_val",
     "xtask",
 ]

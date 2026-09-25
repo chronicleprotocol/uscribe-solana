@@ -1,8 +1,8 @@
 //! # Chronicle single_val SDK
 //!
-//! Read a Chronicle price from a Solana program. `solana-program` is the only
-//! dependency. This crate holds each address, discriminator and offset it
-//! needs.
+//! Read a Chronicle price from a Solana program. Its dependencies are the
+//! account, error and pubkey crates alone. This crate holds each address,
+//! discriminator and offset it needs.
 //!
 //! ```ignore
 //! use uscribe_single_val_sdk::read;
@@ -23,10 +23,9 @@
 
 #![deny(missing_docs)]
 
-use solana_program::account_info::AccountInfo;
-use solana_program::program_error::ProgramError;
-use solana_program::pubkey;
-use solana_program::pubkey::Pubkey;
+use solana_account_info::AccountInfo;
+use solana_program_error::ProgramError;
+use solana_pubkey::{pubkey, Pubkey};
 
 /// The router program.
 pub const VAL_CONSUMER_ROUTER_ID: Pubkey = pubkey!("4rwYTjb2pjZdGYrsHseCXhBLGHr7MyPRxi6pgyqefkqi");
@@ -95,10 +94,6 @@ impl From<ReadError> for ProgramError {
 }
 
 /// Reads `(val, age)` from a router. No CPI is necessary.
-///
-/// It checks that the router program owns the account and that the account
-/// is a `Router`. Which router to read is the caller's choice: give the
-/// address of the feed you mean, as you would any other oracle account.
 ///
 /// It fails with [`ReadError::NoValue`] while the router holds no value. Apply
 /// your own staleness limit to `age`.
