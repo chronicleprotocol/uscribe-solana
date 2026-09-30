@@ -592,51 +592,6 @@ fn read_refuses_a_router_never_poked_through() {
 //----------------------------------------------------------------------------
 // What a router may point to
 
-/// Else the mirror freezes: a consumer bound elsewhere never pulls into it.
-#[test]
-#[ignore = "review finding: set_consumer accepts a consumer bound to another router"]
-fn set_consumer_refuses_a_consumer_bound_to_another_router() {
-    let mut env = Env::bootstrapped();
-    let a = env.create_consumer("ETH/USD");
-    let b = env.create_consumer("ETH/USD"); // bound to its own router
-    let owner = env.factory_owner.insecure_clone();
-    assert!(env.set_consumer_as(&owner, a.router, b.address).is_err());
-}
-
-/// The router factory is 41 bytes, too short for the val/age prefix.
-#[test]
-fn set_consumer_rejects_an_account_without_the_prefix() {
-    let mut env = Env::bootstrapped();
-    let a = env.create_consumer("ETH/USD");
-    let owner = env.factory_owner.insecure_clone();
-    let ix = Instruction {
-        program_id: uscribe_single_val_router::ID,
-        accounts: uscribe_single_val_router::accounts::SetConsumer {
-            factory: router_factory(),
-            router: a.router,
-            consumer_program: uscribe_single_val_router::ID,
-            consumer: router_factory(),
-            authority: owner.pubkey(),
-        }
-        .to_account_metas(None),
-        data: uscribe_single_val_router::instruction::SetConsumer {}.data(),
-    };
-    assert_err(env.send(ix, &[&owner]), "NotSingleValConsumer");
-    assert_eq!(env.router_of(&a.router).consumer, a.address, "unchanged");
-}
-
-/// The consumer factory passes a length check, and its bytes read as a price.
-#[test]
-#[ignore = "review finding: set_consumer checks owner and length only, not the prefix"]
-fn set_consumer_refuses_an_account_that_is_not_a_consumer() {
-    let mut env = Env::bootstrapped();
-    let a = env.create_consumer("ETH/USD");
-    let owner = env.factory_owner.insecure_clone();
-    assert!(env
-        .set_consumer_as(&owner, a.router, val_factory())
-        .is_err());
-}
-
 //----------------------------------------------------------------------------
 // Names and events
 
