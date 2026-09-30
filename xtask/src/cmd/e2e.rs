@@ -280,8 +280,7 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     // ══ 4. read ═════════════════════════════════════════════════════════════
     println!("\n[4] Reading the consumer…");
     let router_data = rpc.account_data(&router)?;
-    let parsed =
-        parse::router(&router_data, &programs.router).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    let parsed = parse::router(&router_data, &programs.router)?;
     check!(
         parsed.val == expected_val && parsed.age == age,
         "one-account read (the router alone) matches the poke"
