@@ -79,8 +79,6 @@ pub fn chronicle_signed_message(
     inner[96..].copy_from_slice(&keccak::hash(proof_uri.as_bytes()).to_bytes());
     let inner_hash = keccak::hash(&inner).to_bytes();
 
-    // The prefix and the inner hash fit on the stack. Thus the heap is not
-    // necessary.
     let mut outer = [0u8; CHRONICLE_PREFIX.len() + 32];
     outer[..CHRONICLE_PREFIX.len()].copy_from_slice(CHRONICLE_PREFIX);
     outer[CHRONICLE_PREFIX.len()..].copy_from_slice(&inner_hash);
@@ -121,6 +119,93 @@ mod tests {
             [
                 177, 1, 7, 155, 153, 105, 23, 120, 112, 127, 64, 108, 24, 167, 218, 18, 49, 64, 80,
                 160, 137, 57, 106, 130, 243, 168, 17, 249, 205, 218, 85, 15
+            ]
+        );
+    }
+
+    use k256::ecdsa::{RecoveryId, SigningKey};
+
+    fn sign(sk: &SigningKey, digest: &[u8; 32]) -> Signature {
+        let (mut sig, mut recid) = sk.sign_prehash_recoverable(digest).unwrap();
+        if let Some(low) = sig.normalize_s() {
+            sig = low;
+            recid = RecoveryId::from_byte(recid.to_byte() ^ 1).unwrap();
+        }
+        Signature {
+            v: 27 + recid.to_byte(),
+            r: sig.r().to_bytes().into(),
+            s: sig.s().to_bytes().into(),
+        }
+    }
+
+    fn address(sk: &SigningKey) -> [u8; 20] {
+        let point = sk.verifying_key().to_encoded_point(false);
+        keccak::hash(&point.as_bytes()[1..]).to_bytes()[12..]
+            .try_into()
+            .unwrap()
+    }
+
+    #[test]
+    fn recover_evm_address_matches_the_signing_key() {
+        for seed in 1u8..=8 {
+            let sk = SigningKey::from_slice(&[seed; 32]).unwrap();
+            let digest = keccak::hash(&[seed]).to_bytes();
+            let sig = sign(&sk, &digest);
+            assert!(sig.v == 27 || sig.v == 28);
+            assert_eq!(recover_evm_address(&digest, &sig).unwrap(), address(&sk));
+            let other = Signature {
+                v: 55 - sig.v,
+                ..sig
+            };
+            assert_ne!(
+                recover_evm_address(&digest, &other).ok(),
+                Some(address(&sk))
+            );
+        }
+    }
+
+    #[test]
+    fn recover_evm_address_rejects_a_bad_v() {
+        let digest = [1u8; 32];
+        let sig = sign(&SigningKey::from_slice(&[2u8; 32]).unwrap(), &digest);
+        for v in [0, 1, 26, 29] {
+            assert_eq!(
+                recover_evm_address(&digest, &Signature { v, ..sig }),
+                Err(CryptoError::SignatureInvalid)
+            );
+        }
+    }
+
+    /// Key 1 over `keccak("uscribe")` by RFC 6979; the address is key 1's.
+    #[test]
+    fn recover_evm_address_matches_a_known_vector() {
+        let digest = keccak::hash(b"uscribe").to_bytes();
+        assert_eq!(
+            digest,
+            [
+                0xc0, 0xbc, 0x67, 0x74, 0xe7, 0xf3, 0xe2, 0xee, 0xa6, 0x95, 0xbd, 0x28, 0xb5, 0xfe,
+                0xf3, 0x84, 0x91, 0x98, 0xef, 0x41, 0x00, 0x4f, 0x99, 0xab, 0x97, 0xb9, 0xfc, 0x31,
+                0x8b, 0x84, 0x6b, 0x06
+            ]
+        );
+        let sig = Signature {
+            v: 28,
+            r: [
+                0x62, 0xc2, 0xd8, 0x89, 0x5c, 0x02, 0xae, 0x28, 0xf9, 0xe2, 0x18, 0x8d, 0x66, 0xf9,
+                0xe8, 0x0c, 0xc8, 0xbb, 0x81, 0x5e, 0x30, 0xc9, 0xc1, 0x5c, 0x96, 0xed, 0x54, 0x59,
+                0x97, 0xdd, 0x10, 0x2f,
+            ],
+            s: [
+                0x2d, 0x6b, 0x89, 0xf9, 0xdc, 0xe1, 0xae, 0xe6, 0xe6, 0x44, 0xbb, 0x62, 0xf3, 0x43,
+                0x7b, 0xa7, 0x49, 0x7f, 0x2d, 0x7f, 0xf5, 0xb4, 0xda, 0xee, 0xd4, 0x22, 0x48, 0x48,
+                0x6a, 0xe8, 0x42, 0xdb,
+            ],
+        };
+        assert_eq!(
+            recover_evm_address(&digest, &sig).unwrap(),
+            [
+                0x7e, 0x5f, 0x45, 0x52, 0x09, 0x1a, 0x69, 0x12, 0x5d, 0x5d, 0xfc, 0xb7, 0xb8, 0xc2,
+                0x65, 0x90, 0x29, 0x39, 0x5b, 0xdf
             ]
         );
     }

@@ -45,14 +45,14 @@ impl Rpc {
             .map_err(|e| anyhow!("{e}"))
     }
 
-    /// `send` with the compute limit raised to 1.4M, which is enough for most deployments.
+    /// `send` with the compute limit raised to 1.4M.
     pub fn send_with_budget(
         &self,
         instructions: &[Instruction],
         payer: &Keypair,
         extra_signers: &[&Keypair],
     ) -> Result<()> {
-        let mut all = vec![ComputeBudgetInstruction::set_compute_unit_limit(1_400_000)];
+        let mut all = vec![compute_budget()];
         all.extend_from_slice(instructions);
         self.send(&all, payer, extra_signers)
     }
@@ -69,8 +69,7 @@ impl Rpc {
         self.client.get_account(key).is_ok()
     }
 
-    /// True while the endpoint is a local validator. Only such a cluster has
-    /// a faucet this can draw on.
+    /// True for a local validator.
     pub fn is_local(&self) -> bool {
         let url = self.url.to_ascii_lowercase();
         ["127.0.0.1", "localhost", "0.0.0.0", "[::1]"]
@@ -78,11 +77,7 @@ impl Rpc {
             .any(|h| url.contains(h))
     }
 
-    /// Airdrops `sol`, retrying while the faucet warms up.
-    ///
-    /// `solana-test-validator` serves RPC before its faucet is ready, so the
-    /// first requests after startup can fail with a rate-limit error even on a
-    /// brand-new local cluster.
+    /// Airdrops `sol`. Retries: the test validator serves RPC before its faucet.
     pub fn airdrop(&self, key: &Pubkey, sol: f64) -> Result<()> {
         let lamports = (sol * 1_000_000_000.0) as u64;
         let mut last = None;
@@ -100,9 +95,6 @@ impl Rpc {
                 }
             }
         }
-        // A public cluster rate-limits its faucet, and mainnet has none at
-        // all. `RPC_URL` reaches every command, thus a shell that once
-        // exported it for a deployment sends a smoke test there too.
         let hint = if self.is_local() {
             String::new()
         } else {
@@ -129,10 +121,13 @@ impl Rpc {
     }
 }
 
-/// Loads the deployer keypair and prints its public key.
-///
-/// The print is the cheap check that you are about to sign as who you think you
-/// are. Check it before a step you cannot undo, such as `set-owner`.
+/// The compute-budget instruction `send_with_budget` prepends.
+pub fn compute_budget() -> Instruction {
+    ComputeBudgetInstruction::set_compute_unit_limit(1_400_000)
+}
+
+/// Loads the deployer keypair and prints its public key, so you can see who
+/// you are about to sign as.
 pub fn resolve_signer(path: &str) -> Result<Keypair> {
     let signer = load_keypair(path)?;
     println!("  signer    {}", signer.pubkey());

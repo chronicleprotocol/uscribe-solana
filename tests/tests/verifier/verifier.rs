@@ -52,6 +52,14 @@ fn lift_emits_nothing_when_the_registry_does_not_change() {
 }
 
 #[test]
+fn lift_emits_nothing_for_an_empty_batch() {
+    let mut env = Env::bootstrapped();
+    let meta = env.lift(&[]).unwrap();
+    assert!(events_of::<verifier::ValidatorLifted>(&meta).is_empty());
+    assert!(events_of::<verifier::RegistryRevBumped>(&meta).is_empty());
+}
+
+#[test]
 fn lift_fails_if_the_address_is_zero() {
     let mut env = Env::bootstrapped();
     assert_err(env.lift(&[[0u8; 20]]), "ZeroValidator");
@@ -100,6 +108,21 @@ fn drop_emits_validator_dropped_and_registry_rev_bumped() {
 }
 
 #[test]
+fn drop_emits_one_registry_rev_bumped_for_several_ids() {
+    let mut env = Env::bootstrapped();
+    let ids: Vec<u8> = env.validators.iter().map(|v| v.addr[0]).collect();
+    let owner = env.verifier_owner.insecure_clone();
+
+    let meta = env.drop_as(&owner, ids.clone()).unwrap();
+
+    assert_eq!(
+        events_of::<verifier::ValidatorDropped>(&meta).len(),
+        ids.len()
+    );
+    assert_eq!(events_of::<verifier::RegistryRevBumped>(&meta).len(), 1);
+}
+
+#[test]
 fn drop_emits_nothing_on_an_empty_slot() {
     let mut env = Env::bootstrapped();
     let id = env.validators[0].addr[0];
@@ -110,16 +133,6 @@ fn drop_emits_nothing_on_an_empty_slot() {
 
     assert!(events_of::<verifier::ValidatorDropped>(&meta).is_empty());
     assert!(events_of::<verifier::RegistryRevBumped>(&meta).is_empty());
-}
-
-#[test]
-fn drop_is_a_no_op_on_an_empty_slot() {
-    let mut env = Env::bootstrapped();
-    let id = env.validators[0].addr[0];
-    let owner = env.verifier_owner.insecure_clone();
-    env.drop_as(&owner, vec![id]).unwrap();
-    env.drop_as(&owner, vec![id]).unwrap();
-    assert_eq!(env.verifier_cfg().validators[id as usize], [0u8; 20]);
 }
 
 #[test]
@@ -229,12 +242,7 @@ fn set_owner_is_owner_gated() {
 
 //------------------------------------------------------------------------------
 // Signature Verification
-//
-// The signature rules are in one place. `poke_accumulate` uses them. These
-// tests drive the scratch path, which works at any `bar`.
 
-/// A scratch belongs to one `(payer, wat)` pair. These tests check only the
-/// signatures. Thus they share one consumer.
 fn test_wat() -> [u8; 32] {
     wat_of("ETH/USD")
 }
@@ -255,7 +263,6 @@ fn poke_accumulate_accepts_validator_signatures() {
     let d = digest("some chronicle message");
     let sigs = vec![env.validators[0].sign(&d), env.validators[1].sign(&d)];
     open_and_accumulate(&mut env, d, sigs).unwrap();
-    // Two of two signers recorded, so the accumulated proof verifies.
     env.poke_verify(test_wat(), &env.payer.pubkey()).unwrap();
 }
 
@@ -272,17 +279,13 @@ fn poke_verify_rejects_below_bar() {
     assert_err(env.poke_verify(test_wat(), &payer), "BarNotReached");
 }
 
-/// A damaged `r` always fails, but not always in the same way. The validator
-/// keys are random. For some keys the damaged `r` still recovers a wrong
-/// public key, which gives `UnknownValidator`. For others the recovery
-/// fails, which gives `SignatureInvalid`. Both are correct. The test shows
-/// that a damaged signature never counts toward `bar`.
 #[test]
 fn poke_accumulate_fails_if_a_signature_is_damaged() {
     let mut env = Env::bootstrapped();
     let d = digest("some chronicle message");
     let mut sig = env.validators[0].sign(&d);
     sig.r[0] ^= 0xff;
+    // A damaged `r` recovers a wrong key or none, depending on the key.
     assert_err_any(
         open_and_accumulate(&mut env, d, vec![sig]),
         &["SignatureInvalid", "UnknownValidator"],
@@ -294,6 +297,29 @@ fn poke_accumulate_fails_if_a_signature_is_damaged() {
 }
 
 #[test]
+fn poke_accumulate_fails_if_r_or_s_is_out_of_range() {
+    let mut env = Env::bootstrapped();
+    let d = digest("some chronicle message");
+    env.poke_open(test_wat(), d).unwrap();
+    let good = env.validators[0].sign(&d);
+    let zero_r = verifier::crypto::Signature { r: [0; 32], ..good };
+    let big_s = verifier::crypto::Signature {
+        s: [0xff; 32],
+        ..good
+    };
+    for sig in [zero_r, big_s] {
+        assert_err(
+            env.poke_accumulate(test_wat(), vec![sig]),
+            "SignatureInvalid",
+        );
+    }
+
+    let scratch: verifier::PokeScratch =
+        env.fetch(&poke_scratch_pda(&env.payer.pubkey(), &test_wat()));
+    assert_eq!(scratch.signer_count(), 0);
+}
+
+#[test]
 fn poke_accumulate_fails_if_a_signer_is_not_a_validator() {
     let mut env = Env::bootstrapped();
     let d = digest("some chronicle message");
@@ -301,6 +327,18 @@ fn poke_accumulate_fails_if_a_signer_is_not_a_validator() {
     assert_err(
         open_and_accumulate(&mut env, d, vec![stranger.sign(&d)]),
         "UnknownValidator",
+    );
+}
+
+#[test]
+fn poke_accumulate_fails_if_a_validator_signs_twice() {
+    let mut env = Env::bootstrapped();
+    env.set_bar(2).unwrap();
+    let d = digest("some chronicle message");
+    let sig = env.validators[0].sign(&d);
+    assert_err(
+        open_and_accumulate(&mut env, d, vec![sig, sig]),
+        "DuplicateSigner",
     );
 }
 
@@ -318,29 +356,17 @@ fn poke_accumulate_fails_if_a_signature_is_for_another_message() {
 
 #[test]
 fn poke_accumulate_fails_if_the_recovery_id_is_invalid() {
-    let env = Env::bootstrapped();
+    let mut env = Env::bootstrapped();
     let d = digest("some chronicle message");
-    for v in [26u8, 29] {
+    env.poke_open(test_wat(), d).unwrap();
+    for v in [0u8, 1, 26, 29, 255] {
         let mut sig = env.validators[0].sign(&d);
         sig.v = v;
-        let mut fresh = Env::bootstrapped();
         assert_err(
-            open_and_accumulate(&mut fresh, d, vec![sig]),
+            env.poke_accumulate(test_wat(), vec![sig]),
             "SignatureInvalid",
         );
     }
-}
-
-#[test]
-fn poke_accumulate_fails_if_a_validator_signs_twice() {
-    let mut env = Env::bootstrapped();
-    env.set_bar(2).unwrap();
-    let d = digest("some chronicle message");
-    let sig = env.validators[0].sign(&d);
-    assert_err(
-        open_and_accumulate(&mut env, d, vec![sig, sig]),
-        "DuplicateSigner",
-    );
 }
 
 #[test]
@@ -368,7 +394,6 @@ fn poke_accepts_more_signatures_than_bar() {
     let age = env.next_age();
     let payload = encode_poke_data(age, E18);
     let d = digest_of(&consumer.wat, &payload, "ipfs://proof");
-    // Accumulation proves *at least* bar signed, so extra signatures are fine.
     let sigs = vec![env.validators[0].sign(&d), env.validators[1].sign(&d)];
     env.poke_with(
         &consumer,

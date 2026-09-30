@@ -1,8 +1,7 @@
 //! # Chronicle single_val SDK
 //!
-//! Read a Chronicle price from a Solana program. `solana-program` is the only
-//! dependency. This crate holds each address, discriminator and offset it
-//! needs.
+//! Reads a Chronicle price from a router account. No CPI, no other account,
+//! and no dependency beyond the account, error and pubkey crates.
 //!
 //! ```ignore
 //! use uscribe_single_val_sdk::read;
@@ -13,8 +12,7 @@
 //! `val` is 18-decimal fixed point. `age` is the unix time of the value. The
 //! validators signed it.
 //!
-//! [`read`] parses the router account. It makes no CPI, and it needs no
-//! account but the router.
+//! [`read`] parses the router account.
 //!
 //! ## Licence
 //!
@@ -23,10 +21,9 @@
 
 #![deny(missing_docs)]
 
-use solana_program::account_info::AccountInfo;
-use solana_program::program_error::ProgramError;
-use solana_program::pubkey;
-use solana_program::pubkey::Pubkey;
+use solana_account_info::AccountInfo;
+use solana_program_error::ProgramError;
+use solana_pubkey::{pubkey, Pubkey};
 
 /// The router program.
 pub const VAL_CONSUMER_ROUTER_ID: Pubkey = pubkey!("4rwYTjb2pjZdGYrsHseCXhBLGHr7MyPRxi6pgyqefkqi");
@@ -35,9 +32,8 @@ pub const VAL_CONSUMER_ROUTER_ID: Pubkey = pubkey!("4rwYTjb2pjZdGYrsHseCXhBLGHr7
 /// `sha256("account:Router")[..8]`.
 const ROUTER_DISCRIMINATOR: [u8; 8] = [94, 226, 217, 169, 186, 4, 198, 7];
 
-/// The val/age ABI. A router and a consumer both start with `wat ++ val ++
-/// age` after the 8-byte discriminator. Thus one parser reads both, and a
-/// change to the later fields does not move these offsets.
+/// The single_val ABI: `wat ++ val ++ age` after the 8-byte discriminator,
+/// in a router and a consumer alike.
 const WAT_OFFSET: usize = 8;
 const VAL_OFFSET: usize = 40;
 const AGE_OFFSET: usize = 56;
@@ -47,8 +43,7 @@ const PREFIX_END: usize = 64;
 // Router layout: <val/age prefix> ++ consumer_program ++ consumer ++ creator
 // ++ nonce ++ decimals ++ bump ++ name.
 //
-// `name` is a Borsh string: four bytes of length, then the bytes. It comes
-// last, thus a change to its length moves nothing before it.
+// `name` is a Borsh string: four bytes of length, then the bytes.
 const ROUTER_PROGRAM: usize = 64;
 const ROUTER_CONSUMER: usize = 96;
 const ROUTER_CREATOR: usize = 128;
@@ -58,9 +53,7 @@ const ROUTER_BUMP: usize = 169;
 const ROUTER_NAME_LEN: usize = 170;
 const ROUTER_FIXED_END: usize = 174;
 
-/// Each value is 18-decimal fixed point. The router keeps the same number in
-/// its account, thus a client that cannot read this constant can still see
-/// the scale.
+/// The decimal places of `val`. The router account holds the same number.
 pub const VAL_DECIMALS: u8 = 18;
 
 /// A consumer's latest `(val, age)`.
@@ -96,10 +89,6 @@ impl From<ReadError> for ProgramError {
 
 /// Reads `(val, age)` from a router. No CPI is necessary.
 ///
-/// It checks that the router program owns the account and that the account
-/// is a `Router`. Which router to read is the caller's choice: give the
-/// address of the feed you mean, as you would any other oracle account.
-///
 /// It fails with [`ReadError::NoValue`] while the router holds no value. Apply
 /// your own staleness limit to `age`.
 pub fn read(router: &AccountInfo) -> Result<ValueAge, ReadError> {
@@ -116,16 +105,15 @@ pub fn read(router: &AccountInfo) -> Result<ValueAge, ReadError> {
     })
 }
 
-/// Parsers for a caller that has the raw account bytes: an RPC client, an
-/// indexer, or a program that loaded the data. A program that reads on-chain
-/// must use the functions above. These parsers do fewer checks.
+/// Parsers over raw account bytes, for an RPC client or an indexer. An
+/// on-chain reader uses [`read`]; these do fewer checks.
 pub mod parse {
     use super::*;
 
     /// A router: the copied value, and the consumer behind it.
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct Router {
-        /// `keccak256(name)`. The consumer behind the router answers to it.
+        /// `keccak256(name)`.
         pub wat: [u8; 32],
         /// The price, at `decimals` decimal places.
         pub val: u128,
@@ -137,7 +125,7 @@ pub mod parse {
         pub consumer: Pubkey,
         /// The key that made the router. It is a PDA seed.
         pub creator: Pubkey,
-        /// The creator's counter. It is a PDA seed.
+        /// The creator's nonce. It is a PDA seed.
         pub nonce: u64,
         /// PDA bump seed.
         pub bump: u8,
@@ -183,11 +171,8 @@ pub mod parse {
         })
     }
 
-    /// Parses the val/age prefix of a consumer account. `linked_program` must
-    /// own it. It fails while the consumer holds no value.
-    ///
-    /// Use it to read a consumer directly. In a migration, this compares a new
-    /// consumer with the linked one before the change.
+    /// Parses the `(val, age)` prefix of a consumer account.
+    /// `linked_program` must own it. Fails while the consumer holds no value.
     pub fn store(
         data: &[u8],
         owner: &Pubkey,
@@ -207,9 +192,8 @@ pub mod parse {
         Ok(ValueAge { val, age })
     }
 
-    /// The `wat` of a val/age account: a router or a consumer. After a
-    /// migration the two can differ. The router's `wat` is the stable one for
-    /// a client.
+    /// The `wat` of a router or a consumer. After a migration the two can
+    /// differ.
     pub fn wat(data: &[u8]) -> Result<[u8; 32], ReadError> {
         if data.len() < PREFIX_END {
             return Err(ReadError::NotValAgeStore);
@@ -246,8 +230,7 @@ mod tests {
         }
     }
 
-    /// The first seed of a router PDA. The whole derivation is
-    /// `["router", creator, nonce.to_le_bytes(), bump]`.
+    /// The first seed of a router PDA.
     const ROUTER_SEED: &[u8] = b"router";
 
     /// Builds a router account the way the program writes it, at its own PDA.
@@ -358,7 +341,6 @@ mod tests {
     fn router_layout_matches() {
         let router = a_router();
         let data = account_bytes(uscribe_single_val_router::Router::DISCRIMINATOR, &router);
-        // The name comes last, thus the account is longer by its bytes.
         assert_eq!(data.len(), ROUTER_FIXED_END + router.name.len());
         let parsed = parse::router(&data, &VAL_CONSUMER_ROUTER_ID).unwrap();
         assert_eq!(parsed.wat, router.wat);
@@ -373,8 +355,7 @@ mod tests {
         assert_eq!(parsed.name, router.name);
     }
 
-    /// A reader that holds the router account alone can still say which pair
-    /// it is, and at what scale. `wat` is a hash, thus it cannot give this.
+    /// The router account alone names its pair and its scale.
     #[test]
     fn a_router_names_its_pair() {
         let mut router = a_router();
@@ -441,8 +422,8 @@ mod tests {
     }
 }
 
-// The parsers read account data that nobody can trust. Thus they must never
-// panic, and they must read back anything the programs write.
+// The parsers must never panic on untrusted bytes, and must read back
+// anything the programs write.
 #[cfg(test)]
 mod proptests {
     use super::*;
@@ -524,8 +505,7 @@ mod proptests {
             prop_assert_eq!(parse::store(&poked, &owner, &other), Err(ReadError::InvalidOwner));
         }
 
-        /// Any router the router can write parses back field-for-field, mirror
-        /// included, and its PDA derivation is a pure function of `index`.
+        /// Any router the program can write parses back field for field.
         #[test]
         fn router_round_trips(wat: [u8; 32], val: u128, age: u64, nonce: u64, bump: u8) {
             let router = uscribe_single_val_router::Router {

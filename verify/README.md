@@ -11,10 +11,9 @@ A hash is the SHA-256 of the ELF, with the trailing zeroes removed. Other
 Solana tools report the same value, thus you can compare the numbers with
 theirs, and with `solana-verify get-program-hash` for a deployed program.
 
-
-The release workflow records the hashes associated with a release. A tag `v*` builds each program
-twice in the image, requires the same bytes both times, and attaches the
-programs, their hashes and a checksum file to the GitHub release.
+The release workflow records the hashes of a release. A tag `v*` builds each
+program twice in the image, requires the same bytes both times, and attaches
+the programs, their hashes and a checksum file to the GitHub release.
 
 `manifest.toml` keeps what does not change with the code: the toolchain, and
 each program's crate, artifact and id. A third-party program is frozen, thus
@@ -27,8 +26,7 @@ its hash stays in the manifest too.
 | `manifest.toml` | The toolchain versions, and every program with its id. |
 
 The three programs here share one image, because they share one toolchain.
-Squads has its own image, because its `Anchor.toml` asks for other versions. A
-shared image would build one of them wrong.
+Squads has its own image, because its `Anchor.toml` asks for other versions.
 
 Both images and container executions are pinned to Linux amd64. This keeps
 Apple Silicon Docker from silently selecting a different build architecture.
@@ -63,5 +61,5 @@ It exits with 0 when each program built, each program declares the id in the
 manifest, and every comparison asked for held. Without `--twice` or
 `--against` there is no comparison: the output is the hashes.
 
-The build writes to `target/verify`. Thus it does not touch the artifacts that
-`cargo xtask build` and the tests use.
+The build writes to `target/verify`, away from `cargo xtask build` and the
+tests.

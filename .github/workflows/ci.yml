@@ -76,11 +76,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
 
-      # This builds each program in the image of verify/Dockerfile and prints
-      # the hash of each result. It fails only when a build fails. The
-      # repository records no hash of its own programs: the release workflow
-      # publishes them, and `cargo xtask verify --against <rpc>` compares a
-      # build with a cluster.
+      # Builds in the image of verify/Dockerfile and prints the hashes. It
+      # only fails when a build fails; the release workflow records hashes.
       - name: Build in the fixed image
         run: cargo xtask verify --hashes-out hashes.txt
 

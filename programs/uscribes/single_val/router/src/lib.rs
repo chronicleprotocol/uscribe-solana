@@ -1,5 +1,3 @@
-#![allow(deprecated)] // anchor-lang 0.31 #[program] macro uses AccountInfo::realloc
-
 use anchor_lang::prelude::*;
 use solana_program::keccak;
 use solana_program::program::set_return_data;
@@ -116,7 +114,7 @@ pub mod uscribe_single_val_router {
         Ok(())
     }
 
-    /// Points a fresh router at its first consumer.
+    /// Points a fresh router at its first consumer and pulls from it.
     ///
     /// Only callable once, while the router points at nothing, and only by
     /// the router's creator.
@@ -131,17 +129,14 @@ pub mod uscribe_single_val_router {
         router.consumer = ctx.accounts.consumer.key();
         emit!(ConsumerInitialized {
             wat: router.wat,
+            router: router.key(),
             consumer_program: router.consumer_program,
             consumer: router.consumer,
-            creator: router.creator,
-            nonce: router.nonce,
         });
-        Ok(())
+        pull_from_consumer(router, &ctx.accounts.consumer)
     }
 
-    /// Points a router at a different consumer, then copies that consumer's
-    /// value. Thus the router shows the new consumer at once. A consumer
-    /// that holds no value yet leaves the router with no value.
+    /// Points a router at a different consumer and pulls from it.
     ///
     /// Only callable by the owner.
     pub fn set_consumer(ctx: Context<SetConsumer>) -> Result<()> {
@@ -160,10 +155,9 @@ pub mod uscribe_single_val_router {
         router.consumer = consumer;
         emit!(ConsumerUpdated {
             wat: router.wat,
+            router: router.key(),
             consumer_program: router.consumer_program,
             consumer: router.consumer,
-            creator: router.creator,
-            nonce: router.nonce,
         });
         pull_from_consumer(router, &ctx.accounts.consumer)
     }
@@ -246,8 +240,7 @@ fn pull_from_consumer(router: &mut Account<Router>, consumer: &AccountInfo) -> R
         router.age = age;
         emit!(Pulled {
             wat: router.wat,
-            creator: router.creator,
-            nonce: router.nonce,
+            router: router.key(),
             val,
             age,
         });
@@ -270,9 +263,8 @@ impl Factory {
     pub const SEED: &'static [u8] = b"factory";
 }
 
-/// A pointer to a consumer, and a copy of its value. A client reads the
-/// price out of this one account. No second account and no CPI are
-/// necessary.
+/// A pointer to a consumer, and a copy of its value. A client reads this one
+/// account.
 #[account]
 #[derive(InitSpace)]
 pub struct Router {
@@ -289,19 +281,15 @@ pub struct Router {
     /// The active consumer account. The default pubkey until `set_consumer`
     /// points this router; while it is unset, `pull` does nothing.
     pub consumer: Pubkey,
-    /// The key that made this router. It is part of the PDA seeds. Thus no
-    /// other key can take the address.
+    /// The creator of the PDA.
     pub creator: Pubkey,
-    /// The creator's salt. It lets one creator make many routers.
+    /// The creator's nonce for the PDA.
     pub nonce: u64,
-    /// The decimal places of `val`. Always [`Router::DECIMALS`]. It is here,
-    /// and not only a constant, so a client that reads the account alone can
-    /// see the scale.
+    /// The decimal places of `val`. Always [`Router::DECIMALS`].
     pub decimals: u8,
     /// PDA bump seed.
     pub bump: u8,
-    /// The name, for example `ETH/USD`. A reader cannot get it back from
-    /// `wat`, because `wat` is a hash. Thus the name is here as well.
+    /// The name, for example `ETH/USD`.
     #[max_len(MAX_LEN_NAME)]
     pub name: String,
 }
@@ -367,7 +355,7 @@ pub struct Create<'info> {
     /// address space.
     pub creator: Signer<'info>,
 
-    /// Pays the rent. Anyone can mint, thus this key has no constraint.
+    /// Pays the rent. It does not have to be the creator.
     #[account(mut)]
     pub payer: Signer<'info>,
     pub system_program: Program<'info, System>,
@@ -427,15 +415,11 @@ pub struct Pull<'info> {
     )]
     pub router: Account<'info, Router>,
 
-    /// A consumer. The router copies from it only if it is the consumer the
-    /// router points to.
-    /// CHECK: the handler compares it with `router.consumer`, and then
-    /// checks that the consumer program owns it.
+    /// CHECK: the handler compares it with `router.consumer`, then
+    /// `pull_from_consumer` checks its owner.
     pub consumer: UncheckedAccount<'info>,
 }
 
-/// One account. The single_val SDK builds this instruction by hand. Thus the
-/// shape is an ABI.
 #[derive(Accounts)]
 pub struct ReadWithAge<'info> {
     #[account(
@@ -454,7 +438,7 @@ pub struct OwnerUpdated {
     pub new_owner: Pubkey,
 }
 
-/// A router was made. It is unpointed until `set_consumer`.
+/// A router was made. It is unpointed until `init_consumer`.
 #[event]
 pub struct Created {
     pub wat: [u8; 32],
@@ -464,31 +448,28 @@ pub struct Created {
     pub nonce: u64,
 }
 
-/// A fresh router was pointed at its first consumer, as part of making an
-/// oracle. A later repoint is `ConsumerUpdated`, which is a governance act.
+/// A fresh router was pointed at its first consumer. A repoint is
+/// `ConsumerUpdated`.
 #[event]
 pub struct ConsumerInitialized {
     pub wat: [u8; 32],
+    pub router: Pubkey,
     pub consumer_program: Pubkey,
     pub consumer: Pubkey,
-    pub creator: Pubkey,
-    pub nonce: u64,
 }
 
 #[event]
 pub struct ConsumerUpdated {
     pub wat: [u8; 32],
+    pub router: Pubkey,
     pub consumer_program: Pubkey,
     pub consumer: Pubkey,
-    pub creator: Pubkey,
-    pub nonce: u64,
 }
 
 #[event]
 pub struct Pulled {
     pub wat: [u8; 32],
-    pub creator: Pubkey,
-    pub nonce: u64,
+    pub router: Pubkey,
     pub val: u128,
     pub age: u64,
 }
@@ -511,4 +492,43 @@ pub enum RouterError {
     AlreadyPointed,
     #[msg("Caller is not the router's creator")]
     NotCreator,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anchor_lang::Discriminator;
+    use uscribe_single_val_consumer::Consumer;
+
+    #[test]
+    fn offsets_match_the_consumer_layout() {
+        let consumer = Consumer {
+            wat: [7u8; 32],
+            val: 3000u128 * 10u128.pow(18),
+            age: 1_784_620_000,
+            verifier_program: Pubkey::new_unique(),
+            verifier_config: Pubkey::new_unique(),
+            router_program: crate::ID,
+            router: Pubkey::new_unique(),
+            creator: Pubkey::new_unique(),
+            nonce: 3,
+            decimals: 18,
+            bump: 255,
+            name: "ETH/USD".into(),
+            proof_uri: "ipfs://demo".into(),
+        };
+        let mut data = Consumer::DISCRIMINATOR.to_vec();
+        consumer.serialize(&mut data).unwrap();
+
+        assert!(data.len() >= PREFIX_END);
+        assert_eq!(data[8..VAL_OFFSET], consumer.wat);
+        assert_eq!(
+            u128::from_le_bytes(data[VAL_OFFSET..AGE_OFFSET].try_into().unwrap()),
+            consumer.val
+        );
+        assert_eq!(
+            u64::from_le_bytes(data[AGE_OFFSET..PREFIX_END].try_into().unwrap()),
+            consumer.age
+        );
+    }
 }

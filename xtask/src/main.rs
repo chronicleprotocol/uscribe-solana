@@ -20,7 +20,6 @@
 //! cargo xtask status
 //! cargo xtask verify             # a repeatable build; --twice or --against <rpc> compares
 //! ```
-//!
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
@@ -67,8 +66,7 @@ enum Command {
         #[arg(long)]
         skip_build: bool,
     },
-    /// Build the IDLs. Also the only thing that type-checks the `idl-build`
-    /// feature path, which can break independently of a normal build.
+    /// Build the IDLs. This is also what type-checks the `idl-build` feature.
     Idl,
     /// Boot a throwaway validator, deploy, run the end-to-end test, tear down.
     E2e {
@@ -126,8 +124,7 @@ fn main() -> Result<()> {
     }
 
     let rpc = rpc::Rpc::new(&cli.rpc_url);
-    // Resolved once: the RPC-driven commands sign with the loaded keypair, and
-    // the two that shell out to `solana` pass the same file through.
+    // The `solana` CLI commands take the path; the rest sign with the keypair.
     let keypair_path = cli.keypair.unwrap_or_else(rpc::default_keypair_path);
     let payer = rpc::resolve_signer(&keypair_path)?;
 

@@ -1,11 +1,9 @@
-# The toolchain, and what each program is.
+# The toolchain, and the id of each program.
 #
-# `cargo xtask verify` builds each program in its image and prints the hash
-# of the result. A hash is the SHA-256 of the ELF, with the trailing zeroes
-# removed. No hash of a repository program lives here: a hash describes one
-# build, and the release that ships that build records it, next to the
-# artifact. `cargo xtask verify --against <rpc-url>` compares a build with a
-# deployed program. A third-party program is frozen, thus its hash stays.
+# `cargo xtask verify` builds each program in its image and prints the SHA-256
+# of the ELF, trailing zeroes removed. Hashes of repository programs live on
+# the release, not here. `--against <rpc-url>` compares with a deployed
+# program.
 
 [toolchain]
 rust = "1.97.1"
@@ -44,8 +42,6 @@ rev = "64af7330413d5c85cbbccfd8c27a05d45b6e666f"
 dockerfile = "verify/squads/Dockerfile"
 artifact = "squads_multisig_program.so"
 hash = "d48660833989ecea3145ff726164fe640bd90696f03ce00dfd0cda258cbf2fac"
-# This is the deployed program, byte for byte. It needs the commit above and
-# Anchor 0.29.0 with Solana 1.18.16; an earlier commit or Solana 1.17 gives
-# other bytes. The program is frozen: it has no upgrade authority, thus this
-# hash cannot go stale. OtterSec's registry holds it as unverified against an
-# earlier commit.
+# The deployed program, byte for byte. Needs the commit above with Anchor
+# 0.29.0 and Solana 1.18.16; other versions give other bytes. Frozen (no
+# upgrade authority), so the hash cannot go stale.

@@ -53,16 +53,13 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     println!("  uscribe_single_val_router    {}", programs.router);
 
     let owner = Keypair::new();
-    // Minting is permissionless, so a key with no role at all mints below.
+    // A key with no role.
     let anyone = Keypair::new();
     for key in [&owner, &anyone] {
         rpc.airdrop(&key.pubkey(), 5.0)?;
     }
 
     // ══ 1. the runbook: multisig, init, hand over, status ═══════════════════
-    //
-    // These are the same functions `cargo xtask` runs for a real deployment.
-    // The test calls them, thus the runbook itself is under test.
     println!("\n[1] Running the deployment steps…");
 
     if !args.skip_multisig {
@@ -84,7 +81,7 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
         ok("Squads deployment skipped for a deterministic run");
     }
 
-    // Steps 5, 6 and 7. Each one makes the deployer the first owner.
+    // Steps 5, 6 and 7.
     let validators = chain::gen_validators(args.bar as usize);
     let addresses: Vec<String> = validators
         .iter()
@@ -102,8 +99,7 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     deploy::router(rpc, deployer)?;
     ok("init-verifier, init-consumer and init-router");
 
-    // Step 8. The owner roles go to a key this test can sign with. A real
-    // deployment gives them to the vault above. The consumer has no owner.
+    // Step 8. The roles go to a key this test can sign with.
     for program in ["verifier", "router"] {
         deploy::set_owner(
             rpc,
@@ -141,8 +137,6 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     // ══ 2. consumer + router ═════════════════════════════════════════════════════
     println!("\n[2] Creating a consumer and its router…");
     let wat = chain::wat_of(&args.consumer_name);
-    // An address lives in the creator's own space. Thus it is known before
-    // the call, and no other key can take it.
     let consumer = chain::consumer(&anyone.pubkey(), 0);
     let consumer2 = chain::consumer(&anyone.pubkey(), 1);
     let router = chain::router(&anyone.pubkey(), 0);
@@ -213,8 +207,7 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
         "the consumer is bound to its router at creation"
     );
 
-    // The first pointing is the router creator's, and needs no role. Thus a
-    // key with nothing but rent made the whole oracle.
+    // The first pointing is the creator's, and needs no role.
     let init_ix = |creator: &Keypair| Instruction {
         program_id: programs.router,
         accounts: uscribe_single_val_router::accounts::InitConsumer {

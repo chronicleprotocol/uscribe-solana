@@ -30,8 +30,7 @@ fn parse_keys(list: &str) -> Result<Vec<Pubkey>> {
         .collect()
 }
 
-/// Validator addresses from a list with commas between. Two addresses in the
-/// same registry slot fail. The slot is `addr[0]`.
+/// Comma-separated validator addresses. Two in the same slot (`addr[0]`) fail.
 fn parse_validators(list: &str) -> Result<Vec<[u8; 20]>> {
     let hexes: Vec<String> = list
         .split(',')
@@ -86,8 +85,7 @@ pub struct MultisigArgs {
     pub time_lock: u32,
 }
 
-/// Makes a Squads multisig and prints its vault. Each role and each upgrade
-/// authority must point to that address.
+/// Makes a Squads multisig and prints its vault.
 pub fn multisig(rpc: &Rpc, payer: &Keypair, args: MultisigArgs) -> Result<Pubkey> {
     let members = parse_keys(&args.members)?;
     if members.is_empty() {
@@ -203,8 +201,8 @@ pub fn verifier(rpc: &Rpc, payer: &Keypair, args: VerifierArgs) -> Result<()> {
 
 //------------------------------------------------------------------------------
 // 3. The Consumer Factory
-/// Calls `init_factory` and binds the consumer to the verifier and the router
-/// program. The factory has no owner: nothing about it changes after this.
+
+/// `init_factory` for the consumer factory. It has no owner.
 pub fn consumer(rpc: &Rpc, payer: &Keypair) -> Result<()> {
     let programs = Programs::declared();
     let factory = chain::consumer_factory();
@@ -241,6 +239,7 @@ pub fn consumer(rpc: &Rpc, payer: &Keypair) -> Result<()> {
 
 //------------------------------------------------------------------------------
 // 4. The Router Factory
+
 /// `init_factory` for the router factory. Owner starts as the deployer; hand it
 /// over with `set-owner`.
 pub fn router(rpc: &Rpc, payer: &Keypair) -> Result<()> {
@@ -289,9 +288,7 @@ pub struct SetOwnerArgs {
     pub new_owner: String,
 }
 
-/// Gives a program's owner role away. The current owner signs. This is a
-/// deployment step, not a governed action. After the vault holds the role,
-/// each change goes through Squads.
+/// Hands a program's owner role over. The current owner signs.
 pub fn set_owner(rpc: &Rpc, payer: &Keypair, args: SetOwnerArgs) -> Result<()> {
     let programs = Programs::declared();
     let new_owner = Pubkey::from_str(&args.new_owner)?;
@@ -325,8 +322,8 @@ pub fn set_owner(rpc: &Rpc, payer: &Keypair, args: SetOwnerArgs) -> Result<()> {
 
 //------------------------------------------------------------------------------
 // Status
-/// What `status` found. It prints this and returns it, thus a test can make
-/// assertions on the data a user reads.
+
+/// What `status` found, returned so e2e can assert on it.
 #[derive(Debug)]
 pub struct Status {
     pub verifier_owner: Option<Pubkey>,
@@ -335,8 +332,7 @@ pub struct Status {
     pub upgrade_authorities: Vec<(String, Option<Pubkey>)>,
 }
 
-/// Prints what is on chain and who holds each role. Run it after the runbook,
-/// and before you give the upgrade authority away.
+/// Prints what is on chain and who holds each role.
 pub fn status(rpc: &Rpc) -> Result<Status> {
     let programs = Programs::declared();
     let mut out = Status {
@@ -397,12 +393,8 @@ pub fn status(rpc: &Rpc) -> Result<Status> {
 //------------------------------------------------------------------------------
 // Program Deployment
 
-/// Deploys the three programs from `target/deploy`, signing as the resolved
-/// deployer.
-///
-/// Shells out to `solana program deploy`: writing a buffer, chunking the ELF and
-/// recovering from a partial upload is exactly the kind of thing not worth
-/// reimplementing.
+/// Deploys the three programs from `target/deploy` with `solana program
+/// deploy`, which handles buffers and partial uploads.
 pub fn programs(rpc_url: &str, keypair: &str, repo: &Path) -> Result<()> {
     let declared = Programs::declared();
     for (name, expected_id) in declared.named() {
@@ -437,8 +429,8 @@ pub struct UpgradeAuthorityArgs {
     new_authority: String,
 }
 
-/// Hands every program's upgrade authority over. Do this **last**: the
-/// bootstrap instructions require the deployer to still hold it.
+/// Hands every program's upgrade authority over. Do this last: the init
+/// instructions need the deployer to still hold it.
 pub fn upgrade_authority(rpc_url: &str, keypair: &str, args: UpgradeAuthorityArgs) -> Result<()> {
     let new = Pubkey::from_str(&args.new_authority)?;
     let programs = Programs::declared();
@@ -448,8 +440,7 @@ pub fn upgrade_authority(rpc_url: &str, keypair: &str, args: UpgradeAuthorityArg
             .args(["program", "set-upgrade-authority"])
             .arg(id.to_string())
             .args(["--new-upgrade-authority", &new.to_string()])
-            // The vault cannot sign, so the CLI's proof-of-ownership check has to
-            // be waived; `status` is what verifies the authority landed.
+            // The vault cannot sign; `status` checks the authority landed.
             .arg("--skip-new-upgrade-authority-signer-check")
             .args(["-u", rpc_url, "-k", keypair])
             .status()

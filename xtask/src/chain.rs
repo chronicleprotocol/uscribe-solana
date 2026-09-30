@@ -3,22 +3,20 @@
 use anchor_lang::{InstructionData, ToAccountMetas};
 use anyhow::Result;
 use k256::ecdsa::{RecoveryId, SigningKey};
+use solana_packet::PACKET_DATA_SIZE;
 use solana_program::keccak;
 use solana_sdk::instruction::{AccountMeta, Instruction};
+use solana_sdk::message::Message;
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::{Keypair, Signer};
+use solana_sdk::transaction::Transaction;
 use solana_sdk_ids::system_program;
 use verifier::crypto::Signature;
 
-use crate::rpc::Rpc;
+use crate::rpc::{compute_budget, Rpc};
 
 //------------------------------------------------------------------------------
 // PDAs
-//
-// Each derivation names the program by its `declare_id!` constant. xtask
-// builds and deploys the programs in this repository, thus that is the only
-// id it can mean. Pointing xtask at a cluster running other ids would take
-// reading them from a deployment record, not a parameter here.
 
 pub fn verifier_config() -> Pubkey {
     Pubkey::find_program_address(&[verifier::VerifierConfig::SEED], &verifier::ID).0
@@ -64,9 +62,8 @@ pub fn router(creator: &Pubkey, nonce: u64) -> Pubkey {
     .0
 }
 
-/// The verifier's poke authority for the finalize arguments: the PDA
-/// `["poke", poke_digest(args)]`. It signs the `poke` CPI, thus the relayer
-/// must name it on finalize.
+/// The verifier's poke authority for these finalize arguments: the PDA
+/// `["poke", poke_digest(args)]`.
 pub fn poke_authority(wat: &[u8; 32], payload: &[u8], proof_uri: &str) -> Pubkey {
     let args = consumer_interface::PokeArgs {
         wat: *wat,
@@ -153,23 +150,147 @@ pub fn gen_validators(count: usize) -> Vec<Validator> {
 //------------------------------------------------------------------------------
 // The Poke Flow
 
-/// Signatures per accumulate instruction. Each one is 65 bytes, against a
-/// packet limit of 1232 bytes.
-///
-/// Two limits, because the combined transaction carries `open` and `finalize`
-/// too: `open + accumulate(n) + finalize` measures 1180 bytes at n=8 and 1245
-/// at n=9, while a lone `accumulate(13)` is 1198. Exceeding either builds a
-/// transaction the cluster silently drops.
-const SIGS_PER_COMBINED_TX: usize = 8;
-const SIGS_PER_TX: usize = 13;
+/// The instructions of one poke by `payer`.
+struct PokeIxs {
+    payer: Pubkey,
+    config: Pubkey,
+    scratch: Pubkey,
+    open: Instruction,
+    finalize: Instruction,
+}
 
-/// Pokes a consumer through the verifier's scratch flow, refreshing the router
-/// mirror in the same transaction as the finalize so readers never see the
-/// consumer move without the router following.
-///
-/// Small bars batch `open + accumulate + finalize + refresh` into one atomic
-/// transaction; larger ones spill the accumulate step across extra
-/// transactions first.
+impl PokeIxs {
+    fn new(
+        consumer: &Pubkey,
+        router: Option<Pubkey>,
+        wat: [u8; 32],
+        payload: Vec<u8>,
+        proof_uri: String,
+        payer: Pubkey,
+    ) -> Self {
+        let config = verifier_config();
+        let digest = digest_of(&wat, &payload, &proof_uri);
+        let scratch = poke_scratch(&payer, &wat);
+
+        let open = Instruction {
+            program_id: verifier::ID,
+            accounts: verifier::accounts::PokeOpen {
+                config,
+                scratch,
+                payer,
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+            data: verifier::instruction::PokeOpen { wat, digest }.data(),
+        };
+
+        let mut finalize_accounts = verifier::accounts::PokeFinalize {
+            config,
+            scratch,
+            payer,
+            poke_authority: poke_authority(&wat, &payload, &proof_uri),
+            consumer_program: uscribe_single_val_consumer::ID,
+            consumer: *consumer,
+        }
+        .to_account_metas(None);
+        // The router rides along on finalize; the consumer pulls it mid-poke.
+        if let Some(router) = router {
+            finalize_accounts.push(AccountMeta::new_readonly(
+                uscribe_single_val_router::ID,
+                false,
+            ));
+            finalize_accounts.push(AccountMeta::new(router, false));
+        }
+        let finalize = Instruction {
+            program_id: verifier::ID,
+            accounts: finalize_accounts,
+            data: verifier::instruction::PokeFinalize {
+                wat,
+                payload,
+                proof_uri,
+            }
+            .data(),
+        };
+
+        Self {
+            payer,
+            config,
+            scratch,
+            open,
+            finalize,
+        }
+    }
+
+    fn accumulate(&self, sigs: &[Signature]) -> Instruction {
+        Instruction {
+            program_id: verifier::ID,
+            accounts: verifier::accounts::PokeAccumulate {
+                config: self.config,
+                scratch: self.scratch,
+                payer: self.payer,
+            }
+            .to_account_metas(None),
+            data: verifier::instruction::PokeAccumulate {
+                sigs: sigs.to_vec(),
+            }
+            .data(),
+        }
+    }
+
+    /// Splits the poke into transactions that each fit a packet as
+    /// `send_with_budget` sends them. The first is `open` plus the signatures
+    /// that fit; the last is the rest plus `finalize` when they fit together,
+    /// else `finalize` alone.
+    fn plan(&self, mut sigs: &[Signature]) -> Vec<Vec<Instruction>> {
+        let fits = |ixs: &[Instruction]| tx_size(&self.payer, ixs) <= PACKET_DATA_SIZE;
+        let mut txs = vec![];
+        let mut tx = vec![self.open.clone()];
+        loop {
+            let mut n = 0;
+            while n < sigs.len() {
+                tx.push(self.accumulate(&sigs[..n + 1]));
+                let ok = fits(&tx);
+                tx.pop();
+                if !ok {
+                    break;
+                }
+                n += 1;
+            }
+            if n == 0 && tx.is_empty() {
+                // One signature never fits: send it anyway and let the cluster say so.
+                n = 1;
+            }
+            if n > 0 {
+                tx.push(self.accumulate(&sigs[..n]));
+                sigs = &sigs[n..];
+            }
+            if sigs.is_empty() {
+                tx.push(self.finalize.clone());
+                if fits(&tx) {
+                    // The common case: one transaction.
+                    txs.push(tx);
+                } else {
+                    tx.pop();
+                    txs.push(tx);
+                    txs.push(vec![self.finalize.clone()]);
+                }
+                return txs;
+            }
+            txs.push(std::mem::take(&mut tx));
+        }
+    }
+}
+
+/// The wire size of `ixs` with the compute-budget instruction in front and
+/// `payer` as the one signer.
+fn tx_size(payer: &Pubkey, ixs: &[Instruction]) -> usize {
+    let mut all = vec![compute_budget()];
+    all.extend_from_slice(ixs);
+    let tx = Transaction::new_unsigned(Message::new(&all, Some(payer)));
+    1 + 64 * tx.signatures.len() + tx.message_data().len()
+}
+
+/// Pokes `consumer` through the scratch flow, in as few transactions as fit.
 #[allow(clippy::too_many_arguments)]
 pub fn poke(
     rpc: &Rpc,
@@ -181,90 +302,91 @@ pub fn poke(
     sigs: Vec<Signature>,
     opener: &Keypair,
 ) -> Result<()> {
-    let config = verifier_config();
-    let digest = digest_of(&wat, &payload, &proof_uri);
-    let scratch = poke_scratch(&opener.pubkey(), &wat);
-
-    let open = Instruction {
-        program_id: verifier::ID,
-        accounts: verifier::accounts::PokeOpen {
-            config,
-            scratch,
-            payer: opener.pubkey(),
-            system_program: system_program::ID,
-        }
-        .to_account_metas(None),
-        data: verifier::instruction::PokeOpen { wat, digest }.data(),
-    };
-
-    // One transaction only if the signatures also leave room for open+finalize.
-    let per_tx = if sigs.len() <= SIGS_PER_COMBINED_TX {
-        SIGS_PER_COMBINED_TX
-    } else {
-        SIGS_PER_TX
-    };
-    let batches: Vec<Instruction> = sigs
-        .chunks(per_tx)
-        .map(|chunk| Instruction {
-            program_id: verifier::ID,
-            accounts: verifier::accounts::PokeAccumulate {
-                config,
-                scratch,
-                payer: opener.pubkey(),
-            }
-            .to_account_metas(None),
-            data: verifier::instruction::PokeAccumulate {
-                sigs: chunk.to_vec(),
-            }
-            .data(),
-        })
-        .collect();
-
-    let mut finalize_accounts = verifier::accounts::PokeFinalize {
-        config,
-        scratch,
-        payer: opener.pubkey(),
-        poke_authority: poke_authority(&wat, &payload, &proof_uri),
-        consumer_program: uscribe_single_val_consumer::ID,
-        consumer: *consumer,
+    let ixs = PokeIxs::new(consumer, router, wat, payload, proof_uri, opener.pubkey());
+    for tx in ixs.plan(&sigs) {
+        rpc.send_with_budget(&tx, opener, &[])?;
     }
-    .to_account_metas(None);
-    // The consumer pushes its new value into the router mid-poke, so the router
-    // rides along as trailing accounts on finalize. Omit them and the poke
-    // simply lands unlinked.
-    if let Some(router) = router {
-        finalize_accounts.push(AccountMeta::new_readonly(
-            uscribe_single_val_router::ID,
-            false,
-        ));
-        finalize_accounts.push(AccountMeta::new(router, false));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SIG_LEN: usize = 65;
+    const DISC_LEN: usize = 8;
+
+    fn cid_uri() -> String {
+        format!("ipfs://{}", "b".repeat(59))
     }
-    let finalize = Instruction {
-        program_id: verifier::ID,
-        accounts: finalize_accounts,
-        data: verifier::instruction::PokeFinalize {
+
+    fn signed(count: usize, proof_uri: &str) -> (PokeIxs, Vec<Signature>) {
+        let wat = wat_of("ETH/USD");
+        let payload = encode_poke_data(1_700_000_000, 3000 * 10u128.pow(18));
+        let digest = digest_of(&wat, &payload, proof_uri);
+        let sigs = gen_validators(count)
+            .iter()
+            .map(|v| v.sign(&digest))
+            .collect();
+        let ixs = PokeIxs::new(
+            &Pubkey::new_unique(),
+            Some(Pubkey::new_unique()),
             wat,
             payload,
-            proof_uri,
+            proof_uri.to_string(),
+            Keypair::new().pubkey(),
+        );
+        (ixs, sigs)
+    }
+
+    fn check(count: usize, proof_uri: &str) -> Vec<usize> {
+        let (ixs, sigs) = signed(count, proof_uri);
+        let plan = ixs.plan(&sigs);
+        let sizes: Vec<usize> = plan.iter().map(|tx| tx_size(&ixs.payer, tx)).collect();
+        for (tx, size) in plan.iter().zip(&sizes) {
+            assert!(*size <= PACKET_DATA_SIZE, "{size} bytes, {} ixs", tx.len());
         }
-        .data(),
-    };
 
-    if batches.len() <= 1 {
-        // The common case: the whole poke is one atomic transaction.
-        let mut ixs = vec![open];
-        ixs.extend(batches);
-        ixs.push(finalize);
-        return rpc.send_with_budget(&ixs, opener, &[]);
+        let flat: Vec<&Instruction> = plan.iter().flatten().collect();
+        assert_eq!(flat[0], &ixs.open);
+        assert_eq!(*flat.last().unwrap(), &ixs.finalize);
+        let mut at = 0;
+        for ix in &flat[1..flat.len() - 1] {
+            let n = (ix.data.len() - DISC_LEN - 4) / SIG_LEN;
+            assert_eq!(**ix, ixs.accumulate(&sigs[at..at + n]));
+            at += n;
+        }
+        assert_eq!(at, count);
+        sizes
     }
 
-    let mut first = vec![open];
-    first.push(batches[0].clone());
-    rpc.send_with_budget(&first, opener, &[])?;
-    for batch in &batches[1..] {
-        rpc.send_with_budget(std::slice::from_ref(batch), opener, &[])?;
+    #[test]
+    fn plan_one_signature_is_one_transaction() {
+        assert_eq!(check(1, &cid_uri()).len(), 1);
     }
-    // The push is inside finalize, so a landed poke and its mirror are always
-    // the same transaction.
-    rpc.send_with_budget(&[finalize], opener, &[])
+
+    #[test]
+    fn plan_eight_signatures() {
+        check(8, &cid_uri());
+    }
+
+    #[test]
+    fn plan_nine_signatures() {
+        check(9, &cid_uri());
+    }
+
+    #[test]
+    fn plan_thirteen_signatures() {
+        check(13, &cid_uri());
+    }
+
+    #[test]
+    fn plan_twenty_signatures() {
+        check(20, &cid_uri());
+    }
+
+    #[test]
+    fn plan_thirteen_signatures_with_a_long_uri() {
+        check(13, &"u".repeat(256));
+    }
 }

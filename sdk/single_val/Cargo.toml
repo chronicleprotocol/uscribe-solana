@@ -14,7 +14,11 @@ crate-type = ["lib"]
 name = "uscribe_single_val_sdk"
 
 [dependencies]
-solana-program = "3"
+#`solana-program` would bring the whole sysvar and hashing family,
+# and pin the reader to one `solana-program` major.
+solana-account-info = "3"
+solana-program-error = "3"
+solana-pubkey = "3"
 
 # Layout-pinning tests only; integrators never pull these.
 [dev-dependencies]

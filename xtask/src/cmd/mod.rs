@@ -2,11 +2,7 @@ pub mod deploy;
 pub mod e2e;
 pub mod verify;
 
-/// The three program ids, as the program crates declare them.
-///
-/// These are compile-time constants, not a lookup: xtask builds and deploys
-/// the programs in this repository. A command that must reach a cluster
-/// running other ids would read them from a deployment record instead.
+/// The three program ids, as the crates declare them.
 pub struct Programs {
     pub verifier: solana_sdk::pubkey::Pubkey,
     pub consumer: solana_sdk::pubkey::Pubkey,
@@ -40,5 +36,9 @@ impl Default for Programs {
 }
 
 pub fn ok(msg: &str) {
-    println!("  ✓ {msg}");
+    println!("{}", ok_line(msg));
+}
+
+pub fn ok_line(msg: &str) -> String {
+    format!("  ✓ {msg}")
 }

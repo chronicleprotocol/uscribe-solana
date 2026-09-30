@@ -2,10 +2,8 @@
 
 Information on reading a Chronicle (val, age) pair oracle from a Solana program.
 
-The router holds the latest `(val, age)`, the pair name, and the scale. It
-also holds a pointer to the consumer behind it, but you do not need that
-account. A poke of the consumer writes the router in the same transaction,
-thus the two never disagree.
+The router holds the latest `(val, age)`, the pair name, and the scale. A poke
+of the consumer writes the router in the same transaction.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -25,7 +23,8 @@ uscribe-single-val-sdk = { git = "https://github.com/chronicleprotocol/uscribe-s
 ```
 
 Then read the router account. The example below is Anchor, but the SDK needs
-only `solana-program`:
+only the `solana-account-info`, `solana-program-error` and `solana-pubkey`
+crates, at whichever framework version you use:
 
 ```rust
 use anchor_lang::prelude::*;
@@ -37,12 +36,13 @@ const MAX_AGE: u64 = 3600;
 
 #[derive(Accounts)]
 pub struct Quote<'info> {
-    /// CHECK: the SDK checks the owner and the PDA. Pin this address.
+    /// CHECK: the SDK checks the owner and the discriminator. Pin this address.
     pub router: UncheckedAccount<'info>,
 }
 
 pub fn quote(ctx: Context<Quote>) -> Result<u128> {
-    let ValueAge { val, age } = read(&ctx.accounts.router)?;
+    let ValueAge { val, age } =
+        read(&ctx.accounts.router).map_err(ProgramError::from)?;
 
     // The oracle does not apply a staleness limit. Each reader applies
     // its own.
@@ -59,9 +59,8 @@ pub enum MyError {
 }
 ```
 
-`read` gives an error unless the account is a router of the Chronicle router
-program, at its own PDA, with a value. Thus a wrong account cannot pass as a
-price.
+`read` fails unless the account is a router of the Chronicle router program
+with a value.
 
 ## Read from a client
 
@@ -83,8 +82,7 @@ offset  size  field
    174     n  name
 ```
 
-`val` and `age` sit at the same offsets in a consumer account. Thus one parser
-reads both.
+`val` and `age` sit at the same offsets in a consumer account.
 
 ## Errors
 
