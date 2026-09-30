@@ -1,17 +1,17 @@
 # Integration
 
-Information on reading a Chronicle (val, age) pair oracle from a Solana program.
+Information on reading a Chronicle `(val, age)` pair oracle from a Solana program.
 
 The router holds the latest `(val, age)`, the pair name, and the scale. A poke
 of the consumer writes the router in the same transaction.
 
-| Field | Type | Meaning |
-|---|---|---|
-| `val` | `u128` | The value, 18-decimal fixed point. |
-| `age` | `u64` | The unix time of the value. |
-| `name` | `String` | The pair, for example `ETH/USD`. |
-| `decimals` | `u8` | The scale of `val`. Always 18. |
-| `wat` | `[u8; 32]` | `keccak256(name)`. |
+| Field      | Type       | Meaning                            |
+| ---------- | ---------- | ---------------------------------- |
+| `val`      | `u128`     | The value, 18-decimal fixed point. |
+| `age`      | `u64`      | The unix time of the value.        |
+| `name`     | `String`   | The pair, for example `ETH/USD`.   |
+| `decimals` | `u8`       | The scale of `val`. Always 18.     |
+| `wat`      | `[u8; 32]` | `keccak256(name)`.                 |
 
 ## SDK Usage
 
@@ -88,13 +88,13 @@ offset  size  field
 
 `read` gives a `ReadError`. As a `ProgramError` each one is `7000 + n`.
 
-| Error | Number | What it means |
-|---|---|---|
-| `InvalidOwner` | 7000 | The router program does not own the account. |
-| `InvalidRoute` | 7001 | The account is too short, or its discriminator is wrong. |
-| `NotValAgeStore` | 7002 | The account is too small for a val/age prefix. |
-| `NoValue` | 7003 | The router holds no value. Nobody poked it yet. |
-| `AccountBorrowFailed` | 7004 | Another borrow holds the account data. |
+| Error                 | Number | What it means                                            |
+| --------------------- | ------ | -------------------------------------------------------- |
+| `InvalidOwner`        | 7000   | The router program does not own the account.             |
+| `InvalidRoute`        | 7001   | The account is too short, or its discriminator is wrong. |
+| `NotValAgeStore`      | 7002   | The account is too small for a val/age prefix.           |
+| `NoValue`             | 7003   | The router holds no value. Nobody poked it yet.          |
+| `AccountBorrowFailed` | 7004   | Another borrow holds the account data.                   |
 
 ## Licence
 
