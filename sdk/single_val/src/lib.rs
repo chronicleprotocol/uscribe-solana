@@ -106,7 +106,7 @@ pub fn read(router: &AccountInfo) -> Result<ValueAge, ReadError> {
 }
 
 /// Parsers over raw account bytes, for an RPC client or an indexer. An
-/// on-chain reader uses [`read`]; these do fewer checks.
+/// onchain reader uses [`read`]; these do fewer checks.
 pub mod parse {
     use super::*;
 
@@ -143,31 +143,42 @@ pub mod parse {
         if data.len() < ROUTER_FIXED_END || data[..8] != ROUTER_DISCRIMINATOR {
             return Err(ReadError::InvalidRoute);
         }
+
+        let wat: [u8; 32] = data[WAT_OFFSET..VAL_OFFSET].try_into().unwrap();
+        let val = u128::from_le_bytes(data[VAL_OFFSET..AGE_OFFSET].try_into().unwrap());
+        let age = u64::from_le_bytes(data[AGE_OFFSET..PREFIX_END].try_into().unwrap());
+
+        let consumer_program =
+            Pubkey::new_from_array(data[ROUTER_PROGRAM..ROUTER_CONSUMER].try_into().unwrap());
+        let consumer =
+            Pubkey::new_from_array(data[ROUTER_CONSUMER..ROUTER_CREATOR].try_into().unwrap());
+        let creator =
+            Pubkey::new_from_array(data[ROUTER_CREATOR..ROUTER_NONCE].try_into().unwrap());
+        let nonce = u64::from_le_bytes(data[ROUTER_NONCE..ROUTER_DECIMALS].try_into().unwrap());
+        let decimals = data[ROUTER_DECIMALS];
+        let bump = data[ROUTER_BUMP];
+
+        let name_len =
+            u32::from_le_bytes(data[ROUTER_NAME_LEN..ROUTER_FIXED_END].try_into().unwrap())
+                as usize;
+        let name_end = ROUTER_FIXED_END
+            .checked_add(name_len)
+            .filter(|e| *e <= data.len())
+            .ok_or(ReadError::InvalidRoute)?;
+        let name = String::from_utf8(data[ROUTER_FIXED_END..name_end].to_vec())
+            .map_err(|_| ReadError::InvalidRoute)?;
+
         Ok(Router {
-            wat: data[WAT_OFFSET..VAL_OFFSET].try_into().unwrap(),
-            val: u128::from_le_bytes(data[VAL_OFFSET..AGE_OFFSET].try_into().unwrap()),
-            age: u64::from_le_bytes(data[AGE_OFFSET..PREFIX_END].try_into().unwrap()),
-            consumer_program: Pubkey::new_from_array(
-                data[ROUTER_PROGRAM..ROUTER_CONSUMER].try_into().unwrap(),
-            ),
-            consumer: Pubkey::new_from_array(
-                data[ROUTER_CONSUMER..ROUTER_CREATOR].try_into().unwrap(),
-            ),
-            creator: Pubkey::new_from_array(data[ROUTER_CREATOR..ROUTER_NONCE].try_into().unwrap()),
-            nonce: u64::from_le_bytes(data[ROUTER_NONCE..ROUTER_DECIMALS].try_into().unwrap()),
-            decimals: data[ROUTER_DECIMALS],
-            bump: data[ROUTER_BUMP],
-            name: {
-                let len =
-                    u32::from_le_bytes(data[ROUTER_NAME_LEN..ROUTER_FIXED_END].try_into().unwrap())
-                        as usize;
-                let end = ROUTER_FIXED_END
-                    .checked_add(len)
-                    .filter(|e| *e <= data.len())
-                    .ok_or(ReadError::InvalidRoute)?;
-                String::from_utf8(data[ROUTER_FIXED_END..end].to_vec())
-                    .map_err(|_| ReadError::InvalidRoute)?
-            },
+            wat,
+            val,
+            age,
+            consumer_program,
+            consumer,
+            creator,
+            nonce,
+            decimals,
+            bump,
+            name,
         })
     }
 
