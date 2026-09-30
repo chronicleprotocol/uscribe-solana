@@ -18,7 +18,7 @@ requires that PDA as the signer. It needs no knowledge of how, and which,
 validators signed.
 
 The existing `(val, age)` `consumer` is also paired with a `router` which is the
-contract that should be read by the client. The `router` has a the `consumer` it
+contract that should be read by the client. The `router` has the `consumer` it
 reads from set in config, with this value being updatable by an owner.
 The `consumer` implementation also has its respective `router` stored and when
 poked it will call `pull` on the router such that the `router` and `consumer`
@@ -33,7 +33,7 @@ oracle and so requires no awareness of the current `consumer`.
 
 ### Consumers
 
-The `consumer` programs receive verified payloads from the `verifier` to to
+The `consumer` programs receive verified payloads from the `verifier` to
 update its state. Importantly, the `consumer` is still required to validate the
 payload's sanity and validity, eg to prevent replay attacks.
 

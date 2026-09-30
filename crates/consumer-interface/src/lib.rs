@@ -32,12 +32,8 @@ pub struct PokeArgs {
 /// `["poke", poke_digest(args)]`.
 pub const POKE_AUTHORITY_SEED: &[u8] = b"poke";
 
-/// The digest of `args`:
-/// `keccak(wat ++ keccak(payload) ++ keccak(proof_uri))`.
-///
-/// Each part is one 32-byte word. Thus the layout is fixed, and the payload
-/// and the URI cannot run into each other. It is the inner hash of the
-/// Chronicle Signed Message without the scheme word.
+/// `keccak(wat ++ keccak(payload) ++ keccak(proof_uri))`: the inner hash of
+/// the Chronicle Signed Message without the scheme word.
 pub fn poke_digest(args: &PokeArgs) -> [u8; 32] {
     keccak::hashv(&[
         &args.wat,
@@ -64,16 +60,13 @@ pub enum PokeError {
     WrongPokeAuthority,
 }
 
-/// Calls `poke` on `consumer_program` from `verifier_program`. It derives
-/// the poke authority for `args`, requires `authority` to be that account,
-/// and signs with its seeds. Thus the caller cannot sign with anything but
-/// the authority for the arguments it sends.
+/// Calls `poke` on `consumer_program`, signed by the poke authority for
+/// `args`.
 ///
-/// Each consumer must show these accounts:
-///   0: authority (signer)   - the poke authority. The consumer checks it
-///                             against [`expected_poke_authority`].
-///   1: consumer (writable)  - the account that keeps the value.
-///   2..: extra              - passed on without a change.
+/// Account order, which every consumer must accept:
+///   0: authority (signer)
+///   1: consumer (writable)
+///   2..: extra, passed on as given
 pub fn cpi_poke<'info>(
     verifier_program: &Pubkey,
     consumer_program: AccountInfo<'info>,
@@ -135,7 +128,6 @@ mod tests {
     }
 }
 
-// `PokeArgs` is the sender/receiver ABI, so it must survive Borsh unchanged.
 #[cfg(test)]
 mod proptests {
     use super::*;

@@ -10,6 +10,7 @@ anchor-lang = "1.1.2"
 solana-commitment-config = "3"
 solana-compute-budget-interface = "3"
 solana-sdk-ids = "3"
+solana-packet = "3"
 solana-program = "3"
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }

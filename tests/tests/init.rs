@@ -24,6 +24,15 @@ fn verifier_initialize_rejects_non_upgrade_authority_payer() {
 }
 
 #[test]
+fn verifier_initialize_fails_if_program_data_is_another_programs() {
+    let mut env = Env::new();
+    let mut ix = env.init_verifier_ix(env.verifier_owner.pubkey(), BAR, env.payer.pubkey());
+    // Account 3 is `program_data`. Same upgrade authority, other program.
+    ix.accounts[3].pubkey = program_data_address(&uscribe_single_val_router::ID);
+    assert_err(env.send(ix, &[]), "NotUpgradeAuthority");
+}
+
+#[test]
 fn verifier_initialize_sets_owner_and_bar() {
     let mut env = Env::new();
     env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
@@ -68,6 +77,36 @@ fn consumer_init_factory_rejects_non_executable_verifier_program() {
 }
 
 #[test]
+fn consumer_init_factory_rejects_non_executable_router_program() {
+    let mut env = Env::new();
+    env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
+    let mut ix = env.init_val_factory_ix(env.payer.pubkey());
+    // Account 3 is `router_program`.
+    ix.accounts[3].pubkey = env.outsider.pubkey();
+    assert_err(env.send(ix, &[]), "ConstraintExecutable");
+}
+
+#[test]
+fn consumer_init_factory_fails_if_program_data_is_another_programs() {
+    let mut env = Env::new();
+    env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
+    let mut ix = env.init_val_factory_ix(env.payer.pubkey());
+    // Account 6 is `program_data`. Same upgrade authority, other program.
+    ix.accounts[6].pubkey = program_data_address(&uscribe_single_val_router::ID);
+    assert_err(env.send(ix, &[]), "NotUpgradeAuthority");
+}
+
+#[test]
+fn consumer_init_factory_rejects_a_wrong_verifier_program_data() {
+    let mut env = Env::new();
+    env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
+    let mut ix = env.init_val_factory_ix(env.payer.pubkey());
+    // Account 7 is `verifier_program_data`.
+    ix.accounts[7].pubkey = program_data_address(&uscribe_single_val_router::ID);
+    assert_err(env.send(ix, &[]), "ConstraintSeeds");
+}
+
+#[test]
 fn consumer_init_factory_rejects_non_upgrade_authority_payer() {
     let mut env = Env::new();
     env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
@@ -104,6 +143,15 @@ fn router_init_factory_rejects_non_upgrade_authority_payer() {
     let ix = env.init_router_factory_ix(env.factory_owner.pubkey(), env.outsider.pubkey());
     let outsider = env.outsider.insecure_clone();
     assert_err(env.send(ix, &[&outsider]), "NotUpgradeAuthority");
+}
+
+#[test]
+fn router_init_factory_fails_if_program_data_is_another_programs() {
+    let mut env = Env::new();
+    let mut ix = env.init_router_factory_ix(env.factory_owner.pubkey(), env.payer.pubkey());
+    // Account 3 is `program_data`. Same upgrade authority, other program.
+    ix.accounts[3].pubkey = program_data_address(&verifier::ID);
+    assert_err(env.send(ix, &[]), "NotUpgradeAuthority");
 }
 
 #[test]
@@ -151,8 +199,6 @@ fn router_init_factory_emits_owner_updated() {
     );
 }
 
-/// The consumer program and the verifier must answer to one upgrade
-/// authority. A verifier under another key is refused at init.
 #[test]
 fn consumer_init_factory_rejects_a_verifier_under_another_upgrade_authority() {
     let mut env = Env::new();

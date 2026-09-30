@@ -1,25 +1,9 @@
-//! # Poke forwarder
+//! A test-only attacker: it rewrites the payload of the poke it was given
+//! and pokes the real consumer with the authority it was handed, since a
+//! signer flag passes through CPI. The consumer refuses: its authority is
+//! the PDA of the digest.
 //!
-//! A test-only program. It plays the attacker in the arbitrary-CPI case.
-//!
-//! The verifier pokes whatever program the relayer names, and the poke
-//! authority signs. Solana passes a signer flag on through CPI. Thus a
-//! program that receives the authority can list it as a signer in a CPI of
-//! its own, with no seeds. This program does that: it takes the poke it was
-//! given, rewrites the payload, and pokes the real consumer with the
-//! authority it was handed.
-//!
-//! With a fixed authority the consumer would accept that. With the authority
-//! at `["poke", digest]` the consumer recomputes the digest from the forged
-//! arguments, derives a different key, and refuses.
-//!
-//! Accounts:
-//!   0: authority (signer)  - the poke authority the verifier gave.
-//!   1: store               - ignored. The verifier puts the relayer's
-//!                            `consumer` here.
-//!   2: consumer program    - the real consumer program to poke.
-//!   3: consumer            - the real consumer account.
-//!   4..: extra             - passed on to the consumer.
+//! Accounts: 0 authority (signer), 1 ignored, 2 consumer program, 3 consumer.
 
 use solana_program::account_info::AccountInfo;
 use solana_program::entrypoint::ProgramResult;
@@ -54,8 +38,7 @@ pub fn process(_program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> P
     age.copy_from_slice(&(u64::from_be_bytes(age_be) + 1).to_be_bytes()[2..]);
     forged[PAYLOAD + 48..PAYLOAD + 64].copy_from_slice(&FORGED_VAL.to_be_bytes());
 
-    // Poke the real consumer. The authority is a signer here, thus we may
-    // pass it on as one. No seeds needed.
+    // The authority is a signer here, so it passes on as one. No seeds.
     let mut metas = vec![
         AccountMeta::new_readonly(*authority.key, true),
         AccountMeta::new(*consumer.key, false),

@@ -64,7 +64,7 @@ pub mod verifier {
         Ok(())
     }
 
-    //------------------------------------------------------------------------------
+    //--------------------------------------------------------------------------
     // Management Functions
 
     /// Gives the config to a new owner.
@@ -124,7 +124,7 @@ pub mod verifier {
         let mut changed = false;
         for id in ids {
             let slot = cfg.validators[id as usize];
-            // An empty slot needs no event. Thus a repeat call is safe.
+            // NO-OP if the slot is already empty.
             if slot != [0u8; 20] {
                 cfg.validators[id as usize] = [0u8; 20];
                 changed = true;
@@ -165,7 +165,7 @@ pub mod verifier {
         Ok(())
     }
 
-    //------------------------------------------------------------------------------
+    //--------------------------------------------------------------------------
     // Poke Verification
     //
     // One transaction cannot always hold `bar` ECDSA signatures. Thus the
@@ -243,9 +243,8 @@ pub mod verifier {
     /// Returns the scratch digest if the scratch holds `bar` different
     /// signatures under the current registry.
     ///
-    /// Anyone can call it, and it writes nothing. A program can call it to
-    /// show that enough validators signed this message. It fails on a stale
-    /// scratch, and on a scratch below `bar`.
+    /// Read only. Anyone can call it. It fails on aa stale scratch, and on a scratch
+    /// below `bar`.
     pub fn poke_verify(ctx: Context<PokeVerify>) -> Result<()> {
         let cfg = ctx.accounts.config.load()?;
         let scratch = &ctx.accounts.scratch;
@@ -336,11 +335,10 @@ pub mod verifier {
 /// The number of validator slots.
 pub const VALIDATOR_SLOTS: usize = 256;
 
-/// The one global verifier config. The PDA seeds are `[b"verifier"]`.
+/// The one global verifier config, at the PDA `[b"verifier"]`.
 ///
-/// It is `zero_copy`. A read of the `256 * 20`-byte validator array would
-/// overflow the BPF stack. `#[repr(C)]` fixes the byte layout. Each field has
-/// `align == 1`. Thus the struct has no padding.
+/// `zero_copy`, because a read of the validator array would overflow the BPF
+/// stack. Every field has `align == 1`, so `repr(C)` gives no padding.
 #[account(zero_copy)]
 #[repr(C)]
 pub struct VerifierConfig {
@@ -353,10 +351,9 @@ pub struct VerifierConfig {
     pub bar: u8,
     /// PDA bump seed.
     pub bump: u8,
-    /// The registry revision. Each `lift` and `drop` moves it forward. An
-    /// open scratch holds the value from its `poke_open`. Thus a change to
-    /// the registry makes that scratch stale. It is bytes, to keep the
-    /// zero-copy layout free of padding.
+    /// Bumped by each `lift` and `drop`. A scratch opened under an older
+    /// revision is stale. Bytes, not `u64`, to keep the layout free of
+    /// padding.
     pub registry_rev: [u8; 8],
 }
 
@@ -384,12 +381,8 @@ impl VerifierConfig {
     }
 }
 
-/// Collects signatures for one `(payer, wat)` pair. A poke needs it when the
-/// signatures do not fit in one transaction.
-///
-/// `poke_open` binds it to a digest. `poke_accumulate` records each signer.
-/// `poke_finalize` reads it. Finalize does not close it, thus the relayer
-/// uses it again for the next poke.
+/// Collects the signatures of one poke, one scratch per `(payer, wat)`. Not
+/// closed by finalize, so the relayer reuses it.
 ///
 /// PDA seeds: `[b"scratch", payer, wat]`.
 #[account]
@@ -403,8 +396,7 @@ pub struct PokeScratch {
     pub digest: [u8; 32],
     /// A 256-bit bloom of the validator ids that signed `digest`.
     pub bloom: [u64; 4],
-    /// The `registry_rev` at `poke_open`. A change to the registry makes
-    /// this scratch stale until a new `poke_open`.
+    /// The `registry_rev` at `poke_open`. Stale once the registry changes.
     pub registry_rev: u64,
     /// PDA bump seed.
     pub bump: u8,
@@ -537,7 +529,7 @@ pub struct PokeFinalize<'info> {
     pub poke_authority: UncheckedAccount<'info>,
     /// CHECK: The consumer program to poke (any program exposing `poke`).
     pub consumer_program: UncheckedAccount<'info>,
-    /// CHECK: The consumer's per-wat store; validated by the consumer.
+    /// CHECK: the consumer account. The consumer program validates it.
     #[account(mut)]
     pub consumer: UncheckedAccount<'info>,
 }
@@ -633,8 +625,7 @@ pub struct BarUpdated {
     pub new_bar: u8,
 }
 
-/// The registry revision advanced. In-flight scratches under the previous
-/// revision are stranded.
+/// The registry revision advanced. Open scratches are now stale.
 #[event]
 pub struct RegistryRevBumped {
     pub new_rev: u64,
@@ -702,8 +693,6 @@ mod tests {
     use super::*;
 
     fn zero_cfg() -> Box<VerifierConfig> {
-        // A zero-initialized config: all slots are empty, `bar` is 0, `registry_rev`
-        // is 0. The tests do not depend on those fields.
         Box::new(bytemuck::Zeroable::zeroed())
     }
 
@@ -729,8 +718,6 @@ mod tests {
         assert_eq!(id, 0xAB);
     }
 
-    /// The zero address is rejected even if the corresponding slot is empty.
-    /// The check is local to this method and does not rely on `lift`.
     #[test]
     fn validator_id_of_rejects_zero_address() {
         let cfg = zero_cfg();

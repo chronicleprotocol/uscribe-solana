@@ -1,7 +1,7 @@
 [package]
 name = "uscribe-tests"
 version = "0.1.0"
-description = "LiteSVM program test suite (run `cargo xtask test`, which builds the v0 artifacts first)"
+description = "LiteSVM program test suite. `cargo xtask test` builds the programs and runs it."
 edition = "2021"
 publish = false
 
@@ -31,8 +31,7 @@ rogue-verifier = { path = "rogue", features = ["no-entrypoint"] }
 [dev-dependencies]
 proptest = "1"
 
-# Each test file is its own binary. The paths mirror `programs/`, thus a test
-# sits beside the code it drives.
+# Each test file is its own binary. The paths mirror `programs/`.
 [[test]]
 name = "init"
 path = "tests/init.rs"

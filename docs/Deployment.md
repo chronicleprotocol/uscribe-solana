@@ -17,7 +17,7 @@ repository.
 - [8. Give the owner roles away](#8-give-the-owner-roles-away)
 - [9. Give the upgrade authorities away](#9-give-the-upgrade-authorities-away)
 - [10. Check](#10-check)
-- [11. Record the build](#11-record-the-build)
+- [11. Verify the deployment](#11-verify-the-deployment)
 - [After the deployment: make an oracle](#after-the-deployment-make-an-oracle)
 - [Local rehearsal](#local-rehearsal)
 
@@ -136,8 +136,7 @@ The deployer is the upgrade authority for now. Step 9 moves it to the vault.
 ## 5. Start the verifier
 
 This makes the global config and adds the validator set. `initialize` needs
-the deployer to be the program upgrade authority. Thus no other key can do it
-first.
+the deployer to be the program upgrade authority.
 
 ```bash
 cargo xtask init-verifier
@@ -153,8 +152,7 @@ This binds the consumer factory to the verifier and to the router program.
 cargo xtask init-consumer
 ```
 
-The command reads all three program ids from `target/deploy`. Thus no address
-argument is necessary.
+The command reads all three program ids from `target/deploy`.
 
 ## 7. Start the router factory
 
@@ -180,9 +178,8 @@ Do this **last**. Steps 5 to 7 need the deployer to still hold the authority.
 cargo xtask set-upgrade-authority --new-authority $GOV_VAULT
 ```
 
-On Solana, the holder of the upgrade authority can replace the program code.
-Thus it can go around any role inside the program. The upgrade authority must
-have the same trust as the owner roles. Use the same governance vault.
+The holder of the upgrade authority can replace the program code, and with it
+any role inside the program. Use the same governance vault.
 
 ## 10. Check
 
@@ -203,16 +200,15 @@ Make sure that:
 The steps above give an empty system. An oracle needs three more calls. Anyone
 can make the first two.
 
-1. `create` on the consumer factory. It makes a consumer at
-   `["consumer", creator, nonce]`. The creator must sign.
-2. `create` on the router factory. It makes a router at
-   `["router", creator, nonce]`, which points at that consumer. The creator
-   must sign.
-3. `init_router` on the consumer. It sets the router that each poke tells to
-   pull.
+1. `create` on the router factory. It makes a router at
+   `["router", creator, nonce]`. The creator must sign.
+2. `create` on the consumer factory. It makes a consumer at
+   `["consumer", creator, nonce]`, bound to that router. The creator must
+   sign.
+3. `init_consumer` on the router. It points the router at the consumer.
 
-> Step 3 works **one time only**, and **only the consumer creator** can do it.
-> A mistake there needs a new consumer. Read the address twice.
+> Step 3 works **one time only**, and **only the router creator** can do it.
+> A repoint after that is `set_consumer`, which is the owner's.
 
 A client then reads the router account alone. It needs no other account.
 

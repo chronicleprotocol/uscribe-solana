@@ -30,3 +30,4 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"
 
 [dev-dependencies]
 proptest = "1"
+k256 = { version = "0.13", features = ["ecdsa"] }

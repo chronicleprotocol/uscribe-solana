@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, bail, Context, Result};
 use solana_sdk::signature::{Keypair, Signer};
 
-/// The `e_flags` byte (ELF offset 48) that marks SBPF v3 .
+/// The `e_flags` byte (ELF offset 48) that marks SBPF v3.
 const SBPF_V3: u8 = 0x03;
 
 /// The deployable programs, in dependency-free build order.
@@ -23,10 +23,8 @@ const PROGRAMS: [(&str, &str); 3] = [
     ),
 ];
 
-/// Test-only programs: every crate under `tests/` whose `[lib]` builds a
-/// `cdylib`. They go to `target/deploy` too, for the LiteSVM suite, but they
-/// are not deployed, verified, or given an IDL. A new fixture program needs
-/// no entry here.
+/// Test-only programs: each crate under `tests/` whose `[lib]` builds a
+/// `cdylib`. Built for LiteSVM, never deployed.
 fn test_programs(repo: &Path) -> Result<Vec<(String, String)>> {
     let mut out = vec![];
     for entry in std::fs::read_dir(repo.join("tests"))? {
@@ -152,9 +150,7 @@ pub fn idl(repo: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The e2e arguments clap would produce with no flags. `e2e::Args` derives
-/// `clap::Args`, so it is flattened into a throwaway `Parser` rather than
-/// having its defaults restated here.
+/// The e2e defaults, parsed through clap so they live in one place.
 fn e2e_defaults(skip_multisig: bool) -> crate::cmd::e2e::Args {
     #[derive(clap::Parser)]
     struct Wrapper {
@@ -296,12 +292,8 @@ fn wait_for_rpc(rpc_url: &str, log_path: &Path, validator: &mut Validator) -> Re
     )
 }
 
-/// The RPC, faucet and gossip ports to run on.
-///
-/// Gossip is here because `solana-test-validator` defaults it to 8000 and
-/// panics when that is taken. A developer machine often has something there
-/// already, and the failure reads as "the validator exited immediately",
-/// which does not name the port. Choosing one keeps the run self-contained.
+/// The RPC, faucet and gossip ports. Gossip too: the validator defaults it to
+/// 8000 and dies when that is taken.
 fn available_validator_ports(requested_rpc_port: Option<u16>) -> Result<(u16, u16, u16)> {
     for _ in 0..100 {
         let rpc = match requested_rpc_port {
@@ -346,9 +338,8 @@ fn retry(within: Duration, mut f: impl FnMut() -> Result<()>) -> Result<()> {
     Err(last.unwrap_or_else(|| anyhow!("timed out")))
 }
 
-/// The variables `cargo run` puts in the environment. They go into a nested
-/// build if they stay. Anchor's IDL build then reads a toolchain from them
-/// and fails with `toolchain '{toolchain}' is not installed`.
+/// `cargo run` puts these in the environment; a nested build reads a
+/// toolchain from them and fails.
 const INHERITED_CARGO_VARS: [&str; 6] = [
     "RUSTUP_TOOLCHAIN",
     "RUSTC",
@@ -382,4 +373,75 @@ pub fn repo_root() -> Result<PathBuf> {
         .parent()
         .ok_or_else(|| anyhow!("xtask must live one level below the workspace root"))?
         .to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TempRepo(PathBuf);
+
+    impl TempRepo {
+        fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "xtask-test-programs-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("tests")).unwrap();
+            Self(dir)
+        }
+
+        fn krate(&self, name: &str, manifest: Option<&str>) {
+            let dir = self.0.join("tests").join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            if let Some(manifest) = manifest {
+                std::fs::write(dir.join("Cargo.toml"), manifest).unwrap();
+            }
+        }
+    }
+
+    impl Drop for TempRepo {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn test_programs_finds_cdylib_libs_and_sorts_them() {
+        let repo = TempRepo::new();
+        repo.krate(
+            "x",
+            Some("[lib]\ncrate-type = [\"cdylib\", \"lib\"]\nname = \"x\"\n"),
+        );
+        repo.krate(
+            "a",
+            Some("[lib]\ncrate-type = [\"cdylib\"]\nname = \"a\"\n"),
+        );
+        repo.krate(
+            "rlib",
+            Some("[lib]\ncrate-type = [\"lib\"]\nname = \"r\"\n"),
+        );
+        repo.krate("nolib", Some("[package]\nname = \"n\"\n"));
+        repo.krate("noname", Some("[lib]\ncrate-type = [\"cdylib\"]\n"));
+        repo.krate("nomanifest", None);
+
+        let found = test_programs(&repo.0).unwrap();
+        let expected = vec![
+            ("tests/a".to_string(), "a".to_string()),
+            ("tests/x".to_string(), "x".to_string()),
+        ];
+        assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn test_programs_finds_the_forwarder_and_the_rogue() {
+        let found = test_programs(&repo_root().unwrap()).unwrap();
+        let expected = vec![
+            ("tests/forwarder".to_string(), "poke_forwarder".to_string()),
+            ("tests/rogue".to_string(), "rogue_verifier".to_string()),
+        ];
+        assert_eq!(found, expected);
+    }
 }

@@ -121,10 +121,8 @@ impl Validator {
     }
 }
 
-/// Makes the other valid signature over the same digest from the same key:
-/// `(r, n - s, v')`, where `n` is the curve order and `v'` flips the parity.
-/// A verifier that does not bind `s` accepts both. Both recover to the same
-/// address.
+/// The other valid signature over the same digest: `(r, n - s, v')`. It
+/// recovers to the same address.
 pub fn malleate(sig: &Signature) -> Signature {
     use k256::elliptic_curve::PrimeField;
     let s = k256::Scalar::from_repr(sig.s.into()).unwrap();
@@ -227,12 +225,11 @@ pub fn poke_authority_pda(wat: &[u8; 32], payload: &[u8], proof_uri: &str) -> Pu
     consumer_interface::expected_poke_authority(&verifier::ID, &args)
 }
 
-fn program_data_address(program_id: &Pubkey) -> Pubkey {
+pub fn program_data_address(program_id: &Pubkey) -> Pubkey {
     Pubkey::find_program_address(&[program_id.as_ref()], &bpf_loader_upgradeable::ID).0
 }
 
-/// The trailing accounts of a poke with a router: the router program, then
-/// the router. It is empty when the consumer has no router.
+/// The trailing router accounts of a poke: the router program, then the router.
 fn router_metas(router: Option<Pubkey>) -> Vec<solana_sdk::instruction::AccountMeta> {
     match router {
         None => vec![],
@@ -249,14 +246,13 @@ fn router_metas(router: Option<Pubkey>) -> Vec<solana_sdk::instruction::AccountM
 //------------------------------------------------------------------------------
 // Environment
 
-/// A handle to a consumer. A test needs it to poke and to read.
 pub struct Consumer {
     pub name: String,
     pub wat: [u8; 32],
     pub creator: Pubkey,
     pub nonce: u64,
     pub address: Pubkey,
-    /// Bound at `create`. Every consumer has one.
+    /// Bound at `create`.
     pub router: Pubkey,
 }
 
@@ -266,36 +262,30 @@ pub struct Env {
     pub payer: Keypair,
     pub verifier_owner: Keypair,
     pub factory_owner: Keypair,
-    /// A funded key with no role. Each authority test calls with it.
+    /// A funded key with no role.
     pub outsider: Keypair,
     pub validators: Vec<Validator>,
     /// The age source for pokes. It only moves forward.
     age: u64,
-    /// The salt source for mints. It only moves forward.
+    /// The nonce source for mints.
     nonce: u64,
 }
 
-/// Reads a program from `target/deploy`. These are the same SBPF v3 files
-/// that go on chain. LiteSVM 0.13 loads v3. Thus the tests run the bytecode a
-/// validator runs, and there is no second set of files.
+/// Reads a program from `target/deploy`, the same SBPF v3 file that goes on chain.
 fn so_bytes(name: &str) -> Vec<u8> {
     let path = format!("{}/../target/deploy/{name}.so", env!("CARGO_MANIFEST_DIR"));
     std::fs::read(&path)
         .unwrap_or_else(|e| panic!("missing {path} ({e}) — run `cargo xtask build` first"))
 }
 
-/// Puts `so` at `program_id` as a loader-v3 program. `authority` is its
-/// upgrade authority. LiteSVM reads the ELF from the ProgramData account, as
-/// the real loader does. Thus the upgrade-authority constraints see true
-/// state.
+/// Installs `so` at `program_id` as a loader-v3 program with `authority` as
+/// its upgrade authority, so the upgrade-authority constraints see real state.
 fn install_upgradeable(svm: &mut LiteSVM, program_id: Pubkey, so: &[u8], authority: Pubkey) {
-    // ProgramData comes first. A write to the program account starts the ELF
-    // load, which follows `programdata_address`.
+    // ProgramData first: writing the program account triggers the ELF load.
     let programdata_address = program_data_address(&program_id);
     let mut data = bincode::serialize(&UpgradeableLoaderState::ProgramData {
         slot: 0,
-        // Anchor's `Pubkey` is `solana-address`. The loader interface uses
-        // `solana-pubkey` 2.x. The 32 bytes are the same, the type is not.
+        // Anchor's `Pubkey` and the loader's are different types with the same bytes.
         upgrade_authority_address: Some(authority.to_bytes().into()),
     })
     .unwrap();
@@ -337,8 +327,7 @@ impl Default for Env {
 }
 
 impl Env {
-    /// A new SVM. It holds the three programs, and each actor has funds. No
-    /// program is started.
+    /// The three programs installed and each actor funded. Nothing initialized.
     pub fn new() -> Self {
         let mut svm = LiteSVM::new();
         let payer = Keypair::new();
@@ -368,18 +357,23 @@ impl Env {
         env
     }
 
-    /// Installs a test-only program from `target/deploy` at a fresh address,
-    /// and returns the address.
+    /// Installs a test-only program from `target/deploy` at a fresh address.
     pub fn install_program(&mut self, name: &str) -> Pubkey {
         let id = Pubkey::new_unique();
         install_upgradeable(&mut self.svm, id, &so_bytes(name), self.payer.pubkey());
         id
     }
 
-    /// Installs a program again at its own id, under another upgrade
-    /// authority. For the tests of what an authority mismatch refuses.
+    /// Reinstalls a program at its own id under another upgrade authority.
     pub fn reinstall_program(&mut self, id: Pubkey, name: &str, authority: Pubkey) {
         install_upgradeable(&mut self.svm, id, &so_bytes(name), authority);
+    }
+
+    /// Rewrites the owner of an existing account.
+    pub fn set_account_owner(&mut self, key: &Pubkey, owner: &Pubkey) {
+        let mut account = self.svm.get_account(key).expect("account missing");
+        account.owner = *owner;
+        self.svm.set_account(*key, account).unwrap();
     }
 
     /// `new()` + all three programs initialized + validators lifted.
@@ -387,8 +381,7 @@ impl Env {
         Self::bootstrapped_with(BAR, 2)
     }
 
-    /// `bootstrapped()` at a chosen `bar`, with `validator_count` validators
-    /// lifted. Each one holds a different slot, thus `lift` cannot collide.
+    /// `bootstrapped()` at a chosen `bar` with `validator_count` validators lifted.
     pub fn bootstrapped_with(bar: u8, validator_count: usize) -> Self {
         let mut env = Self::new();
         env.validators = gen_validators(validator_count);
@@ -425,8 +418,7 @@ impl Env {
         self.send_ixs(&[ix], signers)
     }
 
-    /// Sends `ix` with `payer` as the only signer. Use it for an instruction
-    /// with no signer account, to show that anyone can call it.
+    /// Sends `ix` with `payer` as the only signer.
     pub fn send_paid_by(&mut self, ix: Instruction, payer: &Keypair) -> TxResult {
         let tx = Transaction::new_signed_with_payer(
             &[ix],
@@ -464,7 +456,7 @@ impl Env {
         T::deserialize(&mut &self.account_data(key)[8..]).unwrap()
     }
 
-    //------------------------------------------------------------------------------
+    //--------------------------------------------------------------------------
     // Verifier Instructions
 
     pub fn init_verifier_ix(&self, owner: Pubkey, bar: u8, payer: Pubkey) -> Instruction {
@@ -549,8 +541,9 @@ impl Env {
         }
     }
 
-    //------------------------------------------------------------------------------
+    //--------------------------------------------------------------------------
     // Scratch Accumulation
+
     /// Opens a scratch owned by `opener` (the PDA is seeded by it).
     pub fn poke_open_as(&mut self, wat: [u8; 32], digest: [u8; 32], opener: &Keypair) -> TxResult {
         let ix = Instruction {
@@ -680,7 +673,7 @@ impl Env {
         self.poke_close_as(wat, &payer)
     }
 
-    //------------------------------------------------------------------------------
+    //--------------------------------------------------------------------------
     // Val Consumer Instructions
 
     pub fn init_val_factory_ix(&self, payer: Pubkey) -> Instruction {
@@ -707,8 +700,7 @@ impl Env {
         self.send(ix, &[])
     }
 
-    /// Mints a consumer in the creator's address space at `nonce`, bound to
-    /// `router`. The router must exist first.
+    /// Creates a consumer at `nonce` bound to `router`, which must exist.
     pub fn create_consumer_as(
         &mut self,
         creator: &Keypair,
@@ -738,7 +730,7 @@ impl Env {
     }
 
     /// A whole oracle as the payer: a router, a consumer bound to it, and the
-    /// router pointed back. This is the only way to get a working oracle.
+    /// router pointed at it.
     pub fn create_consumer(&mut self, name: &str) -> Consumer {
         let payer = self.payer.insecure_clone();
         self.create_consumer_for(&payer, name)
@@ -775,8 +767,6 @@ impl Env {
         }
     }
 
-    /// A new salt. A nonce belongs to one creator. Thus a counter here keeps
-    /// each mint apart.
     fn next_nonce(&mut self) -> u64 {
         self.nonce += 1;
         self.nonce
@@ -786,13 +776,12 @@ impl Env {
         self.fetch(&consumer.address)
     }
 
-    /// Drives `verifier.poke` with a signed message. Every consumer is bound
-    /// to a router, thus the poke always carries it.
+    /// A full poke of `consumer`, carrying its router.
     pub fn poke(&mut self, consumer: &Consumer, age: u64, val: u128) -> TxResult {
         self.poke_with_router(consumer, age, val, consumer.router)
     }
 
-    /// `poke` that also tells `router` to pull.
+    /// `poke` with a chosen `router`.
     pub fn poke_with_router(
         &mut self,
         consumer: &Consumer,
@@ -809,9 +798,7 @@ impl Env {
         )
     }
 
-    /// Pokes in one transaction. It puts open, accumulate and finalize in
-    /// three instructions. A small `bar` of about 11 signatures works this
-    /// way on chain. A larger `bar` needs more than one transaction.
+    /// Open, accumulate and finalize in one transaction.
     pub fn poke_with(&mut self, consumer: &Consumer, args: PokeArgs) -> TxResult {
         let wat = args.wat.unwrap_or(consumer.wat);
         let payload = args
@@ -819,8 +806,7 @@ impl Env {
             .unwrap_or_else(|| encode_poke_data(args.age, args.val));
         let proof_uri = args.proof_uri.unwrap_or_else(|| "ipfs://proof".to_string());
         let signed_digest = digest_of(&wat, &payload, &proof_uri);
-        // Sign with the bar of the moment, not the bootstrap constant. A test
-        // that raises the bar gets a poke that still lands.
+        // Sign with the current bar, so a test that raises it still lands.
         let sigs = args.sigs.unwrap_or_else(|| {
             let bar = (self.verifier_cfg().bar as usize).min(self.validators.len());
             self.validators[..bar]
@@ -861,9 +847,6 @@ impl Env {
             config: verifier_config(),
             scratch,
             payer,
-            // The authority follows the finalize arguments, as the verifier
-            // derives it. A test that substitutes the payload fails earlier,
-            // at the scratch digest.
             poke_authority: poke_authority_pda(&wat, &payload, &proof_uri),
             consumer_program: uscribe_single_val_consumer::ID,
             consumer: args.consumer.unwrap_or(consumer.address),
@@ -900,7 +883,7 @@ impl Env {
         }
     }
 
-    //------------------------------------------------------------------------------
+    //--------------------------------------------------------------------------
     // Router Instructions
 
     pub fn init_router_factory_ix(&self, owner: Pubkey, payer: Pubkey) -> Instruction {
@@ -944,7 +927,7 @@ impl Env {
         self.send(ix, &[&c])
     }
 
-    /// Mints an unpointed router, paid by the payer. `set_consumer` points it.
+    /// An unpointed router, paid by the payer. `init_consumer` points it.
     pub fn create_router(&mut self, name: &str) -> Pubkey {
         let payer = self.payer.insecure_clone();
         self.create_router_for(&payer, name)
@@ -975,8 +958,7 @@ impl Env {
         }
     }
 
-    /// The first pointing of a fresh router. Permissionless: the router's
-    /// creator signs, not the factory owner.
+    /// The first pointing of a fresh router. The creator signs, not the owner.
     pub fn init_consumer_as(
         &mut self,
         creator: &Keypair,
@@ -1035,8 +1017,7 @@ impl Env {
         }
     }
 
-    /// A `pull` built by hand, to test the router on its own. The usual path
-    /// is a CPI from the consumer during a poke.
+    /// A `pull` by hand. The usual path is a CPI from the consumer during a poke.
     pub fn pull_ix(&self, router: Pubkey, consumer: Pubkey) -> Instruction {
         Instruction {
             program_id: uscribe_single_val_router::ID,
@@ -1074,13 +1055,11 @@ pub struct PokeArgs {
     pub proof_uri: Option<String>,
     pub sigs: Option<Vec<Signature>>,
     pub consumer: Option<Pubkey>,
-    /// The router the poke carries. `None` means the consumer's own, which
-    /// is what a real poke does: every consumer is bound to one.
+    /// The router the poke carries. `None` means the consumer's own.
     pub router: Option<Pubkey>,
     /// Sends no router accounts at all, to drive the `RouterMissing` path.
     pub omit_router: bool,
-    /// Replaces the trailing router accounts with these, for the paths where
-    /// the poker names the wrong program or too few accounts.
+    /// Replaces the trailing router accounts.
     pub extra_accounts: Option<Vec<solana_sdk::instruction::AccountMeta>>,
 }
 
@@ -1096,16 +1075,14 @@ impl PokeArgs {
 
 //------------------------------------------------------------------------------
 // Assertions & Event Parsing
-/// Demands the transaction failed with `code`: an Anchor error name
-/// (`"StaleMessage"`, `"ConstraintOwner"`) or any distinctive log substring
-/// (`"already in use"`).
+
+/// The transaction failed with `code`: an Anchor error name or a log substring.
 #[track_caller]
 pub fn assert_err(res: TxResult, code: &str) {
     assert_err_any(res, &[code])
 }
 
-/// `assert_err` for a call that can fail in more than one correct way. Each
-/// listed code must be correct. Give the reason at the call site.
+/// `assert_err` with more than one acceptable code.
 #[track_caller]
 pub fn assert_err_any(res: TxResult, codes: &[&str]) {
     match res {

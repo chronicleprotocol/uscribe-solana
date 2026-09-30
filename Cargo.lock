@@ -7377,6 +7377,7 @@ version = "0.1.0"
 dependencies = [
  "anchor-lang",
  "solana-program",
+ "uscribe-single-val-consumer",
 ]
 
 [[package]]
@@ -7404,6 +7405,7 @@ dependencies = [
  "anchor-lang",
  "bytemuck",
  "consumer-interface",
+ "k256",
  "proptest",
  "solana-program",
 ]
@@ -7879,6 +7881,7 @@ dependencies = [
  "solana-client",
  "solana-commitment-config",
  "solana-compute-budget-interface",
+ "solana-packet 3.0.0",
  "solana-program",
  "solana-sdk",
  "solana-sdk-ids",

@@ -25,9 +25,8 @@ const AGE_PAD_END: usize = 26;
 const AGE_END: usize = 32;
 const VAL_PAD_END: usize = 48;
 
-/// Tells the router to pull. The router copies from this consumer only if it
-/// points to it. If not, the call is a no-op. Thus a poke lands whether or
-/// not the router points back.
+/// Tells the router to pull. NO-OP on the router's side if it doesn't point
+/// at this consumer.
 fn cpi_pull<'info>(
     router_program: &AccountInfo<'info>,
     router: &AccountInfo<'info>,
@@ -178,11 +177,12 @@ pub mod uscribe_single_val_consumer {
 
         let consumer = &mut ctx.accounts.consumer;
 
-        // The wat must agree. The age must move forward.
+        // The wat must agree.
         require!(consumer.wat == wat, ConsumerError::WrongWat);
+        // The age must increase.
         require!(age > consumer.age, ConsumerError::StaleMessage);
 
-        // Keep the new value and age.
+        // Store the new val and age.
         consumer.age = age;
         consumer.val = val;
         consumer.proof_uri = proof_uri.clone();
@@ -206,11 +206,9 @@ pub mod uscribe_single_val_consumer {
         );
         require_keys_eq!(router.key(), bound_router, ConsumerError::WrongRouter);
 
-        // Anchor writes an `Account` back only after the handler ends. The
-        // router reads this account during the CPI. Thus the data must go to
-        // the account first. Anchor calls this again after the handler ends.
-        // There is no way to tell it not to, and the second write costs
-        // little.
+        // Anchor writes the account back only after the handler, but the
+        // router reads it during the CPI. So write it now. Anchor writes it
+        // again after, which is harmless.
         ctx.accounts.consumer.exit(&crate::ID)?;
         cpi_pull(
             given_program,
@@ -274,7 +272,7 @@ impl Factory {
     pub const SEED: &'static [u8] = b"factory";
 }
 
-/// A consumer. The PDA is at `["consumer", creator, nonce]`.
+/// A consumer at `["consumer", creator, nonce]`.
 ///
 /// The first three fields are the val/age ABI. Each val/age account starts
 /// with `wat ++ val ++ age` after the discriminator. Thus a reader parses
@@ -309,7 +307,7 @@ pub struct Consumer {
     #[max_len(MAX_LEN_NAME)]
     pub name: String,
     /// The proof URI of the latest poke, for example `ipfs://…`. It is part
-    /// of the message the validators signed. Thus the value has a proof.
+    /// of the message the validators signed.
     #[max_len(MAX_LEN_PROOF_URI)]
     pub proof_uri: String,
 }
@@ -391,9 +389,8 @@ pub struct Create<'info> {
     /// Must sign: without this anyone could mint into another key's address
     /// space.
     pub creator: Signer<'info>,
-    /// The router this consumer tells to pull, bound for life. The caller
-    /// does not choose the router program: the factory did.
-    /// CHECK: the `owner` constraint proves it belongs to that program.
+    /// The router this consumer tells to pull, bound for life.
+    /// CHECK: `owner` pins it to the factory's router program.
     #[account(owner = factory.router_program)]
     pub router: UncheckedAccount<'info>,
     /// Pays the rent. It does not have to be the creator.
@@ -406,9 +403,7 @@ pub struct Create<'info> {
 /// 0 is the poke authority, which signs, and 1 is the consumer.
 #[derive(Accounts)]
 pub struct Poke<'info> {
-    /// The verifier's poke authority: the PDA `["poke", poke_digest(args)]`
-    /// of `consumer.verifier_program`. It must sign. The handler derives and
-    /// compares it.
+    /// The verifier's poke authority. The handler derives and compares it.
     pub poke_authority: Signer<'info>,
     /// The seeds prove this is a consumer the factory made.
     #[account(

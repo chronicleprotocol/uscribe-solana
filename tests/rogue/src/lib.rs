@@ -1,20 +1,8 @@
-//! # Rogue verifier
+//! A test-only verifier the consumer does not trust. It derives the poke
+//! authority `["poke", digest]` under its own id and signs a poke with the
+//! arguments unchanged: right digest, wrong program, so the consumer refuses.
 //!
-//! A test-only program. It plays a verifier the consumer does not trust.
-//!
-//! The poke authority is the PDA `["poke", poke_digest(args)]` of the
-//! verifier program. A consumer derives it under the verifier program it was
-//! bound to. This program derives the same seeds under its own id, signs a
-//! poke with that PDA, and passes the arguments on unchanged. The digest is
-//! right, the program is wrong, thus the consumer must refuse. The forwarder
-//! shows the digest binds; this shows the program id binds.
-//!
-//! Accounts:
-//!   0: authority           - this program's poke authority for the data.
-//!   1: consumer (writable) - the consumer to poke.
-//!   2: consumer program    - the program to poke.
-//!   3..: extra             - passed on to the consumer.
-//!
+//! Accounts: 0 authority, 1 consumer, 2 consumer program, 3.. extra.
 //! Data: the consumer's `poke` instruction data, discriminator included.
 
 use solana_program::account_info::AccountInfo;

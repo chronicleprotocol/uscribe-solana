@@ -23,5 +23,8 @@ custom-panic = []
 anchor-lang = "1.1.2"
 solana-program = "3"
 
+[dev-dependencies]
+uscribe-single-val-consumer = { path = "../consumer", features = ["no-entrypoint"] }
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }

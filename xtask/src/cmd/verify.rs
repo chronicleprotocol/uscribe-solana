@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::str::FromStr;
 
-use super::ok;
+use super::{ok, ok_line};
 use crate::dev;
 use crate::rpc::{program_data_address, Rpc};
 
@@ -52,8 +52,7 @@ pub struct Program {
     pub id: String,
 }
 
-/// A program somebody else wrote, which this system depends on. Its image
-/// clones the source at `rev`, thus this repository holds none of it.
+/// A third-party program. Its image clones the source at `rev`.
 pub struct External {
     pub name: String,
     pub rev: String,
@@ -129,21 +128,66 @@ fn hash_elf(bytes: &[u8]) -> String {
     format!("{:x}", h.finalize())
 }
 
-/// The hash of the program deployed at `id`. The loader keeps the ELF in the
-/// ProgramData account after a 45-byte header, padded with zeroes to the
-/// account size. The padding falls to [`hash_elf`].
-fn deployed_hash(rpc: &Rpc, id: &str) -> Result<String> {
+/// The ELF in a ProgramData account: after the 45-byte header, padded with
+/// zeroes to the account size.
+fn programdata_elf(data: &[u8]) -> Result<&[u8]> {
     const HEADER: usize = 45;
-    let program = Pubkey::from_str(id)?;
-    let data = rpc.account_data(&program_data_address(&program))?;
     if data.len() <= HEADER {
-        bail!("the ProgramData account of {id} holds no program");
+        bail!("the ProgramData account holds no program");
     }
-    Ok(hash_elf(&data[HEADER..]))
+    Ok(&data[HEADER..])
 }
 
-/// The caller's user and group. A container runs as root, thus it must give
-/// what it writes back.
+/// The hash of the program deployed at `id`.
+fn deployed_hash(rpc: &Rpc, id: &str) -> Result<String> {
+    let program = Pubkey::from_str(id)?;
+    let data = rpc.account_data(&program_data_address(&program))?;
+    let elf = programdata_elf(&data)
+        .map_err(|_| anyhow::anyhow!("the ProgramData account of {id} holds no program"))?;
+    Ok(hash_elf(elf))
+}
+
+/// Judges one program: the number of failed checks, and the lines to print.
+fn judge(
+    built: &str,
+    second: Option<&str>,
+    deployed: Option<&Result<String>>,
+) -> (usize, Vec<String>) {
+    let mut failures = 0;
+    let mut lines = vec![format!("  built     {built}")];
+    match second {
+        Some(second) if second == built => {
+            lines.push(ok_line("the second build gave the same bytes"))
+        }
+        Some(second) => {
+            lines.push(format!("  ✗ the second build gave {second}"));
+            failures += 1;
+        }
+        None => {}
+    }
+    match deployed {
+        Some(Ok(deployed)) if deployed == built => {
+            lines.push(ok_line("it matches the program on the cluster"))
+        }
+        Some(Ok(deployed)) => {
+            lines.push(format!("  ✗ the cluster holds {deployed}"));
+            failures += 1;
+        }
+        Some(Err(e)) => {
+            lines.push(format!("  ✗ the deployed program could not be read: {e}"));
+            failures += 1;
+        }
+        None => {}
+    }
+    (failures, lines)
+}
+
+/// One `--hashes-out` line.
+fn hash_line(name: &str, id: &str, hash: &str) -> String {
+    format!("{name} {id} {hash}")
+}
+
+/// The caller's uid and gid, to chown what the root container writes.
 fn uid() -> u32 {
     unsafe { libc_getuid() }
 }
@@ -189,9 +233,7 @@ fn build_programs(repo: &Path, m: &Manifest) -> Result<()> {
 
     for p in &m.programs {
         dev::step(&format!("building {} in the image", p.name));
-        // The build writes to `target/verify`, not `target/deploy`. Thus it
-        // leaves the artifacts of `cargo xtask build` alone, and the two
-        // toolchains do not share a cargo cache.
+        // `target/verify`, so the two toolchains share no cache with `cargo xtask build`.
         let script = format!(
             "cd /build/{} && CARGO_TARGET_DIR=/build/target/verify/cargo \
              cargo build-sbf --arch {} --sbf-out-dir /build/target/verify/deploy -- --locked \
@@ -328,8 +370,7 @@ pub fn run(repo: &Path, args: Args) -> Result<()> {
         };
         let rpc = args.against.as_deref().map(Rpc::new);
 
-        // The id in the manifest must be the id the code declares. A rename
-        // or a new keypair can move one and not the other.
+        // The manifest id must match what the code declares.
         let declared = super::Programs::declared();
         for (i, p) in m.programs.iter().enumerate() {
             println!("\n{} ({})", p.name, p.id);
@@ -347,31 +388,17 @@ pub fn run(repo: &Path, args: Args) -> Result<()> {
             }
 
             let built = &first[i];
-            println!("  built     {built}");
-            if let Some(second) = &second {
-                if &second[i] == built {
-                    ok("the second build gave the same bytes");
-                } else {
-                    println!("  ✗ the second build gave {}", second[i]);
-                    failures += 1;
-                }
+            let deployed = rpc.as_ref().map(|rpc| deployed_hash(rpc, &p.id));
+            let (failed, out) = judge(
+                built,
+                second.as_ref().map(|s| s[i].as_str()),
+                deployed.as_ref(),
+            );
+            failures += failed;
+            for line in out {
+                println!("{line}");
             }
-            if let Some(rpc) = &rpc {
-                match deployed_hash(rpc, &p.id) {
-                    Ok(deployed) if &deployed == built => {
-                        ok("it matches the program on the cluster")
-                    }
-                    Ok(deployed) => {
-                        println!("  ✗ the cluster holds {deployed}");
-                        failures += 1;
-                    }
-                    Err(e) => {
-                        println!("  ✗ the deployed program could not be read: {e}");
-                        failures += 1;
-                    }
-                }
-            }
-            lines.push(format!("{} {} {built}", p.name, p.id));
+            lines.push(hash_line(&p.name, &p.id, built));
         }
     }
 
@@ -397,4 +424,107 @@ pub fn run(repo: &Path, args: Args) -> Result<()> {
         (false, false) => "every program built. The hashes are above",
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sha256(bytes: &[u8]) -> String {
+        format!("{:x}", Sha256::digest(bytes))
+    }
+
+    #[test]
+    fn hash_elf_strips_trailing_zeros() {
+        assert_eq!(hash_elf(b"elf\0\0\0"), sha256(b"elf"));
+    }
+
+    #[test]
+    fn hash_elf_of_all_zeros_is_the_empty_hash() {
+        assert_eq!(hash_elf(&[0; 16]), sha256(b""));
+    }
+
+    #[test]
+    fn hash_elf_leaves_an_unpadded_elf_alone() {
+        assert_eq!(hash_elf(b"elf\x01"), sha256(b"elf\x01"));
+    }
+
+    #[test]
+    fn programdata_elf_skips_the_header() {
+        let mut data = vec![7u8; 45];
+        data.extend_from_slice(b"elf");
+        assert_eq!(programdata_elf(&data).unwrap(), b"elf");
+    }
+
+    #[test]
+    fn programdata_elf_fails_on_a_short_account() {
+        assert!(programdata_elf(&[0; 45]).is_err());
+        assert!(programdata_elf(&[]).is_err());
+    }
+
+    #[test]
+    fn judge_a_build_alone() {
+        let (failures, lines) = judge("aa", None, None);
+        assert_eq!(failures, 0);
+        assert_eq!(lines, ["  built     aa"]);
+    }
+
+    #[test]
+    fn judge_twice_matching() {
+        let (failures, lines) = judge("aa", Some("aa"), None);
+        assert_eq!(failures, 0);
+        assert_eq!(lines[1], ok_line("the second build gave the same bytes"));
+    }
+
+    #[test]
+    fn judge_twice_differing() {
+        let (failures, lines) = judge("aa", Some("bb"), None);
+        assert_eq!(failures, 1);
+        assert_eq!(lines[1], "  ✗ the second build gave bb");
+    }
+
+    #[test]
+    fn judge_against_matching() {
+        let (failures, lines) = judge("aa", None, Some(&Ok("aa".into())));
+        assert_eq!(failures, 0);
+        assert_eq!(lines[1], ok_line("it matches the program on the cluster"));
+    }
+
+    #[test]
+    fn judge_against_differing() {
+        let (failures, lines) = judge("aa", None, Some(&Ok("bb".into())));
+        assert_eq!(failures, 1);
+        assert_eq!(lines[1], "  ✗ the cluster holds bb");
+    }
+
+    #[test]
+    fn judge_against_unreadable() {
+        let err = Err(anyhow::anyhow!("no such account"));
+        let (failures, lines) = judge("aa", Some("bb"), Some(&err));
+        assert_eq!(failures, 2);
+        assert_eq!(
+            lines[2],
+            "  ✗ the deployed program could not be read: no such account"
+        );
+    }
+
+    #[test]
+    fn hash_line_is_name_id_hash() {
+        assert_eq!(hash_line("verifier", "GGSy", "aa"), "verifier GGSy aa");
+    }
+
+    #[test]
+    fn load_manifest_ids_match_the_declared_ids() {
+        let m = load_manifest(&dev::repo_root().unwrap()).unwrap();
+        let declared = super::super::Programs::declared();
+        let ids: Vec<String> = m.programs.iter().map(|p| p.id.clone()).collect();
+        assert_eq!(
+            ids,
+            [
+                declared.verifier.to_string(),
+                declared.consumer.to_string(),
+                declared.router.to_string()
+            ]
+        );
+    }
 }
