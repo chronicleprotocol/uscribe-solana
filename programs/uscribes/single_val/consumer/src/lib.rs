@@ -18,6 +18,9 @@ pub const MAX_LEN_NAME: usize = 128;
 /// The largest acceptable proof URI, in bytes.
 pub const MAX_LEN_PROOF_URI: usize = 256;
 
+/// How far ahead of the chain's clock a poke's `age` may be, in seconds.
+pub const MAX_AGE_AHEAD: u64 = 10 * 60;
+
 /// The poke payload: `abi.encode(PokeData { uint48 age, uint128 val })`, two
 /// 32-byte words with the padding on the left.
 const LEN_POKE_PAYLOAD: usize = 64;
@@ -50,9 +53,8 @@ fn cpi_pull<'info>(
 /// Decodes `abi.encode(PokeData { uint48 age, uint128 val })` into
 /// `(age, val)`.
 ///
-/// The payload is two 32-byte words with the padding on the left. The padding
-/// must be zero, as abi.decode needs.
-fn decode_poke_payload(payload: &[u8]) -> Result<(u64, u128)> {
+/// The payload is two 32-byte words with zero padding on the left.
+fn decode_poke_payload(payload: &[u8]) -> Result<(u128, u64)> {
     require!(payload.len() == LEN_POKE_PAYLOAD, ConsumerError::BadPayload);
 
     // Word 0: uint48 age.
@@ -71,7 +73,7 @@ fn decode_poke_payload(payload: &[u8]) -> Result<(u64, u128)> {
     );
     let val = u128::from_be_bytes(payload[VAL_PAD_END..].try_into().unwrap());
 
-    Ok((age, val))
+    Ok((val, age))
 }
 
 /// # single_val Consumer
@@ -162,7 +164,8 @@ pub mod uscribe_single_val_consumer {
     /// `payload` is uScribe's `abi.encode(PokeData { uint48 age, uint128 val })`.
     /// Val and age are stored as is, with val expected to be in
     /// [`Consumer::DECIMALS`] precision. Age is required to be strictly
-    /// monotonically increasing.
+    /// monotonically increasing, and at most [`MAX_AGE_AHEAD`] ahead of the
+    /// chain's clock.
     ///
     /// `args`: The `wat`, the `payload` and the `proof_uri`.
     pub fn poke<'info>(ctx: Context<'info, Poke<'info>>, args: PokeArgs) -> Result<()> {
@@ -191,21 +194,36 @@ pub mod uscribe_single_val_consumer {
         );
 
         // Decode poke payload.
-        let (age, val) = decode_poke_payload(&payload)?;
+        let (val, age) = decode_poke_payload(&payload)?;
 
         // Fail if age not strictly monotonically increasing.
         require!(age > consumer.age, ConsumerError::StaleMessage);
 
-        // Store poke data and emit event.
+        // Get current timestamp and slot number.
+        let clock = Clock::get()?;
+        let poke_age = clock.unix_timestamp.max(0) as u64;
+        let poke_slot = clock.slot;
+
+        // Fail if age too far ahead of the chain's clock.
+        require!(
+            age <= poke_age.saturating_add(MAX_AGE_AHEAD),
+            ConsumerError::FutureMessage
+        );
+
+        // Store poke data with current slot and chain's timestamp.
         consumer.age = age;
         consumer.val = val;
+        consumer.poke_age = poke_age;
+        consumer.poke_slot = clock.slot;
         consumer.proof_uri = proof_uri.clone();
         emit!(Poked {
             consumer: consumer.key(),
             wat,
             val,
             age,
-            proof_uri
+            poke_age,
+            poke_slot,
+            proof_uri,
         });
 
         // Get router from context.
@@ -253,16 +271,17 @@ pub mod uscribe_single_val_consumer {
         Ok(())
     }
 
-    // TODO: Why read_with_age but SDK only uses read?
-    /// Returns the latest `(val, age)`. It fails if the consumer holds no
+    /// Returns the consumer's latest data. It fails if the consumer holds no
     /// value.
-    pub fn read_with_age(ctx: Context<Read>) -> Result<()> {
-        let s = &ctx.accounts.consumer;
-        require!(s.age != 0, ConsumerError::NoValue);
+    pub fn read(ctx: Context<Read>) -> Result<()> {
+        let consumer = &ctx.accounts.consumer;
+        require!(consumer.age != 0, ConsumerError::NoValue);
         let mut buf = Vec::new();
-        ValueAge {
-            val: s.val,
-            age: s.age,
+        UScribeSingleValueData {
+            val: consumer.val,
+            age: consumer.age,
+            poke_age: consumer.poke_age,
+            poke_slot: consumer.poke_slot,
         }
         .serialize(&mut buf)?;
         set_return_data(&buf);
@@ -294,16 +313,31 @@ impl Factory {
 
 /// A consumer at `["consumer", creator, nonce]`.
 ///
-/// The first three fields are the val/age ABI. Each val/age account starts
-/// with `wat ++ val ++ age` after the discriminator. Thus a reader parses
-/// fixed offsets, and a change to the later fields does not break it. See
-/// `sdk/single_val`.
+/// The first five fields are the single_val ABI. Each such account starts with
+/// `wat ++ val ++ age ++ poke_age ++ poke_slot` after the discriminator. Thus a
+/// reader parses fixed offsets, and a change to the later fields does not
+/// break it. See `sdk/single_val`.
 #[account]
 #[derive(InitSpace)]
 pub struct Consumer {
     pub wat: [u8; 32],
     pub val: u128,
+    /// When the validators observed `val`. It is part of the message they
+    /// signed, so it comes from off chain.
     pub age: u64,
+    /// The chain's clock when the poke that wrote `val` landed. Zero until the
+    /// first poke.
+    ///
+    /// This is the field to measure staleness against: unlike `age`, no signer
+    /// chooses it.
+    pub poke_age: u64,
+    /// The slot the poke that wrote `val` landed in. Zero until the first
+    /// poke.
+    ///
+    /// A slot is a consensus counter, so it neither drifts nor can be moved by
+    /// a payload. Useful for ordering and monitoring; `poke_age` is the better
+    /// staleness measure, as slot durations vary.
+    pub poke_slot: u64,
 
     /// Copied from the factory: the verifier program this consumer is poked
     /// by.
@@ -338,11 +372,16 @@ impl Consumer {
     pub const DECIMALS: u8 = 18;
 }
 
-/// The return value of `read_with_age`.
+/// The return value of `read`.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
-pub struct ValueAge {
+pub struct UScribeSingleValueData {
     pub val: u128,
+    /// When the validators observed `val`.
     pub age: u64,
+    /// The chain's clock when the poke landed. Measure staleness against this.
+    pub poke_age: u64,
+    /// The slot the poke landed in.
+    pub poke_slot: u64,
 }
 
 //------------------------------------------------------------------------------
@@ -467,6 +506,8 @@ pub struct Poked {
     pub wat: [u8; 32],
     pub val: u128,
     pub age: u64,
+    pub poke_age: u64,
+    pub poke_slot: u64,
     pub proof_uri: String,
 }
 
@@ -496,4 +537,6 @@ pub enum ConsumerError {
     WrongRouter,
     #[msg("Consumer has a router. The call must carry it")]
     RouterMissing,
+    #[msg("Poke age is too far ahead of the chain's clock")]
+    FutureMessage,
 }

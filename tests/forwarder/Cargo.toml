@@ -3,6 +3,8 @@ name = "poke-forwarder"
 version = "0.1.0"
 description = "Test-only program: forwards a poke signer with a payload of its own"
 edition = "2021"
+license = "BUSL-1.1"
+repository = "https://github.com/chronicleprotocol/uscribe-solana"
 publish = false
 
 [lib]

@@ -1,12 +1,13 @@
 //! Val consumer Tests
 
+use anchor_lang::prelude::Clock;
 use anchor_lang::{AnchorDeserialize, InstructionData};
 use solana_sdk::instruction::{AccountMeta, Instruction};
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::{Keypair, Signer};
 use uscribe_tests::*;
 
-use uscribe_single_val_consumer::{Created, Poked, ValueAge};
+use uscribe_single_val_consumer::{Created, Poked, UScribeSingleValueData};
 use verifier::PokeFinalized;
 
 //----------------------------------------------------------------------------
@@ -312,30 +313,34 @@ fn poke_fails_if_the_payload_and_uri_are_resplit() {
 // Readers
 
 #[test]
-fn read_with_age() {
+fn read() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let (age, val) = (env.next_age(), 3210 * E18);
     env.poke(&consumer, age, val).unwrap();
+    let clock = env.svm.get_sysvar::<Clock>();
 
     let ix = env.read_ix(
         consumer.address,
-        uscribe_single_val_consumer::instruction::ReadWithAge {}.data(),
+        uscribe_single_val_consumer::instruction::Read {}.data(),
     );
     let meta = env.send(ix, &[]).unwrap();
     assert_eq!(meta.return_data.program_id, uscribe_single_val_consumer::ID);
-    let va = ValueAge::deserialize(&mut meta.return_data.data.as_slice()).unwrap();
-    assert_eq!(va.val, val);
-    assert_eq!(va.age, age);
+    let data = UScribeSingleValueData::deserialize(&mut meta.return_data.data.as_slice()).unwrap();
+    assert_eq!(data.val, val);
+    assert_eq!(data.age, age);
+    // The chain's own view of the poke, not the signers'.
+    assert_eq!(data.poke_age, clock.unix_timestamp as u64);
+    assert_eq!(data.poke_slot, clock.slot);
 }
 
 #[test]
-fn read_with_age_fails_if_there_is_no_value() {
+fn read_fails_if_there_is_no_value() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("FRESH/USD");
     let ix = env.read_ix(
         consumer.address,
-        uscribe_single_val_consumer::instruction::ReadWithAge {}.data(),
+        uscribe_single_val_consumer::instruction::Read {}.data(),
     );
     assert_err(env.send(ix, &[]), "NoValue");
 }

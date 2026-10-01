@@ -3,6 +3,8 @@ name = "xtask"
 version = "0.1.0"
 description = "Build, test and deploy uscribe-solana"
 edition = "2021"
+license = "BUSL-1.1"
+repository = "https://github.com/chronicleprotocol/uscribe-solana"
 publish = false
 
 [dependencies]
@@ -26,5 +28,4 @@ solana-sdk = "3"
 consumer-interface = { path = "../crates/consumer-interface" }
 verifier = { path = "../programs/verifier", features = ["no-entrypoint"] }
 uscribe-single-val-consumer = { path = "../programs/uscribes/single_val/consumer", features = ["no-entrypoint"] }
-uscribe_single_val_router = { path = "../programs/uscribes/single_val/router", features = ["no-entrypoint"] }
-uscribe-single-val-sdk = { path = "../sdk/single_val" }
+uscribe-single-val-router = { path = "../programs/uscribes/single_val/router", features = ["no-entrypoint"] }

@@ -8,10 +8,13 @@ declare_id!("4rwYTjb2pjZdGYrsHseCXhBLGHr7MyPRxi6pgyqefkqi");
 pub const MAX_LEN_NAME: usize = 128;
 
 /// The single_val ABI. A consumer account starts with the 8-byte discriminator,
-/// then `wat`, then `val`, then `age`. The router reads the last two.
+/// then `wat`, `val`, `age`, `poke_age` and `poke_slot`. The router reads
+/// everything but the `wat`.
 const VAL_OFFSET: usize = 40;
 const AGE_OFFSET: usize = 56;
-const PREFIX_END: usize = 64;
+const POKE_AGE_OFFSET: usize = 64;
+const POKE_SLOT_OFFSET: usize = 72;
+const PREFIX_END: usize = 80;
 
 /// # single_val Router
 ///
@@ -201,15 +204,17 @@ pub mod uscribe_single_val_router {
     //--------------------------------------------------------------------------
     // Read Interface
 
-    /// Returns `(val, age)` as return data, for a caller that prefers a CPI
-    /// to parsing the account.
-    pub fn read_with_age(ctx: Context<ReadWithAge>) -> Result<()> {
+    /// Returns the router's data as return data, for a caller that prefers a
+    /// CPI to parsing the account.
+    pub fn read(ctx: Context<Read>) -> Result<()> {
         let router = &ctx.accounts.router;
         require!(router.age != 0, RouterError::NoValue);
         let mut buf = Vec::new();
-        ValueAge {
+        UScribeSingleValueData {
             val: router.val,
             age: router.age,
+            poke_age: router.poke_age,
+            poke_slot: router.poke_slot,
         }
         .serialize(&mut buf)?;
         set_return_data(&buf);
@@ -217,9 +222,8 @@ pub mod uscribe_single_val_router {
     }
 }
 
-/// Pulls `consumer`'s `(val, age)` into `router`. The consumer program must
-/// own the account, and the account must be long enough to hold the single_val
-/// prefix.
+/// Pulls `consumer`'s value into `router`. The consumer program must own the
+/// account, and the account must be long enough to hold the single_val prefix.
 fn pull_from_consumer(router: &mut Account<Router>, consumer: &AccountInfo) -> Result<()> {
     require_keys_eq!(
         *consumer.owner,
@@ -231,18 +235,27 @@ fn pull_from_consumer(router: &mut Account<Router>, consumer: &AccountInfo) -> R
     require!(data.len() >= PREFIX_END, RouterError::NotSingleValConsumer);
 
     let val = u128::from_le_bytes(data[VAL_OFFSET..AGE_OFFSET].try_into().unwrap());
-    let age = u64::from_le_bytes(data[AGE_OFFSET..PREFIX_END].try_into().unwrap());
+    let age = u64::from_le_bytes(data[AGE_OFFSET..POKE_AGE_OFFSET].try_into().unwrap());
+    let poke_age = u64::from_le_bytes(data[POKE_AGE_OFFSET..POKE_SLOT_OFFSET].try_into().unwrap());
+    let poke_slot = u64::from_le_bytes(data[POKE_SLOT_OFFSET..PREFIX_END].try_into().unwrap());
     drop(data);
 
-    let updated = age != router.age || val != router.val;
+    let updated = age != router.age
+        || val != router.val
+        || poke_age != router.poke_age
+        || poke_slot != router.poke_slot;
     if updated {
         router.val = val;
         router.age = age;
+        router.poke_age = poke_age;
+        router.poke_slot = poke_slot;
         emit!(Pulled {
             wat: router.wat,
             router: router.key(),
             val,
             age,
+            poke_age,
+            poke_slot,
         });
     }
     Ok(())
@@ -275,6 +288,13 @@ pub struct Router {
     pub val: u128,
     /// The copied timestamp, signed by the validators. Zero means "no value".
     pub age: u64,
+    /// The copied chain clock of the consumer's poke. Zero means "no value".
+    ///
+    /// This is the field to measure staleness against: unlike `age`, no signer
+    /// chooses it. It is the consumer's poke time, not the time of the `pull`.
+    pub poke_age: u64,
+    /// The copied slot of the consumer's poke. Zero means "no value".
+    pub poke_slot: u64,
     /// The program that owns the active consumer. The default pubkey until
     /// `set_consumer` points this router.
     pub consumer_program: Pubkey,
@@ -299,11 +319,16 @@ impl Router {
     pub const DECIMALS: u8 = 18;
 }
 
-/// The return value of `read_with_age`.
+/// The return value of `read`.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
-pub struct ValueAge {
+pub struct UScribeSingleValueData {
     pub val: u128,
+    /// When the validators observed `val`.
     pub age: u64,
+    /// The chain's clock when the poke landed. Measure staleness against this.
+    pub poke_age: u64,
+    /// The slot the poke landed in.
+    pub poke_slot: u64,
 }
 
 //------------------------------------------------------------------------------
@@ -421,7 +446,7 @@ pub struct Pull<'info> {
 }
 
 #[derive(Accounts)]
-pub struct ReadWithAge<'info> {
+pub struct Read<'info> {
     #[account(
         seeds = [Router::SEED, router.creator.as_ref(), &router.nonce.to_le_bytes()],
         bump = router.bump
@@ -472,6 +497,8 @@ pub struct Pulled {
     pub router: Pubkey,
     pub val: u128,
     pub age: u64,
+    pub poke_age: u64,
+    pub poke_slot: u64,
 }
 
 #[error_code]
@@ -506,6 +533,8 @@ mod tests {
             wat: [7u8; 32],
             val: 3000u128 * 10u128.pow(18),
             age: 1_784_620_000,
+            poke_age: 1_784_620_007,
+            poke_slot: 123_456_789,
             verifier_program: Pubkey::new_unique(),
             verifier_config: Pubkey::new_unique(),
             router_program: crate::ID,
@@ -527,8 +556,16 @@ mod tests {
             consumer.val
         );
         assert_eq!(
-            u64::from_le_bytes(data[AGE_OFFSET..PREFIX_END].try_into().unwrap()),
+            u64::from_le_bytes(data[AGE_OFFSET..POKE_AGE_OFFSET].try_into().unwrap()),
             consumer.age
+        );
+        assert_eq!(
+            u64::from_le_bytes(data[POKE_AGE_OFFSET..POKE_SLOT_OFFSET].try_into().unwrap()),
+            consumer.poke_age
+        );
+        assert_eq!(
+            u64::from_le_bytes(data[POKE_SLOT_OFFSET..PREFIX_END].try_into().unwrap()),
+            consumer.poke_slot
         );
     }
 }

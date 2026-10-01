@@ -1,8 +1,11 @@
 [package]
 name = "uscribe-single-val-consumer"
 version = "0.1.0"
-description = "Chronicle Protocol's single_val uScribe consumer"
+description = "Chronicle Protocol's uScribe single_val consumer"
 edition = "2021"
+license = "BUSL-1.1"
+repository = "https://github.com/chronicleprotocol/uscribe-solana"
+publish = false
 
 [lib]
 crate-type = ["cdylib", "lib"]

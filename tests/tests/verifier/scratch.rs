@@ -369,6 +369,9 @@ fn poke_open_discards_the_signatures_from_before() {
     assert_eq!(scratch.wat, consumer.wat);
 
     let payload = encode_poke_data(2_000_000, 2 * E18);
+    // The consumer refuses an age far ahead of the clock, and this test signs
+    // for 2_000_000. Put the clock there.
+    env.set_now(2_000_000);
     assert_err(
         env.poke_finalize(&consumer, consumer.wat, payload.clone(), "ipfs://b".into()),
         "BarNotReached",

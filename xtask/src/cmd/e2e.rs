@@ -9,7 +9,6 @@ use solana_sdk::instruction::Instruction;
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::{Keypair, Signer};
 use solana_sdk_ids::system_program;
-use uscribe_single_val_sdk::parse;
 
 use super::{deploy, ok, Programs};
 use crate::chain;
@@ -279,11 +278,22 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
 
     // ══ 4. read ═════════════════════════════════════════════════════════════
     println!("\n[4] Reading the consumer…");
-    let router_data = rpc.account_data(&router)?;
-    let parsed = parse::router(&router_data, &programs.router)?;
+    // The router program must own the account, which is what the SDK checks
+    // before it reads a byte.
+    check!(
+        rpc.account_owner(&router)? == programs.router,
+        "the router program owns the router account"
+    );
+    // Deserialized against the program's own `Router`, so a layout change is a
+    // compile error here rather than a wrong byte.
+    let parsed: uscribe_single_val_router::Router = rpc.fetch(&router)?;
     check!(
         parsed.val == expected_val && parsed.age == age,
         "one-account read (the router alone) matches the poke"
+    );
+    check!(
+        parsed.poke_age != 0 && parsed.poke_slot != 0,
+        "the router carries the chain's view of the poke"
     );
     check!(
         parsed.consumer == consumer,

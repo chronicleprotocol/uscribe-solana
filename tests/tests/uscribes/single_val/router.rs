@@ -1,5 +1,6 @@
 //! Val Router Tests
 
+use anchor_lang::prelude::Clock;
 use anchor_lang::ToAccountMetas;
 use anchor_lang::{AnchorDeserialize, InstructionData};
 use solana_sdk::instruction::Instruction;
@@ -8,7 +9,7 @@ use solana_sdk::signature::{Keypair, Signer};
 use solana_sdk_ids::system_program;
 use uscribe_tests::*;
 
-use uscribe_single_val_router::{Pulled, ValueAge};
+use uscribe_single_val_router::{Pulled, UScribeSingleValueData};
 
 //----------------------------------------------------------------------------
 // create
@@ -543,7 +544,7 @@ fn set_consumer_to_an_unpoked_consumer_shows_no_value() {
 }
 
 //----------------------------------------------------------------------------
-// read_with_age
+// read
 
 #[test]
 fn read() {
@@ -552,14 +553,18 @@ fn read() {
     let router = consumer.router;
     let (age, val) = (env.next_age(), 42 * E18);
     env.poke_with_router(&consumer, age, val, router).unwrap();
+    let clock = env.svm.get_sysvar::<Clock>();
 
     // One account: the router.
     let ix = env.router_read_ix(router);
     let meta = env.send(ix, &[]).unwrap();
     assert_eq!(meta.return_data.program_id, uscribe_single_val_router::ID);
-    let va = ValueAge::deserialize(&mut meta.return_data.data.as_slice()).unwrap();
-    assert_eq!(va.val, val);
-    assert_eq!(va.age, age);
+    let data = UScribeSingleValueData::deserialize(&mut meta.return_data.data.as_slice()).unwrap();
+    assert_eq!(data.val, val);
+    assert_eq!(data.age, age);
+    // Mirrored from the consumer: the poke's time, not the pull's.
+    assert_eq!(data.poke_age, clock.unix_timestamp as u64);
+    assert_eq!(data.poke_slot, clock.slot);
 }
 
 #[test]

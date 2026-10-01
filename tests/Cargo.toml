@@ -3,6 +3,8 @@ name = "uscribe-tests"
 version = "0.1.0"
 description = "LiteSVM program test suite. `cargo xtask test` builds the programs and runs it."
 edition = "2021"
+license = "BUSL-1.1"
+repository = "https://github.com/chronicleprotocol/uscribe-solana"
 publish = false
 
 [lib]
@@ -23,7 +25,7 @@ solana-sdk = "3"
 
 verifier = { path = "../programs/verifier", features = ["no-entrypoint"] }
 uscribe-single-val-consumer = { path = "../programs/uscribes/single_val/consumer", features = ["no-entrypoint"] }
-uscribe_single_val_router = { path = "../programs/uscribes/single_val/router", features = ["no-entrypoint"] }
+uscribe-single-val-router = { path = "../programs/uscribes/single_val/router", features = ["no-entrypoint"] }
 consumer-interface = { path = "../crates/consumer-interface" }
 poke-forwarder = { path = "forwarder", features = ["no-entrypoint"] }
 rogue-verifier = { path = "rogue", features = ["no-entrypoint"] }

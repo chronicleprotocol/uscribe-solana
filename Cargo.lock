@@ -7335,6 +7335,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "uscribe-single-val-router"
+version = "0.1.0"
+dependencies = [
+ "anchor-lang",
+ "solana-program",
+ "uscribe-single-val-consumer",
+]
+
+[[package]]
 name = "uscribe-single-val-sdk"
 version = "0.1.0"
 dependencies = [
@@ -7344,7 +7353,7 @@ dependencies = [
  "solana-program-error",
  "solana-pubkey 3.0.0",
  "uscribe-single-val-consumer",
- "uscribe_single_val_router",
+ "uscribe-single-val-router",
 ]
 
 [[package]]
@@ -7367,17 +7376,8 @@ dependencies = [
  "solana-sdk",
  "solana-sdk-ids",
  "uscribe-single-val-consumer",
- "uscribe_single_val_router",
+ "uscribe-single-val-router",
  "verifier",
-]
-
-[[package]]
-name = "uscribe_single_val_router"
-version = "0.1.0"
-dependencies = [
- "anchor-lang",
- "solana-program",
- "uscribe-single-val-consumer",
 ]
 
 [[package]]
@@ -7887,8 +7887,7 @@ dependencies = [
  "solana-sdk-ids",
  "toml 0.8.23",
  "uscribe-single-val-consumer",
- "uscribe-single-val-sdk",
- "uscribe_single_val_router",
+ "uscribe-single-val-router",
  "verifier",
 ]
 

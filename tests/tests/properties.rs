@@ -24,6 +24,9 @@ proptest! {
     fn prop_poke_round_trips_any_value(age in 1u64..=0xffff_ffff_ffffu64, val: u128) {
         let mut env = Env::bootstrapped();
         let consumer = env.create_consumer("ETH/USD");
+        // The age may be no more than `MAX_AGE_AHEAD` past the clock, so put
+        // the clock where the validators signed.
+        env.set_now(age);
         env.poke_with(&consumer, PokeArgs::new(age, val)).unwrap();
 
         let store: uscribe_single_val_consumer::Consumer = env.fetch(&consumer.address);
@@ -38,14 +41,18 @@ proptest! {
     ) {
         let mut env = Env::bootstrapped();
         let consumer = env.create_consumer("ETH/USD");
+        env.set_now(first);
         env.poke_with(&consumer, PokeArgs::new(first, E18)).unwrap();
 
+        // Monotonicity is checked before the clock bound, so an older age is
+        // refused as stale whatever the clock says.
         let older = first.saturating_sub(delta);
         assert_err(env.poke_with(&consumer, PokeArgs::new(older, 2 * E18)), "StaleMessage");
         prop_assert_eq!(age_of(&env, &consumer), first);
 
         // Stay inside the uint48 the ABI encodes.
         let newer = first.saturating_add(1 + delta).min(0xffff_ffff_ffff);
+        env.set_now(newer);
         env.poke_with(&consumer, PokeArgs::new(newer, 3 * E18)).unwrap();
         prop_assert_eq!(age_of(&env, &consumer), newer);
     }

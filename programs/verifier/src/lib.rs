@@ -681,7 +681,6 @@ impl From<CryptoError> for VerifierError {
     }
 }
 
-/// Lets a `CryptoResult` be `?`-ed straight into an instruction handler.
 impl From<CryptoError> for Error {
     fn from(e: CryptoError) -> Self {
         VerifierError::from(e).into()
@@ -725,9 +724,7 @@ mod tests {
     }
 
     /// The zero address is rejected even if the corresponding slot somehow
-    /// holds the zero address. This is the defense-in-depth check for M-2.
-    /// A future change to `lift` that admits the zero address cannot open a
-    /// hole here.
+    /// holds the zero address. This is a defense-in-depth check.
     #[test]
     fn validator_id_of_rejects_zero_address_even_if_slot_matches() {
         let mut cfg = zero_cfg();

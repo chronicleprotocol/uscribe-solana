@@ -28,7 +28,7 @@
 //! constraints hold. It then gives EVM-style ECDSA signing and instruction
 //! builders.
 
-use anchor_lang::prelude::Pubkey;
+use anchor_lang::prelude::{Clock, Pubkey};
 use anchor_lang::{AnchorDeserialize, Discriminator, InstructionData, ToAccountMetas};
 use base64::Engine;
 use k256::ecdsa::{RecoveryId, SigningKey};
@@ -256,6 +256,12 @@ pub struct Consumer {
     pub router: Pubkey,
 }
 
+/// Where the harness starts both the chain's clock and its poke ages.
+pub const AGE_ORIGIN: u64 = 1_000_000;
+
+/// How far the harness moves the slot per second of warped time.
+const SLOTS_PER_SECOND: u64 = 2;
+
 pub struct Env {
     pub svm: LiteSVM,
     /// Fee payer and every program's upgrade authority.
@@ -343,6 +349,12 @@ impl Env {
             install_upgradeable(&mut svm, id, &so_bytes(name), payer.pubkey());
         }
 
+        // Start the clock where ages start. A poke's age is bounded against
+        // the clock, so the two must share an origin.
+        let mut clock = svm.get_sysvar::<Clock>();
+        clock.unix_timestamp = AGE_ORIGIN as i64;
+        svm.set_sysvar(&clock);
+
         let mut env = Self {
             svm,
             payer,
@@ -350,7 +362,7 @@ impl Env {
             factory_owner: Keypair::new(),
             outsider: Keypair::new(),
             validators: gen_validators(2),
-            age: 1_000_000,
+            age: AGE_ORIGIN,
             nonce: 0,
         };
         env.fund_actors();
@@ -408,9 +420,44 @@ impl Env {
         }
     }
 
+    /// Moves the chain's clock on and returns its new unix time, for use as a
+    /// poke's age.
+    ///
+    /// The consumer refuses an age more than `MAX_AGE_AHEAD` past the clock,
+    /// so the harness keeps the two in step: every poke is signed for the
+    /// moment it lands. Tests that want an out-of-window age call
+    /// [`Env::warp`] themselves and pass an age of their own.
     pub fn next_age(&mut self) -> u64 {
-        self.age += 10;
+        self.warp(10);
         self.age
+    }
+
+    /// Moves the chain's clock on by `secs`, and its slot with it.
+    pub fn warp(&mut self, secs: u64) {
+        let mut clock = self.svm.get_sysvar::<Clock>();
+        clock.unix_timestamp += secs as i64;
+        // Solana aims at a slot every 400ms. The exact rate does not matter
+        // here, only that slots move with time.
+        clock.slot += secs * SLOTS_PER_SECOND;
+        self.svm.set_sysvar(&clock);
+        self.age = clock.unix_timestamp as u64;
+    }
+
+    /// Sets the chain's clock to `unix`, moving the slot on by one.
+    ///
+    /// A poke's age is bounded against the clock, so a test that picks an age
+    /// of its own sets the clock to match.
+    pub fn set_now(&mut self, unix: u64) {
+        let mut clock = self.svm.get_sysvar::<Clock>();
+        clock.unix_timestamp = unix as i64;
+        clock.slot += 1;
+        self.svm.set_sysvar(&clock);
+        self.age = unix;
+    }
+
+    /// The chain's current unix time.
+    pub fn now(&self) -> u64 {
+        self.svm.get_sysvar::<Clock>().unix_timestamp as u64
     }
 
     /// Sends `ix` signed by `signers` (payer always pays and signs).
@@ -1011,9 +1058,8 @@ impl Env {
     pub fn router_read_ix(&self, router: Pubkey) -> Instruction {
         Instruction {
             program_id: uscribe_single_val_router::ID,
-            accounts: uscribe_single_val_router::accounts::ReadWithAge { router }
-                .to_account_metas(None),
-            data: uscribe_single_val_router::instruction::ReadWithAge {}.data(),
+            accounts: uscribe_single_val_router::accounts::Read { router }.to_account_metas(None),
+            data: uscribe_single_val_router::instruction::Read {}.data(),
         }
     }
 

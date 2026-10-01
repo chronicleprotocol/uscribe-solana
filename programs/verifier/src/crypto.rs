@@ -24,7 +24,7 @@ pub struct Signature {
     pub s: [u8; 32],
 }
 
-/// Makes the EVM address of a public key.
+/// Returns the EVM address of `pubkey`.
 fn pubkey_to_address(pubkey: &[u8; 64]) -> [u8; 20] {
     let hash = keccak::hash(pubkey).to_bytes();
     let mut addr = [0u8; 20];
@@ -176,7 +176,7 @@ mod tests {
         }
     }
 
-    /// Key 1 over `keccak("uscribe")` by RFC 6979; the address is key 1's.
+    /// Key 1 over `keccak("uscribe")` by RFC 6979. The address is key 1's.
     #[test]
     fn recover_evm_address_matches_a_known_vector() {
         let digest = keccak::hash(b"uscribe").to_bytes();
@@ -221,7 +221,6 @@ mod proptests {
     }
 
     proptest! {
-        /// The digest of the same inputs does not change.
         #[test]
         fn digest_is_deterministic(
             wat: [u8; 32],
@@ -231,7 +230,6 @@ mod proptests {
             prop_assert_eq!(digest(&wat, &payload, &uri), digest(&wat, &payload, &uri));
         }
 
-        /// A change to any input changes the digest.
         #[test]
         fn digest_binds_every_field(
             wat: [u8; 32],
@@ -254,8 +252,6 @@ mod proptests {
             prop_assert_ne!(base, digest(&wat, &longer, &uri));
         }
 
-        /// A move of the boundary between the payload and the URI changes
-        /// the digest.
         #[test]
         fn digest_binds_the_payload_uri_boundary(
             wat: [u8; 32],

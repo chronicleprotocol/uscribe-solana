@@ -65,6 +65,15 @@ impl Rpc {
             .data)
     }
 
+    /// The program that owns `key`, ie the only one that can write its bytes.
+    pub fn account_owner(&self, key: &Pubkey) -> Result<Pubkey> {
+        Ok(self
+            .client
+            .get_account(key)
+            .with_context(|| format!("fetching account {key}"))?
+            .owner)
+    }
+
     pub fn exists(&self, key: &Pubkey) -> bool {
         self.client.get_account(key).is_ok()
     }

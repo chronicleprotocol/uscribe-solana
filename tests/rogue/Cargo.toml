@@ -3,6 +3,8 @@ name = "rogue-verifier"
 version = "0.1.0"
 description = "Test-only program: signs a poke with its own poke signer"
 edition = "2021"
+license = "BUSL-1.1"
+repository = "https://github.com/chronicleprotocol/uscribe-solana"
 publish = false
 
 [lib]
