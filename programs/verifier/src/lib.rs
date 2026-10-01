@@ -48,6 +48,7 @@ pub mod verifier {
 
     /// Starts the config with an owner and a signature threshold.
     ///
+    /// Arguments:
     /// * `owner` - Controls the validator set and `bar`.
     /// * `bar` - The number of different validators a message needs.
     ///
@@ -89,6 +90,7 @@ pub mod verifier {
 
     /// Adds validators.
     ///
+    /// Arguments:
     /// * `validators` - The EVM addresses to add.
     ///
     /// Only callable by the owner.
@@ -121,6 +123,7 @@ pub mod verifier {
 
     /// Removes validators.
     ///
+    /// Arguments:
     /// * `ids` - The ids to remove.
     ///
     /// Only callable by the owner.
@@ -150,6 +153,7 @@ pub mod verifier {
 
     /// Sets `bar`.
     ///
+    /// Arguments:
     /// * `bar` - The number of different validators a message needs.
     ///
     /// Only callable by the owner.
@@ -196,6 +200,7 @@ pub mod verifier {
     /// signatures from before. The first call for a `(payer, wat)` pair makes
     /// the account.
     ///
+    /// Arguments:
     /// * `wat` - The consumer this scratch is for.
     /// * `digest` - The digest the signatures must sign.
     pub fn poke_open(ctx: Context<PokeOpen>, wat: [u8; 32], digest: [u8; 32]) -> Result<()> {
@@ -216,9 +221,13 @@ pub mod verifier {
     /// Checks each signature against the scratch digest and records its
     /// signer.
     ///
-    /// It fails on a stale scratch, a bad signature, a signer that is not a
-    /// validator, and a signer that already signed.
+    /// Fails if:
+    /// * The scratch is stale
+    /// * A signature is bad
+    /// * A signer is not a validator
+    /// * A signer already signed
     ///
+    /// Arguments:
     /// * `sigs` - The ECDSA signatures to check.
     ///
     /// Only callable by the key that opened the scratch.
@@ -246,8 +255,11 @@ pub mod verifier {
     /// Returns the scratch digest if the scratch holds `bar` different
     /// valid signatures under the current registry.
     ///
-    /// Read only. Anyone can call it. It fails on a stale scratch, and on a
-    /// scratch below `bar`.
+    /// Fails if:
+    /// * The scratch is stale
+    /// * The scratch holds fewer signers than `bar`
+    ///
+    /// Read only. Anyone can call it.
     pub fn poke_verify(ctx: Context<PokeVerify>) -> Result<()> {
         let cfg = ctx.accounts.config.load()?;
         let scratch = &ctx.accounts.scratch;
@@ -264,10 +276,13 @@ pub mod verifier {
     /// The scratch stays for the next poke of the same consumer by the same
     /// relay.
     ///
-    /// It fails on a stale scratch, on a digest that does not agree, on a
-    /// scratch below `bar`, and on a `poke_signer` account that is not
-    /// the PDA for the arguments.
+    /// Fails if:
+    /// * The scratch is stale
+    /// * The digest does not agree with the arguments
+    /// * The scratch holds fewer signers than `bar`
+    /// * `poke_signer` is not the PDA for the arguments
     ///
+    /// Arguments:
     /// * `wat` - The consumer id. It must agree with the consumer.
     /// * `payload` - The poke payload. The verifier does not read it.
     /// * `proof_uri` - The URI of the proof. The verifier does not read it.
@@ -368,8 +383,11 @@ impl VerifierConfig {
         self.registry_rev = self.registry_rev().saturating_add(1).to_le_bytes();
     }
 
-    /// Returns the registry id of an EVM address. It fails if the address is
-    /// zero, or if its slot holds a different address.
+    /// Returns the registry id of an EVM address.
+    ///
+    /// Fails if:
+    /// * The address is zero
+    /// * Its slot holds a different address
     pub fn validator_id_of(&self, addr: &[u8; 20]) -> Result<u8> {
         require!(*addr != [0u8; 20], VerifierError::RecoveredAddressIsZero);
         let id = addr[0];
@@ -411,7 +429,10 @@ impl PokeScratch {
         self.bloom.iter().map(|w| w.count_ones()).sum()
     }
 
-    /// Records that validator `id` signed. It fails on a repeat.
+    /// Records that validator `id` signed.
+    ///
+    /// Fails if:
+    /// * The validator already signed
     pub fn record(&mut self, id: u8) -> Result<()> {
         let (word, mask) = ((id >> 6) as usize, 1u64 << (id & 63));
         require!(

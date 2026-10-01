@@ -31,3 +31,6 @@ consumer-interface = { path = "../../../../crates/consumer-interface" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }
+
+[dev-dependencies]
+proptest = "1"

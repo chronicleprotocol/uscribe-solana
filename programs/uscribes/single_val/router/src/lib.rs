@@ -44,7 +44,8 @@ pub mod uscribe_single_val_router {
 
     /// Starts the factory.
     ///
-    /// It fails if the factory exists already.
+    /// Fails if:
+    /// * The factory exists already
     ///
     /// Only callable by the program upgrade authority.
     pub fn init_factory(ctx: Context<InitFactory>, owner: Pubkey) -> Result<()> {
@@ -87,9 +88,12 @@ pub mod uscribe_single_val_router {
     /// The router starts with no consumer, and `pull` does nothing until
     /// `init_router` sets one.
     ///
-    /// It fails on an empty name, on a name over [`MAX_LEN_NAME`] bytes, and
-    /// on a `(creator, nonce)` pair that has a router already.
+    /// Fails if:
+    /// * The name is empty
+    /// * The name runs over [`MAX_LEN_NAME`] bytes
+    /// * The `(creator, nonce)` pair has a router already
     ///
+    /// Arguments:
     /// * `name` - The router's name. 128 bytes at most.
     /// * `nonce` - The creator's salt.
     ///
@@ -124,9 +128,11 @@ pub mod uscribe_single_val_router {
 
     /// Sets a fresh router's consumer and pulls from it.
     ///
-    /// It fails if the router has a consumer already, if `consumer_program` is
-    /// not executable, if `consumer_program` does not own `consumer`, and on
-    /// anything `pull_from_consumer` refuses.
+    /// Fails if:
+    /// * The router has a consumer already
+    /// * `consumer_program` is not executable
+    /// * `consumer_program` does not own `consumer`
+    /// * `pull_from_consumer` refuses
     ///
     /// Only callable by the router's creator, and only once.
     pub fn init_router(ctx: Context<InitRouter>) -> Result<()> {
@@ -152,8 +158,10 @@ pub mod uscribe_single_val_router {
     ///
     /// It always pulls, but only a change of consumer raises an event.
     ///
-    /// It fails if `consumer_program` is not executable, if `consumer_program`
-    /// does not own `consumer`, and on anything `pull_from_consumer` refuses.
+    /// Fails if:
+    /// * `consumer_program` is not executable
+    /// * `consumer_program` does not own `consumer`
+    /// * `pull_from_consumer` refuses
     ///
     /// Only callable by the owner.
     pub fn set_consumer(ctx: Context<SetConsumer>) -> Result<()> {
@@ -186,8 +194,10 @@ pub mod uscribe_single_val_router {
     /// value and its timestamps at known offsets, so no CPI is necessary.
     ///
     /// It does nothing, rather than failing, while the router has no consumer
-    /// or the account given is not it. Beyond that it fails on anything
-    /// `pull_from_consumer` refuses.
+    /// or the account given is not it.
+    ///
+    /// Fails if:
+    /// * `pull_from_consumer` refuses
     ///
     /// An event occurs only when the data changes.
     ///
@@ -218,7 +228,8 @@ pub mod uscribe_single_val_router {
     /// Returns the router's data as return data, for a caller that prefers a
     /// CPI to parsing the account.
     ///
-    /// It fails while the router holds no value.
+    /// Fails if:
+    /// * The router holds no value
     pub fn read(ctx: Context<Read>) -> Result<()> {
         let router = &ctx.accounts.router;
         require!(router.age != 0, RouterError::NoValue);
@@ -237,8 +248,9 @@ pub mod uscribe_single_val_router {
 
 /// Pulls `consumer`'s value into `router`.
 ///
-/// It fails if `router.consumer_program` does not own the account, and if the
-/// account is too short for the single_val prefix.
+/// Fails if:
+/// * `router.consumer_program` does not own the account
+/// * The account is too short for the single_val prefix
 fn pull_from_consumer(router: &mut Account<Router>, consumer: &AccountInfo) -> Result<()> {
     require_keys_eq!(
         *consumer.owner,

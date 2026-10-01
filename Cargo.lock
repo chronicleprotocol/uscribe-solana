@@ -7330,6 +7330,7 @@ version = "0.1.0"
 dependencies = [
  "anchor-lang",
  "consumer-interface",
+ "proptest",
  "solana-program",
  "solana-sdk-ids",
 ]
