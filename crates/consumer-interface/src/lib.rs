@@ -14,10 +14,10 @@
 //! The seeds hold the arguments, thus the signer is not a standing role. It
 //! is one address per message, and signing as it is the verifier's signature
 //! over exactly those arguments.
-///
-/// ---
-///
-/// Chronicle Labs, Inc. · Security contact: <security@chroniclelabs.org>
+//!
+//! ---
+//!
+//! Chronicle Labs, Inc. · Security contact: <security@chroniclelabs.org>
 use anchor_lang::prelude::*;
 use solana_program::instruction::{AccountMeta, Instruction};
 use solana_program::keccak;
@@ -89,8 +89,6 @@ pub fn cpi_poke<'info>(
     let (actual_signer, bump) = args.find_signer_with_bump(verifier_program);
     require_keys_eq!(*poke_signer.key, actual_signer, PokeError::WrongPokeSigner);
 
-    let seeds: &[&[u8]] = &[POKE_SIGNER_SEED, &args.digest(), &[bump]];
-
     // Construct the ix call args.
     let mut data = POKE_DISCRIMINATOR.to_vec();
     args.serialize(&mut data)?;
@@ -118,12 +116,13 @@ pub fn cpi_poke<'info>(
     let program_id = *consumer_program.key;
     infos.push(consumer_program);
 
-    // Construct the ix and invoke it with the poke signer's seeds.
+    // Construct ix and send poke with signer's seeds.
     let ix = Instruction {
         program_id,
         accounts: metas,
         data,
     };
+    let seeds: &[&[u8]] = &[POKE_SIGNER_SEED, &args.digest(), &[bump]];
     invoke_signed(&ix, &infos, &[seeds]).map_err(Into::into)
 }
 
@@ -135,6 +134,11 @@ mod tests {
     #[test]
     fn poke_discriminator_matches_anchor_preimage() {
         assert_eq!(POKE_DISCRIMINATOR, hash(b"global:poke").to_bytes()[..8]);
+    }
+
+    #[test]
+    fn poke_signer_seed_is_pinned() {
+        assert_eq!(POKE_SIGNER_SEED, b"poke");
     }
 }
 
