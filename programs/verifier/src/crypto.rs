@@ -21,7 +21,7 @@ pub struct Signature {
     pub v: u8,
     /// The `r` component.
     pub r: [u8; 32],
-    /// The `s` component. A high value is permitted; see above.
+    /// The `s` component. A high value is permitted, as above.
     pub s: [u8; 32],
 }
 

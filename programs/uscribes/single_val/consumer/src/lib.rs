@@ -21,14 +21,13 @@ pub const MAX_LEN_PROOF_URI: usize = 256;
 /// How far ahead of the chain's clock a poke's `age` may be, in seconds.
 pub const MAX_AGE_AHEAD: u64 = 10 * 60;
 
-/// The poke payload: `abi.encode(PokeData { uint48 age, uint128 val })`, two
-/// 32-byte words with the padding on the left.
+// The poke payload, `abi.encode(PokeData { uint48 age, uint128 val })`.
 const LEN_POKE_PAYLOAD: usize = 64;
 const AGE_PAD_END: usize = 26;
 const AGE_END: usize = 32;
 const VAL_PAD_END: usize = 48;
 
-/// Tells the router to pull. NO-OP on the router's side if it doesn't point
+/// Instructs the router to pull. NO-OP on the router's side if it doesn't point
 /// at this consumer.
 fn cpi_pull<'info>(
     router_program: &AccountInfo<'info>,
@@ -51,13 +50,13 @@ fn cpi_pull<'info>(
 }
 
 /// Decodes `abi.encode(PokeData { uint48 age, uint128 val })` into
-/// `(age, val)`.
+/// `(val, age)`.
 ///
 /// The payload is two 32-byte words with zero padding on the left.
 fn decode_poke_payload(payload: &[u8]) -> Result<(u128, u64)> {
     require!(payload.len() == LEN_POKE_PAYLOAD, ConsumerError::BadPayload);
 
-    // Word 0: uint48 age.
+    // Word 0 is uint48 age.
     require!(
         payload[..AGE_PAD_END] == [0u8; AGE_PAD_END],
         ConsumerError::BadPayload
@@ -66,7 +65,7 @@ fn decode_poke_payload(payload: &[u8]) -> Result<(u128, u64)> {
     age_be[2..].copy_from_slice(&payload[AGE_PAD_END..AGE_END]);
     let age = u64::from_be_bytes(age_be);
 
-    // Word 1: uint128 val.
+    // Word 1 is uint128 val.
     require!(
         payload[AGE_END..VAL_PAD_END] == [0u8; VAL_PAD_END - AGE_END],
         ConsumerError::BadPayload
@@ -328,8 +327,8 @@ pub struct Consumer {
     /// The chain's clock when the poke that wrote `val` landed. Zero until the
     /// first poke.
     ///
-    /// This is the field to measure staleness against: unlike `age`, no signer
-    /// chooses it.
+    /// This is the field to measure staleness against, because no signer
+    /// chooses it, unlike `age`.
     pub poke_age: u64,
     /// The slot the poke that wrote `val` landed in. Zero until the first
     /// poke.

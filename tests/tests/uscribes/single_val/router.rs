@@ -80,30 +80,30 @@ fn create_fails_if_the_name_is_empty() {
 }
 
 //----------------------------------------------------------------------------
-// init_consumer
+// init_router
 
 #[test]
-fn init_consumer_points_a_fresh_router() {
+fn init_router_points_a_fresh_router() {
     let mut env = Env::bootstrapped();
     let payer = env.payer.insecure_clone();
     let router = env.create_router("ETH/USD");
     let consumer = env.create_consumer_on(&payer, "ETH/USD", router);
 
     let meta = env
-        .init_consumer_as(&payer, router, consumer.address)
+        .init_router_as(&payer, router, consumer.address)
         .unwrap();
 
     let r = env.router_of(&router);
     assert_eq!(r.consumer, consumer.address);
     assert_eq!(r.consumer_program, uscribe_single_val_consumer::ID);
 
-    let ev = event_of::<uscribe_single_val_router::ConsumerInitialized>(&meta);
+    let ev = event_of::<uscribe_single_val_router::RouterInitialized>(&meta);
     assert_eq!((ev.wat, ev.consumer), (r.wat, consumer.address));
     assert_eq!(ev.router, router, "the event names the router");
 }
 
 #[test]
-fn init_consumer_is_creator_gated() {
+fn init_router_is_creator_gated() {
     let mut env = Env::bootstrapped();
     let payer = env.payer.insecure_clone();
     let router = env.create_router("ETH/USD");
@@ -111,24 +111,24 @@ fn init_consumer_is_creator_gated() {
     let outsider = env.outsider.insecure_clone();
 
     assert_err(
-        env.init_consumer_as(&outsider, router, consumer.address),
+        env.init_router_as(&outsider, router, consumer.address),
         "NotCreator",
     );
     assert_eq!(env.router_of(&router).consumer, Pubkey::default());
 }
 
 #[test]
-fn init_consumer_is_one_shot() {
+fn init_router_is_one_shot() {
     let mut env = Env::bootstrapped();
     let payer = env.payer.insecure_clone();
     let router = env.create_router("ETH/USD");
     let a = env.create_consumer_on(&payer, "ETH/USD", router);
     let b = env.create_consumer_on(&payer, "ETH/USD-v2", router);
 
-    env.init_consumer_as(&payer, router, a.address).unwrap();
+    env.init_router_as(&payer, router, a.address).unwrap();
     assert_err(
-        env.init_consumer_as(&payer, router, b.address),
-        "AlreadyPointed",
+        env.init_router_as(&payer, router, b.address),
+        "AlreadyInitialized",
     );
     assert_eq!(env.router_of(&router).consumer, a.address);
 
@@ -139,33 +139,33 @@ fn init_consumer_is_one_shot() {
 }
 
 #[test]
-fn init_consumer_rejects_an_account_the_consumer_program_does_not_own() {
+fn init_router_rejects_an_account_the_consumer_program_does_not_own() {
     let mut env = Env::bootstrapped();
     let payer = env.payer.insecure_clone();
     let router = env.create_router("ETH/USD");
     let outsider_key = env.outsider.pubkey();
     assert_err(
-        env.init_consumer_as(&payer, router, outsider_key),
+        env.init_router_as(&payer, router, outsider_key),
         "ConstraintOwner",
     );
 }
 
 #[test]
-fn init_consumer_rejects_a_non_executable_consumer_program() {
+fn init_router_rejects_a_non_executable_consumer_program() {
     let mut env = Env::bootstrapped();
     let payer = env.payer.insecure_clone();
     let router = env.create_router("ETH/USD");
     let consumer = env.create_consumer_on(&payer, "ETH/USD", router);
     let ix = Instruction {
         program_id: uscribe_single_val_router::ID,
-        accounts: uscribe_single_val_router::accounts::InitConsumer {
+        accounts: uscribe_single_val_router::accounts::InitRouter {
             router,
             consumer_program: env.outsider.pubkey(),
             consumer: consumer.address,
             creator: payer.pubkey(),
         }
         .to_account_metas(None),
-        data: uscribe_single_val_router::instruction::InitConsumer {}.data(),
+        data: uscribe_single_val_router::instruction::InitRouter {}.data(),
     };
     assert_err(env.send(ix, &[&payer]), "ConstraintExecutable");
     assert_eq!(env.router_of(&router).consumer, Pubkey::default());
@@ -646,10 +646,10 @@ fn set_owner_emits_owner_updated() {
 }
 
 //----------------------------------------------------------------------------
-// init_consumer mirrors
+// init_router mirrors
 
 #[test]
-fn init_consumer_mirrors_a_poked_consumer() {
+fn init_router_mirrors_a_poked_consumer() {
     let mut env = Env::bootstrapped();
     let payer = env.payer.insecure_clone();
     let router = env.create_router("ETH/USD");
@@ -659,7 +659,7 @@ fn init_consumer_mirrors_a_poked_consumer() {
     assert_eq!(env.router_of(&router).age, 0, "not pointed yet");
 
     let meta = env
-        .init_consumer_as(&payer, router, consumer.address)
+        .init_router_as(&payer, router, consumer.address)
         .unwrap();
     let r = env.router_of(&router);
     assert_eq!((r.val, r.age), (val, age));
@@ -670,20 +670,20 @@ fn init_consumer_mirrors_a_poked_consumer() {
 
 /// The router factory is 41 bytes, too short for the val/age prefix.
 #[test]
-fn init_consumer_rejects_an_account_without_the_prefix() {
+fn init_router_rejects_an_account_without_the_prefix() {
     let mut env = Env::bootstrapped();
     let payer = env.payer.insecure_clone();
     let router = env.create_router("ETH/USD");
     let ix = Instruction {
         program_id: uscribe_single_val_router::ID,
-        accounts: uscribe_single_val_router::accounts::InitConsumer {
+        accounts: uscribe_single_val_router::accounts::InitRouter {
             router,
             consumer_program: uscribe_single_val_router::ID,
             consumer: router_factory(),
             creator: payer.pubkey(),
         }
         .to_account_metas(None),
-        data: uscribe_single_val_router::instruction::InitConsumer {}.data(),
+        data: uscribe_single_val_router::instruction::InitRouter {}.data(),
     };
     assert_err(env.send(ix, &[&payer]), "NotSingleValConsumer");
     assert_eq!(

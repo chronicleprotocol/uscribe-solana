@@ -209,14 +209,14 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     // The first pointing is the creator's, and needs no role.
     let init_ix = |creator: &Keypair| Instruction {
         program_id: programs.router,
-        accounts: uscribe_single_val_router::accounts::InitConsumer {
+        accounts: uscribe_single_val_router::accounts::InitRouter {
             router,
             consumer_program: programs.consumer,
             consumer,
             creator: creator.pubkey(),
         }
         .to_account_metas(None),
-        data: uscribe_single_val_router::instruction::InitConsumer {}.data(),
+        data: uscribe_single_val_router::instruction::InitRouter {}.data(),
     };
     check!(
         rpc.send(&[init_ix(&owner)], &owner, &[]).is_err(),

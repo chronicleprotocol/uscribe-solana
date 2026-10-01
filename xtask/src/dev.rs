@@ -226,7 +226,7 @@ pub fn e2e(
         .args(["--faucet-port", &faucet_port.to_string()])
         .args(["--gossip-port", &gossip_port.to_string()])
         .args(["--upgradeable-program", &programs.verifier.to_string()])
-        .arg(repo.join("target/deploy/verifier.so"))
+        .arg(repo.join("target/deploy/uscribe_verifier.so"))
         .arg(&authority)
         .args(["--upgradeable-program", &programs.consumer.to_string()])
         .arg(repo.join("target/deploy/uscribe_single_val_consumer.so"))

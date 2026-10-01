@@ -1,3 +1,7 @@
+//! The router for Chronicle uScribe single_val oracles.
+//!
+//! See [`uscribe_single_val_router`] for the program itself.
+
 use anchor_lang::prelude::*;
 use solana_program::keccak;
 use solana_program::program::set_return_data;
@@ -16,17 +20,17 @@ const PREFIX_END: usize = 80;
 
 /// # single_val Router
 ///
-/// Router implementation for `(val, age)` payloads.
+/// Router implementation for single_val payloads.
 ///
-/// The router holds a pointer to a consumer from which it pulls its payload.
-/// Readers only need the router's account to integrate uScribe oracles.
+/// The router holds the consumer it pulls from, and a copy of that consumer's
+/// value. Readers only need the router's account to integrate uScribe oracles.
 ///
 /// Note that a router does not have to hold the same `wat` as the consumer it
-/// points to.
+/// pulls from.
 ///
 /// ## Roles
 ///
-/// - `owner` - points a live router at a different consumer.
+/// - `owner` - sets a live router's consumer.
 ///
 /// ---
 ///
@@ -39,6 +43,8 @@ pub mod uscribe_single_val_router {
     // Init
 
     /// Starts the factory.
+    ///
+    /// It fails if the factory exists already.
     ///
     /// Only callable by the program upgrade authority.
     pub fn init_factory(ctx: Context<InitFactory>, owner: Pubkey) -> Result<()> {
@@ -78,13 +84,16 @@ pub mod uscribe_single_val_router {
     /// Makes a router at `["router", creator, nonce]`. A creator can make many
     /// routers for the same `wat`.
     ///
-    /// The router starts without pointing to any consumer, and `pull` does
-    /// nothing until `set_consumer` points it.
+    /// The router starts with no consumer, and `pull` does nothing until
+    /// `init_router` sets one.
+    ///
+    /// It fails on an empty name, on a name over [`MAX_LEN_NAME`] bytes, and
+    /// on a `(creator, nonce)` pair that has a router already.
+    ///
+    /// * `name` - The router's name. 128 bytes at most.
+    /// * `nonce` - The creator's salt.
     ///
     /// Permissionless, but the creator must sign. The seeds hold the creator.
-    ///
-    /// `name`: The router's name. 128 bytes at most.
-    /// `nonce`: The creator's salt.
     pub fn create(ctx: Context<Create>, name: String, nonce: u64) -> Result<()> {
         require!(
             !name.is_empty() && name.len() <= MAX_LEN_NAME,
@@ -113,87 +122,89 @@ pub mod uscribe_single_val_router {
         Ok(())
     }
 
-    /// Points a fresh router at its first consumer and pulls from it.
+    /// Sets a fresh router's consumer and pulls from it.
     ///
-    /// Only callable once, while the router points at nothing, and only by
-    /// the router's creator.
-    pub fn init_consumer(ctx: Context<InitConsumer>) -> Result<()> {
+    /// It fails if the router has a consumer already, if `consumer_program` is
+    /// not executable, if `consumer_program` does not own `consumer`, and on
+    /// anything `pull_from_consumer` refuses.
+    ///
+    /// Only callable by the router's creator, and only once.
+    pub fn init_router(ctx: Context<InitRouter>) -> Result<()> {
         let router = &mut ctx.accounts.router;
         require!(
             router.consumer == Pubkey::default(),
-            RouterError::AlreadyPointed // TODO: AlreadyInitizlied?
+            RouterError::AlreadyInitialized
         );
 
         router.consumer_program = ctx.accounts.consumer_program.key();
         router.consumer = ctx.accounts.consumer.key();
-        emit!(ConsumerInitialized {
+        emit!(RouterInitialized {
             wat: router.wat,
             router: router.key(),
             consumer_program: router.consumer_program,
             consumer: router.consumer,
         });
 
-        // Pull from new consumer.
         pull_from_consumer(router, &ctx.accounts.consumer)
     }
 
-    /// Points a router at a different consumer and pulls from it.
+    /// Sets a live router's consumer and pulls from it.
+    ///
+    /// It always pulls, but only a change of consumer raises an event.
+    ///
+    /// It fails if `consumer_program` is not executable, if `consumer_program`
+    /// does not own `consumer`, and on anything `pull_from_consumer` refuses.
     ///
     /// Only callable by the owner.
     pub fn set_consumer(ctx: Context<SetConsumer>) -> Result<()> {
-        // Return early if possible.
         let (consumer_program, consumer) = (
             ctx.accounts.consumer_program.key(),
             ctx.accounts.consumer.key(),
         );
         let router = &mut ctx.accounts.router;
-        if router.consumer == consumer && router.consumer_program == consumer_program {
-            return Ok(());
+        if router.consumer != consumer || router.consumer_program != consumer_program {
+            router.consumer_program = consumer_program;
+            router.consumer = consumer;
+            emit!(ConsumerUpdated {
+                wat: router.wat,
+                router: router.key(),
+                consumer_program: router.consumer_program,
+                consumer: router.consumer,
+            });
         }
 
-        // Otherwise update state.
-        router.consumer_program = consumer_program;
-        router.consumer = consumer;
-        emit!(ConsumerUpdated {
-            wat: router.wat,
-            router: router.key(),
-            consumer_program: router.consumer_program,
-            consumer: router.consumer,
-        });
-
-        // Pull from new consumer.
         pull_from_consumer(router, &ctx.accounts.consumer)
     }
 
     //--------------------------------------------------------------------------
     // Pull
 
-    /// Copies the consumer's value into the router, if the router points to
-    /// that consumer.
+    /// Copies the consumer's value into the router, if the account given is
+    /// the router's consumer.
     ///
-    /// The router reads the consumer account. The `(val, age)` ABI puts `val`
-    /// and `age` at known offsets. Thus no CPI is necessary.
+    /// The router reads the consumer account. The single_val ABI puts the
+    /// value and its timestamps at known offsets, so no CPI is necessary.
     ///
-    /// Permissionless, this is necessary to allow for consumer rotation.
+    /// It does nothing, rather than failing, while the router has no consumer
+    /// or the account given is not it. Beyond that it fails on anything
+    /// `pull_from_consumer` refuses.
     ///
-    /// An event occurs only when the value or the age changes.
+    /// An event occurs only when the data changes.
+    ///
+    /// Permissionless, which is what lets a consumer rotate.
     pub fn pull(ctx: Context<Pull>) -> Result<()> {
         let consumer = &ctx.accounts.consumer;
         let router = &mut ctx.accounts.router;
 
-        // NO-OP if consumer not set.
-        //
-        // An unpointed router copies nothing. This check must come first as the
-        // default pubkey is the system program's address, thus without it a
-        // caller could pass that account and reach the comparison below.
+        // This check must come first. The default pubkey is the system
+        // program's address, so without it a caller could pass that account
+        // and reach the comparison below.
         if router.consumer == Pubkey::default() {
             return Ok(());
         }
 
-        // NO-OP if consumer does not match.
-        //
-        // Important that this doesn't error to allow a new consumer
-        // try and call pull on a router that hasn't migrated to it yet.
+        // This must not fail, so that a consumer can call `pull` on a router
+        // that has not moved to it yet.
         if consumer.key() != router.consumer {
             return Ok(());
         }
@@ -206,6 +217,8 @@ pub mod uscribe_single_val_router {
 
     /// Returns the router's data as return data, for a caller that prefers a
     /// CPI to parsing the account.
+    ///
+    /// It fails while the router holds no value.
     pub fn read(ctx: Context<Read>) -> Result<()> {
         let router = &ctx.accounts.router;
         require!(router.age != 0, RouterError::NoValue);
@@ -222,8 +235,10 @@ pub mod uscribe_single_val_router {
     }
 }
 
-/// Pulls `consumer`'s value into `router`. The consumer program must own the
-/// account, and the account must be long enough to hold the single_val prefix.
+/// Pulls `consumer`'s value into `router`.
+///
+/// It fails if `router.consumer_program` does not own the account, and if the
+/// account is too short for the single_val prefix.
 fn pull_from_consumer(router: &mut Account<Router>, consumer: &AccountInfo) -> Result<()> {
     require_keys_eq!(
         *consumer.owner,
@@ -240,13 +255,10 @@ fn pull_from_consumer(router: &mut Account<Router>, consumer: &AccountInfo) -> R
     let poke_slot = u64::from_le_bytes(data[POKE_SLOT_OFFSET..PREFIX_END].try_into().unwrap());
     drop(data);
 
-    // Decide whether consumer updated since last pull.
     let updated = age != router.age
         || val != router.val
         || poke_age != router.poke_age
         || poke_slot != router.poke_slot;
-
-    // Only update if state actually changed.
     if updated {
         router.val = val;
         router.age = age;
@@ -268,15 +280,18 @@ fn pull_from_consumer(router: &mut Account<Router>, consumer: &AccountInfo) -> R
 //------------------------------------------------------------------------------
 // State
 
+/// The one factory, at the PDA `[b"factory"]`. It holds the owner role.
 #[account]
 #[derive(InitSpace)]
 pub struct Factory {
-    /// Points live routers at a different consumer, and hands the role on.
+    /// Sets a live router's consumer, and hands the role on.
     pub owner: Pubkey,
+    /// PDA bump seed.
     pub bump: u8,
 }
 
 impl Factory {
+    /// The only seed of the factory PDA, which makes it a singleton.
     pub const SEED: &'static [u8] = b"factory";
 }
 
@@ -285,7 +300,7 @@ impl Factory {
 #[account]
 #[derive(InitSpace)]
 pub struct Router {
-    /// The consumer identifier (keccak256(name)).
+    /// The consumer identifier derived from `keccak256(name)`.
     pub wat: [u8; 32],
     /// The copied value, [`Router::DECIMALS`] fixed point. Zero until the
     /// first `pull`.
@@ -293,23 +308,20 @@ pub struct Router {
     /// The copied timestamp, signed by the validators. Zero means "no value".
     pub age: u64,
     /// The copied chain clock of the consumer's poke. Zero means "no value".
-    ///
-    /// This is the field to measure staleness against: unlike `age`, no signer
-    /// chooses it. It is the consumer's poke time, not the time of the `pull`.
     pub poke_age: u64,
     /// The copied slot of the consumer's poke. Zero means "no value".
     pub poke_slot: u64,
     /// The program that owns the active consumer. The default pubkey until
-    /// `set_consumer` points this router.
+    /// the consumer is set.
     pub consumer_program: Pubkey,
-    /// The active consumer account. The default pubkey until `set_consumer`
-    /// points this router; while it is unset, `pull` does nothing.
+    /// The active consumer account. The default pubkey until the consumer is
+    /// set. Until then, `pull` does nothing.
     pub consumer: Pubkey,
     /// The creator of the PDA.
     pub creator: Pubkey,
     /// The creator's nonce for the PDA.
     pub nonce: u64,
-    /// The decimal places of `val`. Always [`Router::DECIMALS`].
+    /// The decimal precision of `val`. Always [`Router::DECIMALS`].
     pub decimals: u8,
     /// PDA bump seed.
     pub bump: u8,
@@ -319,17 +331,20 @@ pub struct Router {
 }
 
 impl Router {
+    /// The first seed of a router PDA. The creator and the nonce follow.
     pub const SEED: &'static [u8] = b"router";
+    /// The decimal precision every router's `val` carries.
     pub const DECIMALS: u8 = 18;
 }
 
 /// The return value of `read`.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
 pub struct UScribeSingleValueData {
+    /// The value, in [`Router::DECIMALS`] precision.
     pub val: u128,
-    /// When the validators observed `val`.
+    /// When the validators signed `val`.
     pub age: u64,
-    /// The chain's clock when the poke landed. Measure staleness against this.
+    /// The chain's clock when the poke landed.
     pub poke_age: u64,
     /// The slot the poke landed in.
     pub poke_slot: u64,
@@ -338,8 +353,10 @@ pub struct UScribeSingleValueData {
 //------------------------------------------------------------------------------
 // Accounts
 
+/// Starts the factory singleton.
 #[derive(Accounts)]
 pub struct InitFactory<'info> {
+    /// The factory this call makes.
     #[account(
         init,
         payer = payer,
@@ -351,24 +368,32 @@ pub struct InitFactory<'info> {
     /// Must be this program's upgrade authority. Only the deployer starts it.
     #[account(mut)]
     pub payer: Signer<'info>,
+    /// This program, whose upgrade authority the constraint reads.
     #[account(constraint = program.programdata_address()? == Some(program_data.key()) @ RouterError::NotUpgradeAuthority)]
     pub program: Program<'info, crate::program::UscribeSingleValRouter>,
+    /// Holds the upgrade authority the constraint compares.
     #[account(constraint = program_data.upgrade_authority_address == Some(payer.key()) @ RouterError::NotUpgradeAuthority)]
     pub program_data: Account<'info, ProgramData>,
+    /// Funds the new account.
     pub system_program: Program<'info, System>,
 }
 
+/// Hands the owner role on.
 #[derive(Accounts)]
 pub struct SetOwner<'info> {
+    /// The factory this call changes.
     #[account(mut, seeds = [Factory::SEED], bump = factory.bump)]
     pub factory: Account<'info, Factory>,
+    /// Must be the owner of the moment.
     #[account(constraint = authority.key() == factory.owner @ RouterError::NotOwner)]
     pub authority: Signer<'info>,
 }
 
+/// Makes a router in the creator's address space.
 #[derive(Accounts)]
 #[instruction(name: String, nonce: u64)]
 pub struct Create<'info> {
+    /// Proves the factory is started. The router takes no state from it.
     #[account(seeds = [Factory::SEED], bump = factory.bump)]
     pub factory: Account<'info, Factory>,
     /// The router, in the creator's own address space.
@@ -387,12 +412,14 @@ pub struct Create<'info> {
     /// Pays the rent. It does not have to be the creator.
     #[account(mut)]
     pub payer: Signer<'info>,
+    /// Funds the new account.
     pub system_program: Program<'info, System>,
 }
 
-/// `init_consumer`: the first pointing, by the router's creator.
+/// The first consumer, set by the router's creator.
 #[derive(Accounts)]
-pub struct InitConsumer<'info> {
+pub struct InitRouter<'info> {
+    /// The router this call gives a consumer.
     #[account(
         mut,
         seeds = [Router::SEED, router.creator.as_ref(), &router.nonce.to_le_bytes()],
@@ -412,10 +439,13 @@ pub struct InitConsumer<'info> {
     pub creator: Signer<'info>,
 }
 
+/// A later consumer, set by the owner.
 #[derive(Accounts)]
 pub struct SetConsumer<'info> {
+    /// Holds the owner the authority is compared against.
     #[account(seeds = [Factory::SEED], bump = factory.bump)]
     pub factory: Account<'info, Factory>,
+    /// The router this call changes.
     #[account(
         mut,
         seeds = [Router::SEED, router.creator.as_ref(), &router.nonce.to_le_bytes()],
@@ -435,8 +465,10 @@ pub struct SetConsumer<'info> {
     pub authority: Signer<'info>,
 }
 
+/// Copies a consumer's value into the router that names it.
 #[derive(Accounts)]
 pub struct Pull<'info> {
+    /// The router to update.
     #[account(
         mut,
         seeds = [Router::SEED, router.creator.as_ref(), &router.nonce.to_le_bytes()],
@@ -449,8 +481,10 @@ pub struct Pull<'info> {
     pub consumer: UncheckedAccount<'info>,
 }
 
+/// Returns a router's data as return data.
 #[derive(Accounts)]
 pub struct Read<'info> {
+    /// The router to read.
     #[account(
         seeds = [Router::SEED, router.creator.as_ref(), &router.nonce.to_le_bytes()],
         bump = router.bump
@@ -461,67 +495,100 @@ pub struct Read<'info> {
 //------------------------------------------------------------------------------
 // Events & Errors
 
+/// The factory's owner changed.
 #[event]
 pub struct OwnerUpdated {
+    /// The owner before this call.
     pub old_owner: Pubkey,
+    /// The owner after this call.
     pub new_owner: Pubkey,
 }
 
-/// A router was made. It is unpointed until `init_consumer`.
+/// A router was created.
 #[event]
 pub struct Created {
+    /// The router's identifier.
     pub wat: [u8; 32],
+    /// The router's name.
     pub name: String,
+    /// The router account.
     pub router: Pubkey,
+    /// The key that made the router. It is a PDA seed.
     pub creator: Pubkey,
+    /// The creator's salt. It is a PDA seed.
     pub nonce: u64,
 }
 
-/// A fresh router was pointed at its first consumer. A repoint is
-/// `ConsumerUpdated`.
+/// A router's consumer was set.
 #[event]
-pub struct ConsumerInitialized {
+pub struct RouterInitialized {
+    /// The router's identifier.
     pub wat: [u8; 32],
+    /// The router account.
     pub router: Pubkey,
+    /// The program that owns the consumer.
     pub consumer_program: Pubkey,
+    /// The consumer the router pulls from.
     pub consumer: Pubkey,
 }
 
+/// A live router's consumer was changed.
 #[event]
 pub struct ConsumerUpdated {
+    /// The router's identifier.
     pub wat: [u8; 32],
+    /// The router account.
     pub router: Pubkey,
+    /// The program that owns the consumer.
     pub consumer_program: Pubkey,
+    /// The consumer the router pulls from.
     pub consumer: Pubkey,
 }
 
+/// A router copied its consumer's value. It is raised only when the data
+/// changes, so a pull that finds nothing new is silent.
 #[event]
 pub struct Pulled {
+    /// The router's identifier.
     pub wat: [u8; 32],
+    /// The router account.
     pub router: Pubkey,
+    /// The value copied.
     pub val: u128,
+    /// When the validators signed the value.
     pub age: u64,
+    /// The chain's clock when the poke landed.
     pub poke_age: u64,
+    /// The slot the poke landed in.
     pub poke_slot: u64,
 }
 
+/// Why an instruction failed.
 #[error_code]
 pub enum RouterError {
-    #[msg("Initializer is not the program upgrade authority")]
+    #[msg("not upgrade authority")]
+    /// The signer is not this program's upgrade authority.
     NotUpgradeAuthority,
-    #[msg("Caller is not the router owner")]
+    #[msg("not owner")]
+    /// The signer is not the factory's owner.
     NotOwner,
-    #[msg("Router holds no value")]
+    #[msg("no value")]
+    /// The router holds no value yet.
     NoValue,
-    #[msg("Account does not hold a single_val payload")]
+    #[msg("not a single_val consumer")]
+    /// The account is too short for the single_val prefix.
     NotSingleValConsumer,
-    #[msg("The consumer the router points to is not owned by its consumer program")]
+    #[msg("wrong consumer program")]
+    /// The router's consumer program does not own the account.
     NotConsumerProgram,
-    #[msg("Router name is empty or too long")]
+    #[msg("bad name")]
+    /// The name is empty, or over [`MAX_LEN_NAME`] bytes.
     BadName,
-    #[msg("Router already points at a consumer. Use set_consumer to repoint")]
-    AlreadyPointed,
-    #[msg("Caller is not the router's creator")]
+    #[msg("consumer already set")]
+    /// The router has a consumer already.
+    AlreadyInitialized,
+    #[msg("not creator")]
+    /// The signer is not the router's creator.
     NotCreator,
 }
 
@@ -529,7 +596,103 @@ pub enum RouterError {
 mod tests {
     use super::*;
     use anchor_lang::Discriminator;
+    use proptest::prelude::*;
     use uscribe_single_val_consumer::Consumer;
+
+    #[track_caller]
+    fn assert_err<T: std::fmt::Debug>(res: Result<T>, expected: &str) {
+        match res {
+            Ok(v) => panic!("expected {expected}, got Ok({v:?})"),
+            Err(err) => {
+                let s = format!("{err:?}");
+                assert!(s.contains(expected), "expected {expected}, got {s}");
+            }
+        }
+    }
+
+    /// A consumer account as its program writes it.
+    fn consumer_bytes(val: u128, age: u64, poke_age: u64, poke_slot: u64) -> Vec<u8> {
+        let consumer = Consumer {
+            wat: [7u8; 32],
+            val,
+            age,
+            poke_age,
+            poke_slot,
+            verifier_program: Pubkey::new_unique(),
+            verifier_config: Pubkey::new_unique(),
+            router_program: crate::ID,
+            router: Pubkey::new_unique(),
+            creator: Pubkey::new_unique(),
+            nonce: 3,
+            decimals: Consumer::DECIMALS,
+            bump: 255,
+            name: "ETH/USD".into(),
+            proof_uri: "ipfs://demo".into(),
+        };
+        let mut data = Consumer::DISCRIMINATOR.to_vec();
+        consumer.serialize(&mut data).unwrap();
+        data
+    }
+
+    /// A router that pulls from `consumer_program` and holds no value.
+    fn unpulled_router(consumer_program: Pubkey) -> Router {
+        Router {
+            wat: [7u8; 32],
+            val: 0,
+            age: 0,
+            poke_age: 0,
+            poke_slot: 0,
+            consumer_program,
+            consumer: Pubkey::new_unique(),
+            creator: Pubkey::new_unique(),
+            nonce: 11,
+            decimals: Router::DECIMALS,
+            bump: 254,
+            name: "ETH/USD".into(),
+        }
+    }
+
+    /// Runs `f` over a router account and a consumer account built from bytes.
+    ///
+    /// Both borrow their buffers, so neither can outlive the call that makes
+    /// them. Hence the closure.
+    fn with_accounts<R>(
+        router: &Router,
+        consumer_data: &mut [u8],
+        consumer_owner: &Pubkey,
+        f: impl FnOnce(&mut Account<Router>, &AccountInfo) -> R,
+    ) -> R {
+        let mut router_data = Router::DISCRIMINATOR.to_vec();
+        router.serialize(&mut router_data).unwrap();
+        router_data.resize(8 + Router::INIT_SPACE, 0);
+
+        let router_key = Pubkey::new_unique();
+        let mut router_lamports = 1u64;
+        let program = crate::ID;
+        let router_info = AccountInfo::new(
+            &router_key,
+            false,
+            true,
+            &mut router_lamports,
+            &mut router_data,
+            &program,
+            false,
+        );
+        let mut router_account: Account<Router> = Account::try_from(&router_info).unwrap();
+
+        let consumer_key = Pubkey::new_unique();
+        let mut consumer_lamports = 1u64;
+        let consumer_info = AccountInfo::new(
+            &consumer_key,
+            false,
+            false,
+            &mut consumer_lamports,
+            consumer_data,
+            consumer_owner,
+            false,
+        );
+        f(&mut router_account, &consumer_info)
+    }
 
     #[test]
     fn offsets_match_the_consumer_layout() {
@@ -571,5 +734,102 @@ mod tests {
             u64::from_le_bytes(data[POKE_SLOT_OFFSET..PREFIX_END].try_into().unwrap()),
             consumer.poke_slot
         );
+    }
+
+    //--------------------------------------------------------------------------
+    // pull_from_consumer
+
+    #[test]
+    fn pull_from_consumer_copies_every_field() {
+        let program = Pubkey::new_unique();
+        let router = unpulled_router(program);
+        let mut data = consumer_bytes(
+            3000 * 10u128.pow(18),
+            1_784_620_000,
+            1_784_620_007,
+            371_000_000,
+        );
+
+        with_accounts(&router, &mut data, &program, |r, info| {
+            pull_from_consumer(r, info).unwrap();
+            assert_eq!(r.val, 3000 * 10u128.pow(18));
+            assert_eq!(r.age, 1_784_620_000);
+            assert_eq!(r.poke_age, 1_784_620_007);
+            assert_eq!(r.poke_slot, 371_000_000);
+        });
+    }
+
+    #[test]
+    fn pull_from_consumer_fails_if_consumer_program_does_not_own_account() {
+        let router = unpulled_router(Pubkey::new_unique());
+        let mut data = consumer_bytes(1, 1, 1, 1);
+        let other = Pubkey::new_unique();
+
+        with_accounts(&router, &mut data, &other, |r, info| {
+            assert_err(pull_from_consumer(r, info), "NotConsumerProgram");
+            assert_eq!(r.age, 0, "the failed call wrote nothing");
+        });
+    }
+
+    #[test]
+    fn pull_from_consumer_fails_if_account_is_shorter_than_prefix() {
+        let program = Pubkey::new_unique();
+        let router = unpulled_router(program);
+        let mut data = consumer_bytes(1, 1, 1, 1);
+        data.truncate(PREFIX_END - 1);
+
+        with_accounts(&router, &mut data, &program, |r, info| {
+            assert_err(pull_from_consumer(r, info), "NotSingleValConsumer");
+            assert_eq!(r.age, 0, "the failed call wrote nothing");
+        });
+    }
+
+    //--------------------------------------------------------------------------
+    // Pins
+
+    #[test]
+    fn decimals_match_the_consumer() {
+        assert_eq!(Router::DECIMALS, Consumer::DECIMALS);
+    }
+
+    /// Anchor numbers a user error enum from 6000, in declaration order, so a
+    /// new variant must not move one that exists.
+    #[test]
+    fn error_codes() {
+        for (err, code) in [
+            (RouterError::NotUpgradeAuthority, 6000),
+            (RouterError::NotOwner, 6001),
+            (RouterError::NoValue, 6002),
+            (RouterError::NotSingleValConsumer, 6003),
+            (RouterError::NotConsumerProgram, 6004),
+            (RouterError::BadName, 6005),
+            (RouterError::AlreadyInitialized, 6006),
+            (RouterError::NotCreator, 6007),
+        ] {
+            assert_eq!(u32::from(err), code, "{err:?}");
+        }
+    }
+
+    //--------------------------------------------------------------------------
+    // Properties
+
+    proptest! {
+        #[test]
+        fn prop_pull_from_consumer_round_trips(
+            val: u128, age: u64, poke_age: u64, poke_slot: u64,
+        ) {
+            let program = Pubkey::new_unique();
+            let router = unpulled_router(program);
+            let mut data = consumer_bytes(val, age, poke_age, poke_slot);
+
+            with_accounts(&router, &mut data, &program, |r, info| {
+                pull_from_consumer(r, info).unwrap();
+                prop_assert_eq!(r.val, val);
+                prop_assert_eq!(r.age, age);
+                prop_assert_eq!(r.poke_age, poke_age);
+                prop_assert_eq!(r.poke_slot, poke_slot);
+                Ok(())
+            })?;
+        }
     }
 }

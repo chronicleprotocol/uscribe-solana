@@ -254,6 +254,9 @@ mod tests {
         });
     }
 
+    //--------------------------------------------------------------------------
+    // Properties
+
     proptest! {
         #[test]
         fn prop_read_returns_correct_data(

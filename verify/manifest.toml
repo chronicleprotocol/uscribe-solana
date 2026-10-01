@@ -17,7 +17,7 @@ image = "uscribe-solana-verify:4.1.1"
 [[program]]
 name = "verifier"
 crate = "programs/verifier"
-artifact = "verifier.so"
+artifact = "uscribe_verifier.so"
 id = "GGSyn1H7HAuw9cKs59rKsmaDyMxX6rY26WwX8ByQWL9o"
 
 [[program]]

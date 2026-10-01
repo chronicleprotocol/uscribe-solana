@@ -9,7 +9,7 @@ skip-lint = false
 [programs.localnet]
 uscribe_single_val_consumer = "3GuVb3xKXzGaMq2vc2koewLkuQvaLGACe6kpxNoFoQ9p"
 uscribe_single_val_router = "4rwYTjb2pjZdGYrsHseCXhBLGHr7MyPRxi6pgyqefkqi"
-verifier = "GGSyn1H7HAuw9cKs59rKsmaDyMxX6rY26WwX8ByQWL9o"
+uscribe_verifier = "GGSyn1H7HAuw9cKs59rKsmaDyMxX6rY26WwX8ByQWL9o"
 
 [provider]
 cluster = "localnet"

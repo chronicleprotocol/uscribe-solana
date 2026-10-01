@@ -792,7 +792,7 @@ impl Env {
         let consumer = self.create_consumer_on(creator, name, router);
         // The first pointing needs no role: the router's creator does it.
         let payer = self.payer.insecure_clone();
-        self.init_consumer_as(&payer, router, consumer.address)
+        self.init_router_as(&payer, router, consumer.address)
             .unwrap();
         consumer
     }
@@ -978,7 +978,7 @@ impl Env {
         self.send(ix, &[&c])
     }
 
-    /// An unpointed router, paid by the payer. `init_consumer` points it.
+    /// An unpointed router, paid by the payer. `init_router` points it.
     pub fn create_router(&mut self, name: &str) -> Pubkey {
         let payer = self.payer.insecure_clone();
         self.create_router_for(&payer, name)
@@ -990,33 +990,28 @@ impl Env {
         router_pda(&creator.pubkey(), nonce)
     }
 
-    pub fn init_consumer_ix(
-        &self,
-        router: Pubkey,
-        consumer: Pubkey,
-        creator: Pubkey,
-    ) -> Instruction {
+    pub fn init_router_ix(&self, router: Pubkey, consumer: Pubkey, creator: Pubkey) -> Instruction {
         Instruction {
             program_id: uscribe_single_val_router::ID,
-            accounts: uscribe_single_val_router::accounts::InitConsumer {
+            accounts: uscribe_single_val_router::accounts::InitRouter {
                 router,
                 consumer_program: uscribe_single_val_consumer::ID,
                 consumer,
                 creator,
             }
             .to_account_metas(None),
-            data: uscribe_single_val_router::instruction::InitConsumer {}.data(),
+            data: uscribe_single_val_router::instruction::InitRouter {}.data(),
         }
     }
 
     /// The first pointing of a fresh router. The creator signs, not the owner.
-    pub fn init_consumer_as(
+    pub fn init_router_as(
         &mut self,
         creator: &Keypair,
         router: Pubkey,
         consumer: Pubkey,
     ) -> TxResult {
-        let ix = self.init_consumer_ix(router, consumer, creator.pubkey());
+        let ix = self.init_router_ix(router, consumer, creator.pubkey());
         let c = creator.insecure_clone();
         self.send(ix, &[&c])
     }

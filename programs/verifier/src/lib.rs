@@ -519,7 +519,7 @@ pub struct PokeAccumulate<'info> {
     )]
     /// The scratch the signatures collect in.
     pub scratch: Account<'info, PokeScratch>,
-    /// Must be the key that opened the scratch; the seeds enforce it.
+    /// Must be the key that opened the scratch, which the seeds enforce.
     pub payer: Signer<'info>,
 }
 
@@ -530,13 +530,13 @@ pub struct PokeFinalize<'info> {
     /// The config this call reads.
     #[account(seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
     pub config: AccountLoader<'info, VerifierConfig>,
-    /// Read only: finalize leaves the scratch for the next poke.
+    /// Read only, because finalize leaves the scratch for the next poke.
     #[account(
         seeds = [PokeScratch::SEED, payer.key().as_ref(), scratch.wat.as_ref()],
         bump = scratch.bump,
     )]
     pub scratch: Account<'info, PokeScratch>,
-    /// Must be the key that opened the scratch; the seeds enforce it.
+    /// Must be the key that opened the scratch, which the seeds enforce.
     pub payer: Signer<'info>,
     /// The PDA `["poke", args.digest()]` of this program. It signs the
     /// CPI. The digest comes from the arguments, thus the address is checked
@@ -577,7 +577,7 @@ pub struct PokeClose<'info> {
     )]
     /// The scratch to close.
     pub scratch: Account<'info, PokeScratch>,
-    /// Must be the key that opened the scratch; takes the rent back.
+    /// Must be the key that opened the scratch, and takes the rent back.
     #[account(mut)]
     pub payer: Signer<'info>,
 }
@@ -916,6 +916,9 @@ mod tests {
             assert_eq!(u32::from(err), code, "{err:?}");
         }
     }
+
+    //--------------------------------------------------------------------------
+    // Properties
 
     proptest! {
         #[test]

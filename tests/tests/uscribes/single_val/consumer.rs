@@ -193,7 +193,7 @@ fn poke_lands_on_any_consumer_with_the_wat() {
     let a = env.create_consumer("ETH/USD");
     let router_b = env.create_router("ETH/USD");
     let b = env.create_consumer_on(&outsider, "ETH/USD", router_b);
-    env.init_consumer_as(&payer, router_b, b.address).unwrap();
+    env.init_router_as(&payer, router_b, b.address).unwrap();
     assert_ne!(a.address, b.address);
 
     // One signed message. Cross-consumer replay is by design: the wat is
