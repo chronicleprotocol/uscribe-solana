@@ -7,7 +7,7 @@ use uscribe_tests::*;
 /// About what a 1232-byte transaction fits, at 65 bytes a signature.
 const SIGS_PER_TX: usize = 12;
 
-fn accumulate_all(env: &mut Env, wat: [u8; 32], sigs: &[verifier::crypto::Signature]) {
+fn accumulate_all(env: &mut Env, wat: [u8; 32], sigs: &[uscribe_verifier::crypto::Signature]) {
     for batch in sigs.chunks(SIGS_PER_TX) {
         env.poke_accumulate(wat, batch.to_vec()).unwrap();
     }
@@ -40,7 +40,7 @@ fn poke_accumulate_holds_256_signatures_at_max_bar() {
     accumulate_all(&mut env, consumer.wat, &sigs);
 
     let pda = poke_scratch_pda(&env.payer.pubkey(), &consumer.wat);
-    let scratch: verifier::PokeScratch = env.fetch(&pda);
+    let scratch: uscribe_verifier::PokeScratch = env.fetch(&pda);
     assert_eq!(scratch.signer_count(), 256);
     assert_eq!(scratch.bloom, [u64::MAX; 4]); // every registry bit set
 
@@ -100,7 +100,7 @@ fn poke_accumulate_does_not_count_a_malleated_signature_twice() {
     // Each form lands alone.
     env.poke_open(wat, digest).unwrap();
     env.poke_accumulate(wat, vec![high]).unwrap();
-    let scratch = |env: &Env| -> verifier::PokeScratch {
+    let scratch = |env: &Env| -> uscribe_verifier::PokeScratch {
         env.fetch(&poke_scratch_pda(&env.payer.pubkey(), &wat))
     };
     assert_eq!(scratch(&env).signer_count(), 1);
@@ -166,9 +166,9 @@ fn poke_finalize_fails_if_the_message_does_not_match() {
     // A different message against the same scratch.
     let other_payload = encode_poke_data(2_000_000, 42 * E18);
     let ix = solana_sdk::instruction::Instruction {
-        program_id: verifier::ID,
+        program_id: uscribe_verifier::ID,
         accounts: anchor_lang::ToAccountMetas::to_account_metas(
-            &verifier::accounts::PokeFinalize {
+            &uscribe_verifier::accounts::PokeFinalize {
                 config: verifier_config(),
                 scratch: poke_scratch_pda(&env.payer.pubkey(), &consumer.wat),
                 payer: env.payer.pubkey(),
@@ -178,7 +178,7 @@ fn poke_finalize_fails_if_the_message_does_not_match() {
             },
             None,
         ),
-        data: anchor_lang::InstructionData::data(&verifier::instruction::PokeFinalize {
+        data: anchor_lang::InstructionData::data(&uscribe_verifier::instruction::PokeFinalize {
             wat: consumer.wat,
             payload: other_payload,
             proof_uri,
@@ -198,15 +198,15 @@ fn poke_close_refunds_only_the_opener() {
     let outsider = env.outsider.insecure_clone();
     let victim = poke_scratch_pda(&env.payer.pubkey(), &wat);
     let squat = solana_sdk::instruction::Instruction {
-        program_id: verifier::ID,
+        program_id: uscribe_verifier::ID,
         accounts: anchor_lang::ToAccountMetas::to_account_metas(
-            &verifier::accounts::PokeClose {
+            &uscribe_verifier::accounts::PokeClose {
                 scratch: victim,
                 payer: outsider.pubkey(),
             },
             None,
         ),
-        data: anchor_lang::InstructionData::data(&verifier::instruction::PokeClose {}),
+        data: anchor_lang::InstructionData::data(&uscribe_verifier::instruction::PokeClose {}),
     };
     assert_err(env.send(squat, &[&outsider]), "ConstraintSeeds");
     assert_err(env.poke_close_as(wat, &outsider), "AccountNotInitialized");
@@ -354,7 +354,11 @@ fn poke_open_discards_the_signatures_from_before() {
     env.poke_open(consumer.wat, first).unwrap();
     env.poke_accumulate(consumer.wat, vec![env.validators[0].sign(&first)])
         .unwrap();
-    assert_eq!(env.fetch::<verifier::PokeScratch>(&pda).signer_count(), 1);
+    assert_eq!(
+        env.fetch::<uscribe_verifier::PokeScratch>(&pda)
+            .signer_count(),
+        1
+    );
 
     let second = digest_of(
         &consumer.wat,
@@ -362,7 +366,7 @@ fn poke_open_discards_the_signatures_from_before() {
         "ipfs://b",
     );
     env.poke_open(consumer.wat, second).unwrap();
-    let scratch: verifier::PokeScratch = env.fetch(&pda);
+    let scratch: uscribe_verifier::PokeScratch = env.fetch(&pda);
     assert_eq!(scratch.signer_count(), 0, "count must reset");
     assert_eq!(scratch.bloom, [0; 4], "signer set must reset");
     assert_eq!(scratch.digest, second, "digest must rebind");
@@ -432,13 +436,19 @@ fn poke_open_gives_one_scratch_for_each_consumer() {
         .unwrap();
 
     assert_eq!(
-        env.fetch::<verifier::PokeScratch>(&poke_scratch_pda(&env.payer.pubkey(), &eth.wat))
-            .signer_count(),
+        env.fetch::<uscribe_verifier::PokeScratch>(&poke_scratch_pda(
+            &env.payer.pubkey(),
+            &eth.wat
+        ))
+        .signer_count(),
         1
     );
     assert_eq!(
-        env.fetch::<verifier::PokeScratch>(&poke_scratch_pda(&env.payer.pubkey(), &btc.wat))
-            .signer_count(),
+        env.fetch::<uscribe_verifier::PokeScratch>(&poke_scratch_pda(
+            &env.payer.pubkey(),
+            &btc.wat
+        ))
+        .signer_count(),
         0
     );
 
@@ -480,14 +490,14 @@ fn poke_emits_an_event_at_each_step() {
     let digest = digest_of(&consumer.wat, &payload, &uri);
 
     let meta = env.poke_open(consumer.wat, digest).unwrap();
-    let opened: verifier::PokeOpened = event_of(&meta);
+    let opened: uscribe_verifier::PokeOpened = event_of(&meta);
     assert_eq!(opened.wat, consumer.wat);
     assert_eq!(opened.digest, digest);
     assert_eq!(opened.payer, env.payer.pubkey());
 
     let sigs: Vec<_> = env.validators.iter().map(|v| v.sign(&digest)).collect();
     let meta = env.poke_accumulate(consumer.wat, sigs).unwrap();
-    let acc: verifier::PokeAccumulated = event_of(&meta);
+    let acc: uscribe_verifier::PokeAccumulated = event_of(&meta);
     let expected: Vec<u8> = env.validators.iter().map(|v| v.addr[0]).collect();
     assert_eq!(
         acc.added, expected,
@@ -501,12 +511,12 @@ fn poke_emits_an_event_at_each_step() {
     let meta = env
         .poke_finalize(&consumer, consumer.wat, payload, uri.clone())
         .unwrap();
-    let poked: verifier::PokeFinalized = event_of(&meta);
+    let poked: uscribe_verifier::PokeFinalized = event_of(&meta);
     assert_eq!(poked.wat, consumer.wat);
     assert_eq!(poked.proof_uri, uri);
 
     let meta = env.poke_close(consumer.wat).unwrap();
-    let closed: verifier::PokeClosed = event_of(&meta);
+    let closed: uscribe_verifier::PokeClosed = event_of(&meta);
     assert_eq!(closed.wat, consumer.wat);
     assert_eq!(closed.payer, env.payer.pubkey());
 }
@@ -530,7 +540,7 @@ fn poke_accumulate_emits_the_signers_of_each_batch() {
     let first = env
         .poke_accumulate(consumer.wat, vec![sign(&env, 0), sign(&env, 1)])
         .unwrap();
-    let a: verifier::PokeAccumulated = event_of(&first);
+    let a: uscribe_verifier::PokeAccumulated = event_of(&first);
     assert_eq!(
         a.added,
         vec![env.validators[0].addr[0], env.validators[1].addr[0]]
@@ -543,7 +553,7 @@ fn poke_accumulate_emits_the_signers_of_each_batch() {
             vec![sign(&env, 2), sign(&env, 3), sign(&env, 4)],
         )
         .unwrap();
-    let b: verifier::PokeAccumulated = event_of(&second);
+    let b: uscribe_verifier::PokeAccumulated = event_of(&second);
     assert_eq!(
         b.added,
         vec![
@@ -576,9 +586,9 @@ fn poke_finalize_fails_if_the_poke_signer_is_not_for_this_message() {
     let other = poke_signer_pda(&consumer.wat, &encode_poke_data(2_000_000, E18), &proof_uri);
     for wrong in [other, solana_sdk::pubkey::Pubkey::new_unique()] {
         let ix = solana_sdk::instruction::Instruction {
-            program_id: verifier::ID,
+            program_id: uscribe_verifier::ID,
             accounts: anchor_lang::ToAccountMetas::to_account_metas(
-                &verifier::accounts::PokeFinalize {
+                &uscribe_verifier::accounts::PokeFinalize {
                     config: verifier_config(),
                     scratch: poke_scratch_pda(&env.payer.pubkey(), &consumer.wat),
                     payer: env.payer.pubkey(),
@@ -588,11 +598,13 @@ fn poke_finalize_fails_if_the_poke_signer_is_not_for_this_message() {
                 },
                 None,
             ),
-            data: anchor_lang::InstructionData::data(&verifier::instruction::PokeFinalize {
-                wat: consumer.wat,
-                payload: payload.clone(),
-                proof_uri: proof_uri.clone(),
-            }),
+            data: anchor_lang::InstructionData::data(
+                &uscribe_verifier::instruction::PokeFinalize {
+                    wat: consumer.wat,
+                    payload: payload.clone(),
+                    proof_uri: proof_uri.clone(),
+                },
+            ),
         };
         assert_err(env.send(ix, &[]), "WrongPokeSigner");
     }
@@ -616,7 +628,7 @@ fn scratch_instructions_refuse_another_relayers_scratch() {
     let outsider = env.outsider.insecure_clone();
     let ix = |accounts: Vec<solana_sdk::instruction::AccountMeta>, data: Vec<u8>| {
         solana_sdk::instruction::Instruction {
-            program_id: verifier::ID,
+            program_id: uscribe_verifier::ID,
             accounts,
             data,
         }
@@ -624,7 +636,7 @@ fn scratch_instructions_refuse_another_relayers_scratch() {
 
     let open = ix(
         anchor_lang::ToAccountMetas::to_account_metas(
-            &verifier::accounts::PokeOpen {
+            &uscribe_verifier::accounts::PokeOpen {
                 config: verifier_config(),
                 scratch: victim,
                 payer: outsider.pubkey(),
@@ -632,7 +644,7 @@ fn scratch_instructions_refuse_another_relayers_scratch() {
             },
             None,
         ),
-        anchor_lang::InstructionData::data(&verifier::instruction::PokeOpen {
+        anchor_lang::InstructionData::data(&uscribe_verifier::instruction::PokeOpen {
             wat: consumer.wat,
             digest,
         }),
@@ -641,14 +653,14 @@ fn scratch_instructions_refuse_another_relayers_scratch() {
 
     let accumulate = ix(
         anchor_lang::ToAccountMetas::to_account_metas(
-            &verifier::accounts::PokeAccumulate {
+            &uscribe_verifier::accounts::PokeAccumulate {
                 config: verifier_config(),
                 scratch: victim,
                 payer: outsider.pubkey(),
             },
             None,
         ),
-        anchor_lang::InstructionData::data(&verifier::instruction::PokeAccumulate {
+        anchor_lang::InstructionData::data(&uscribe_verifier::instruction::PokeAccumulate {
             sigs: vec![sig],
         }),
     );
@@ -656,7 +668,7 @@ fn scratch_instructions_refuse_another_relayers_scratch() {
 
     let finalize = ix(
         anchor_lang::ToAccountMetas::to_account_metas(
-            &verifier::accounts::PokeFinalize {
+            &uscribe_verifier::accounts::PokeFinalize {
                 config: verifier_config(),
                 scratch: victim,
                 payer: outsider.pubkey(),
@@ -666,7 +678,7 @@ fn scratch_instructions_refuse_another_relayers_scratch() {
             },
             None,
         ),
-        anchor_lang::InstructionData::data(&verifier::instruction::PokeFinalize {
+        anchor_lang::InstructionData::data(&uscribe_verifier::instruction::PokeFinalize {
             wat: consumer.wat,
             payload,
             proof_uri,
@@ -674,7 +686,7 @@ fn scratch_instructions_refuse_another_relayers_scratch() {
     );
     assert_err(env.send(finalize, &[&outsider]), "ConstraintSeeds");
 
-    let scratch: verifier::PokeScratch = env.fetch(&victim);
+    let scratch: uscribe_verifier::PokeScratch = env.fetch(&victim);
     assert_eq!(scratch.signer_count(), 0);
     assert_eq!(scratch.digest, digest);
 }
@@ -693,12 +705,12 @@ fn poke_finalize_twice_fails_at_the_consumer() {
         .unwrap();
 
     let pda = poke_scratch_pda(&env.payer.pubkey(), &consumer.wat);
-    let before: verifier::PokeScratch = env.fetch(&pda);
+    let before: uscribe_verifier::PokeScratch = env.fetch(&pda);
     assert_err(
         env.poke_finalize(&consumer, consumer.wat, payload, proof_uri),
         "StaleMessage",
     );
-    let after: verifier::PokeScratch = env.fetch(&pda);
+    let after: uscribe_verifier::PokeScratch = env.fetch(&pda);
     assert_eq!(after.bloom, before.bloom);
     assert_eq!(after.digest, before.digest);
     assert_eq!(env.consumer_state(&consumer).age, 1_000_000);
@@ -714,7 +726,7 @@ fn poke_verify_returns_the_digest() {
         .unwrap();
 
     let meta = env.poke_verify(wat, &env.payer.pubkey()).unwrap();
-    assert_eq!(meta.return_data.program_id, verifier::ID);
+    assert_eq!(meta.return_data.program_id, uscribe_verifier::ID);
     assert_eq!(meta.return_data.data, digest.to_vec());
 }
 
@@ -733,7 +745,7 @@ fn poke_finalize_fails_if_the_wat_is_not_the_scratch_wat() {
         .unwrap();
 
     let mut accounts = anchor_lang::ToAccountMetas::to_account_metas(
-        &verifier::accounts::PokeFinalize {
+        &uscribe_verifier::accounts::PokeFinalize {
             config: verifier_config(),
             scratch: poke_scratch_pda(&env.payer.pubkey(), &eth.wat),
             payer: env.payer.pubkey(),
@@ -749,9 +761,9 @@ fn poke_finalize_fails_if_the_wat_is_not_the_scratch_wat() {
     ));
     accounts.push(solana_sdk::instruction::AccountMeta::new(btc.router, false));
     let ix = solana_sdk::instruction::Instruction {
-        program_id: verifier::ID,
+        program_id: uscribe_verifier::ID,
         accounts,
-        data: anchor_lang::InstructionData::data(&verifier::instruction::PokeFinalize {
+        data: anchor_lang::InstructionData::data(&uscribe_verifier::instruction::PokeFinalize {
             wat: btc.wat,
             payload,
             proof_uri,
@@ -780,7 +792,8 @@ fn poke_close_then_open_makes_a_fresh_scratch() {
     env.poke_open(consumer.wat, digest).unwrap();
     let pda = poke_scratch_pda(&env.payer.pubkey(), &consumer.wat);
     assert_eq!(
-        env.fetch::<verifier::PokeScratch>(&pda).signer_count(),
+        env.fetch::<uscribe_verifier::PokeScratch>(&pda)
+            .signer_count(),
         0,
         "the new scratch starts empty"
     );

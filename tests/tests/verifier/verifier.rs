@@ -30,13 +30,19 @@ fn lift_emits_validator_lifted_and_registry_rev_bumped() {
     let (a, b) = (fresh[0].addr, fresh[1].addr);
 
     let first = env.lift(&[a]).unwrap();
-    assert_eq!(event_of::<verifier::ValidatorLifted>(&first).validator, a);
+    assert_eq!(
+        event_of::<uscribe_verifier::ValidatorLifted>(&first).validator,
+        a
+    );
 
     let second = env.lift(&[b]).unwrap();
-    assert_eq!(event_of::<verifier::ValidatorLifted>(&second).validator, b);
     assert_eq!(
-        event_of::<verifier::RegistryRevBumped>(&second).new_rev,
-        event_of::<verifier::RegistryRevBumped>(&first).new_rev + 1
+        event_of::<uscribe_verifier::ValidatorLifted>(&second).validator,
+        b
+    );
+    assert_eq!(
+        event_of::<uscribe_verifier::RegistryRevBumped>(&second).new_rev,
+        event_of::<uscribe_verifier::RegistryRevBumped>(&first).new_rev + 1
     );
 }
 
@@ -47,16 +53,16 @@ fn lift_emits_nothing_when_the_registry_does_not_change() {
 
     let meta = env.lift(&[addr]).unwrap();
 
-    assert!(events_of::<verifier::ValidatorLifted>(&meta).is_empty());
-    assert!(events_of::<verifier::RegistryRevBumped>(&meta).is_empty());
+    assert!(events_of::<uscribe_verifier::ValidatorLifted>(&meta).is_empty());
+    assert!(events_of::<uscribe_verifier::RegistryRevBumped>(&meta).is_empty());
 }
 
 #[test]
 fn lift_emits_nothing_for_an_empty_batch() {
     let mut env = Env::bootstrapped();
     let meta = env.lift(&[]).unwrap();
-    assert!(events_of::<verifier::ValidatorLifted>(&meta).is_empty());
-    assert!(events_of::<verifier::RegistryRevBumped>(&meta).is_empty());
+    assert!(events_of::<uscribe_verifier::ValidatorLifted>(&meta).is_empty());
+    assert!(events_of::<uscribe_verifier::RegistryRevBumped>(&meta).is_empty());
 }
 
 #[test]
@@ -101,10 +107,13 @@ fn drop_emits_validator_dropped_and_registry_rev_bumped() {
     let meta = env.drop_as(&owner, vec![addr[0]]).unwrap();
 
     assert_eq!(
-        event_of::<verifier::ValidatorDropped>(&meta).validator,
+        event_of::<uscribe_verifier::ValidatorDropped>(&meta).validator,
         addr
     );
-    assert_eq!(events_of::<verifier::RegistryRevBumped>(&meta).len(), 1);
+    assert_eq!(
+        events_of::<uscribe_verifier::RegistryRevBumped>(&meta).len(),
+        1
+    );
 }
 
 #[test]
@@ -116,10 +125,13 @@ fn drop_emits_one_registry_rev_bumped_for_several_ids() {
     let meta = env.drop_as(&owner, ids.clone()).unwrap();
 
     assert_eq!(
-        events_of::<verifier::ValidatorDropped>(&meta).len(),
+        events_of::<uscribe_verifier::ValidatorDropped>(&meta).len(),
         ids.len()
     );
-    assert_eq!(events_of::<verifier::RegistryRevBumped>(&meta).len(), 1);
+    assert_eq!(
+        events_of::<uscribe_verifier::RegistryRevBumped>(&meta).len(),
+        1
+    );
 }
 
 #[test]
@@ -131,8 +143,8 @@ fn drop_emits_nothing_on_an_empty_slot() {
 
     let meta = env.drop_as(&owner, vec![id]).unwrap();
 
-    assert!(events_of::<verifier::ValidatorDropped>(&meta).is_empty());
-    assert!(events_of::<verifier::RegistryRevBumped>(&meta).is_empty());
+    assert!(events_of::<uscribe_verifier::ValidatorDropped>(&meta).is_empty());
+    assert!(events_of::<uscribe_verifier::RegistryRevBumped>(&meta).is_empty());
 }
 
 #[test]
@@ -160,7 +172,7 @@ fn set_bar_emits_bar_updated() {
 
     let meta = env.set_bar(old + 1).unwrap();
 
-    let ev = event_of::<verifier::BarUpdated>(&meta);
+    let ev = event_of::<uscribe_verifier::BarUpdated>(&meta);
     assert_eq!((ev.old_bar, ev.new_bar), (old, old + 1));
 }
 
@@ -171,7 +183,7 @@ fn set_bar_emits_nothing_for_the_same_bar() {
 
     let meta = env.set_bar(bar).unwrap();
 
-    assert!(events_of::<verifier::BarUpdated>(&meta).is_empty());
+    assert!(events_of::<uscribe_verifier::BarUpdated>(&meta).is_empty());
     assert_eq!(env.verifier_cfg().bar, bar);
 }
 
@@ -215,7 +227,7 @@ fn set_owner_emits_owner_updated() {
 
     let meta = env.set_verifier_owner_as(&old, next.pubkey()).unwrap();
 
-    let ev = event_of::<verifier::OwnerUpdated>(&meta);
+    let ev = event_of::<uscribe_verifier::OwnerUpdated>(&meta);
     assert_eq!((ev.old_owner, ev.new_owner), (old.pubkey(), next.pubkey()));
 }
 
@@ -226,7 +238,7 @@ fn set_owner_emits_nothing_for_the_same_owner() {
 
     let meta = env.set_verifier_owner_as(&old, old.pubkey()).unwrap();
 
-    assert!(events_of::<verifier::OwnerUpdated>(&meta).is_empty());
+    assert!(events_of::<uscribe_verifier::OwnerUpdated>(&meta).is_empty());
     assert_eq!(env.verifier_cfg().owner, old.pubkey());
 }
 
@@ -250,7 +262,7 @@ fn test_wat() -> [u8; 32] {
 fn open_and_accumulate(
     env: &mut Env,
     d: [u8; 32],
-    sigs: Vec<verifier::crypto::Signature>,
+    sigs: Vec<uscribe_verifier::crypto::Signature>,
 ) -> TxResult {
     env.poke_open(test_wat(), d).unwrap();
     env.poke_accumulate(test_wat(), sigs)
@@ -291,7 +303,7 @@ fn poke_accumulate_fails_if_a_signature_is_damaged() {
         &["SignatureInvalid", "UnknownValidator"],
     );
 
-    let scratch: verifier::PokeScratch =
+    let scratch: uscribe_verifier::PokeScratch =
         env.fetch(&poke_scratch_pda(&env.payer.pubkey(), &test_wat()));
     assert_eq!(scratch.signer_count(), 0, "nothing was recorded");
 }
@@ -302,8 +314,8 @@ fn poke_accumulate_fails_if_r_or_s_is_out_of_range() {
     let d = digest("some chronicle message");
     env.poke_open(test_wat(), d).unwrap();
     let good = env.validators[0].sign(&d);
-    let zero_r = verifier::crypto::Signature { r: [0; 32], ..good };
-    let big_s = verifier::crypto::Signature {
+    let zero_r = uscribe_verifier::crypto::Signature { r: [0; 32], ..good };
+    let big_s = uscribe_verifier::crypto::Signature {
         s: [0xff; 32],
         ..good
     };
@@ -314,7 +326,7 @@ fn poke_accumulate_fails_if_r_or_s_is_out_of_range() {
         );
     }
 
-    let scratch: verifier::PokeScratch =
+    let scratch: uscribe_verifier::PokeScratch =
         env.fetch(&poke_scratch_pda(&env.payer.pubkey(), &test_wat()));
     assert_eq!(scratch.signer_count(), 0);
 }

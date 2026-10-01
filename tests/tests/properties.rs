@@ -111,7 +111,7 @@ proptest! {
             env.poke_accumulate(consumer.wat, chunk.to_vec()).unwrap();
         }
 
-        let scratch: verifier::PokeScratch =
+        let scratch: uscribe_verifier::PokeScratch =
             env.fetch(&poke_scratch_pda(&env.payer.pubkey(), &consumer.wat));
         prop_assert_eq!(scratch.signer_count() as usize, signer_count);
 
@@ -150,7 +150,7 @@ proptest! {
         }
 
         // The failed call wrote nothing.
-        let scratch: verifier::PokeScratch =
+        let scratch: uscribe_verifier::PokeScratch =
             env.fetch(&poke_scratch_pda(&env.payer.pubkey(), &wat));
         let expected = if same_call { 0 } else { signer_count };
         prop_assert_eq!(scratch.signer_count() as usize, expected);
@@ -178,7 +178,7 @@ proptest! {
         assert_err(env.poke_accumulate(wat, sigs), "UnknownValidator");
 
         // The batch is all or nothing: the lifted signers in it did not land.
-        let scratch: verifier::PokeScratch =
+        let scratch: uscribe_verifier::PokeScratch =
             env.fetch(&poke_scratch_pda(&env.payer.pubkey(), &wat));
         prop_assert_eq!(scratch.signer_count(), 0);
     }

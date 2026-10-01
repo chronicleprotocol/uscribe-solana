@@ -11,7 +11,7 @@ use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::{Keypair, Signer};
 use solana_sdk::transaction::Transaction;
 use solana_sdk_ids::system_program;
-use verifier::crypto::Signature;
+use uscribe_verifier::crypto::Signature;
 
 use crate::rpc::{compute_budget, Rpc};
 
@@ -19,7 +19,11 @@ use crate::rpc::{compute_budget, Rpc};
 // PDAs
 
 pub fn verifier_config() -> Pubkey {
-    Pubkey::find_program_address(&[verifier::VerifierConfig::SEED], &verifier::ID).0
+    Pubkey::find_program_address(
+        &[uscribe_verifier::VerifierConfig::SEED],
+        &uscribe_verifier::ID,
+    )
+    .0
 }
 
 pub fn consumer_factory() -> Pubkey {
@@ -70,14 +74,14 @@ pub fn poke_signer(wat: &[u8; 32], payload: &[u8], proof_uri: &str) -> Pubkey {
         payload: payload.to_vec(),
         proof_uri: proof_uri.to_string(),
     };
-    args.find_signer(&verifier::ID)
+    args.find_signer(&uscribe_verifier::ID)
 }
 
 /// One scratch per `(opener, wat)`: a relayer reuses it for every poke of a consumer.
 pub fn poke_scratch(opener: &Pubkey, wat: &[u8; 32]) -> Pubkey {
     Pubkey::find_program_address(
-        &[verifier::PokeScratch::SEED, opener.as_ref(), wat],
-        &verifier::ID,
+        &[uscribe_verifier::PokeScratch::SEED, opener.as_ref(), wat],
+        &uscribe_verifier::ID,
     )
     .0
 }
@@ -98,8 +102,8 @@ pub fn encode_poke_data(age: u64, val: u128) -> Vec<u8> {
 }
 
 pub fn digest_of(wat: &[u8; 32], payload: &[u8], proof_uri: &str) -> [u8; 32] {
-    verifier::crypto::chronicle_signed_message(
-        &verifier::crypto::SCHEME_ECDSA,
+    uscribe_verifier::crypto::chronicle_signed_message(
+        &uscribe_verifier::crypto::SCHEME_ECDSA,
         wat,
         payload,
         proof_uri,
@@ -173,18 +177,18 @@ impl PokeIxs {
         let scratch = poke_scratch(&payer, &wat);
 
         let open = Instruction {
-            program_id: verifier::ID,
-            accounts: verifier::accounts::PokeOpen {
+            program_id: uscribe_verifier::ID,
+            accounts: uscribe_verifier::accounts::PokeOpen {
                 config,
                 scratch,
                 payer,
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
-            data: verifier::instruction::PokeOpen { wat, digest }.data(),
+            data: uscribe_verifier::instruction::PokeOpen { wat, digest }.data(),
         };
 
-        let mut finalize_accounts = verifier::accounts::PokeFinalize {
+        let mut finalize_accounts = uscribe_verifier::accounts::PokeFinalize {
             config,
             scratch,
             payer,
@@ -202,9 +206,9 @@ impl PokeIxs {
             finalize_accounts.push(AccountMeta::new(router, false));
         }
         let finalize = Instruction {
-            program_id: verifier::ID,
+            program_id: uscribe_verifier::ID,
             accounts: finalize_accounts,
-            data: verifier::instruction::PokeFinalize {
+            data: uscribe_verifier::instruction::PokeFinalize {
                 wat,
                 payload,
                 proof_uri,
@@ -223,14 +227,14 @@ impl PokeIxs {
 
     fn accumulate(&self, sigs: &[Signature]) -> Instruction {
         Instruction {
-            program_id: verifier::ID,
-            accounts: verifier::accounts::PokeAccumulate {
+            program_id: uscribe_verifier::ID,
+            accounts: uscribe_verifier::accounts::PokeAccumulate {
                 config: self.config,
                 scratch: self.scratch,
                 payer: self.payer,
             }
             .to_account_metas(None),
-            data: verifier::instruction::PokeAccumulate {
+            data: uscribe_verifier::instruction::PokeAccumulate {
                 sigs: sigs.to_vec(),
             }
             .data(),

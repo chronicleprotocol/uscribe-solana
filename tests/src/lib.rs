@@ -44,7 +44,7 @@ use solana_sdk::transaction::Transaction;
 use solana_sdk_ids::bpf_loader_upgradeable;
 use solana_sdk_ids::system_program;
 
-use verifier::crypto::Signature;
+use uscribe_verifier::crypto::Signature;
 
 pub type TxResult = Result<TransactionMetadata, FailedTransactionMetadata>;
 
@@ -150,8 +150,8 @@ pub fn encode_poke_data(age: u64, val: u128) -> Vec<u8> {
 
 pub fn digest_of(wat: &[u8; 32], payload: &[u8], proof_uri: &str) -> [u8; 32] {
     // Note that chronicle signed message is tested in the same file it is defined.
-    verifier::crypto::chronicle_signed_message(
-        &verifier::crypto::SCHEME_ECDSA,
+    uscribe_verifier::crypto::chronicle_signed_message(
+        &uscribe_verifier::crypto::SCHEME_ECDSA,
         wat,
         payload,
         proof_uri,
@@ -162,7 +162,11 @@ pub fn digest_of(wat: &[u8; 32], payload: &[u8], proof_uri: &str) -> [u8; 32] {
 // PDAs
 
 pub fn verifier_config() -> Pubkey {
-    Pubkey::find_program_address(&[verifier::VerifierConfig::SEED], &verifier::ID).0
+    Pubkey::find_program_address(
+        &[uscribe_verifier::VerifierConfig::SEED],
+        &uscribe_verifier::ID,
+    )
+    .0
 }
 
 pub fn val_factory() -> Pubkey {
@@ -208,8 +212,8 @@ pub fn router_pda(creator: &Pubkey, nonce: u64) -> Pubkey {
 /// One scratch per `(payer, wat)`. A relayer uses it for each poke.
 pub fn poke_scratch_pda(payer: &Pubkey, wat: &[u8; 32]) -> Pubkey {
     Pubkey::find_program_address(
-        &[verifier::PokeScratch::SEED, payer.as_ref(), wat],
-        &verifier::ID,
+        &[uscribe_verifier::PokeScratch::SEED, payer.as_ref(), wat],
+        &uscribe_verifier::ID,
     )
     .0
 }
@@ -222,7 +226,7 @@ pub fn poke_signer_pda(wat: &[u8; 32], payload: &[u8], proof_uri: &str) -> Pubke
         payload: payload.to_vec(),
         proof_uri: proof_uri.to_string(),
     };
-    args.find_signer(&verifier::ID)
+    args.find_signer(&uscribe_verifier::ID)
 }
 
 pub fn program_data_address(program_id: &Pubkey) -> Pubkey {
@@ -339,7 +343,7 @@ impl Env {
         let payer = Keypair::new();
 
         for (id, name) in [
-            (verifier::ID, "verifier"),
+            (uscribe_verifier::ID, "uscribe_verifier"),
             (
                 uscribe_single_val_consumer::ID,
                 "uscribe_single_val_consumer",
@@ -508,16 +512,16 @@ impl Env {
 
     pub fn init_verifier_ix(&self, owner: Pubkey, bar: u8, payer: Pubkey) -> Instruction {
         Instruction {
-            program_id: verifier::ID,
-            accounts: verifier::accounts::Initialize {
+            program_id: uscribe_verifier::ID,
+            accounts: uscribe_verifier::accounts::Initialize {
                 config: verifier_config(),
                 payer,
-                program: verifier::ID,
-                program_data: program_data_address(&verifier::ID),
+                program: uscribe_verifier::ID,
+                program_data: program_data_address(&uscribe_verifier::ID),
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
-            data: verifier::instruction::Initialize { owner, bar }.data(),
+            data: uscribe_verifier::instruction::Initialize { owner, bar }.data(),
         }
     }
 
@@ -528,8 +532,8 @@ impl Env {
 
     fn owner_gated(&mut self, authority: &Keypair, data: Vec<u8>) -> TxResult {
         let ix = Instruction {
-            program_id: verifier::ID,
-            accounts: verifier::accounts::OwnerOnly {
+            program_id: uscribe_verifier::ID,
+            accounts: uscribe_verifier::accounts::OwnerOnly {
                 config: verifier_config(),
                 authority: authority.pubkey(),
             }
@@ -541,7 +545,7 @@ impl Env {
     }
 
     pub fn lift_as(&mut self, authority: &Keypair, validators: &[[u8; 20]]) -> TxResult {
-        let data = verifier::instruction::Lift {
+        let data = uscribe_verifier::instruction::Lift {
             validators: validators.to_vec(),
         }
         .data();
@@ -554,12 +558,12 @@ impl Env {
     }
 
     pub fn drop_as(&mut self, authority: &Keypair, ids: Vec<u8>) -> TxResult {
-        let data = verifier::instruction::Drop { ids }.data();
+        let data = uscribe_verifier::instruction::Drop { ids }.data();
         self.owner_gated(authority, data)
     }
 
     pub fn set_bar_as(&mut self, authority: &Keypair, bar: u8) -> TxResult {
-        let data = verifier::instruction::SetBar { bar }.data();
+        let data = uscribe_verifier::instruction::SetBar { bar }.data();
         self.owner_gated(authority, data)
     }
 
@@ -569,7 +573,7 @@ impl Env {
     }
 
     pub fn set_verifier_owner_as(&mut self, authority: &Keypair, new_owner: Pubkey) -> TxResult {
-        let data = verifier::instruction::SetOwner { new_owner }.data();
+        let data = uscribe_verifier::instruction::SetOwner { new_owner }.data();
         self.owner_gated(authority, data)
     }
 
@@ -594,15 +598,15 @@ impl Env {
     /// Opens a scratch owned by `opener` (the PDA is seeded by it).
     pub fn poke_open_as(&mut self, wat: [u8; 32], digest: [u8; 32], opener: &Keypair) -> TxResult {
         let ix = Instruction {
-            program_id: verifier::ID,
-            accounts: verifier::accounts::PokeOpen {
+            program_id: uscribe_verifier::ID,
+            accounts: uscribe_verifier::accounts::PokeOpen {
                 config: verifier_config(),
                 scratch: poke_scratch_pda(&opener.pubkey(), &wat),
                 payer: opener.pubkey(),
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
-            data: verifier::instruction::PokeOpen { wat, digest }.data(),
+            data: uscribe_verifier::instruction::PokeOpen { wat, digest }.data(),
         };
         let o = opener.insecure_clone();
         self.send(ix, &[&o])
@@ -623,14 +627,14 @@ impl Env {
     ) -> TxResult {
         let cu = ComputeBudgetInstruction::set_compute_unit_limit(1_400_000);
         let ix = Instruction {
-            program_id: verifier::ID,
-            accounts: verifier::accounts::PokeAccumulate {
+            program_id: uscribe_verifier::ID,
+            accounts: uscribe_verifier::accounts::PokeAccumulate {
                 config: verifier_config(),
                 scratch: poke_scratch_pda(&opener.pubkey(), &wat),
                 payer: opener.pubkey(),
             }
             .to_account_metas(None),
-            data: verifier::instruction::PokeAccumulate { sigs }.data(),
+            data: uscribe_verifier::instruction::PokeAccumulate { sigs }.data(),
         };
         let o = opener.insecure_clone();
         self.send_ixs(&[cu, ix], &[&o])
@@ -644,13 +648,13 @@ impl Env {
     /// A read-only check. It passes when the scratch holds `bar` signers.
     pub fn poke_verify(&mut self, wat: [u8; 32], opener: &Pubkey) -> TxResult {
         let ix = Instruction {
-            program_id: verifier::ID,
-            accounts: verifier::accounts::PokeVerify {
+            program_id: uscribe_verifier::ID,
+            accounts: uscribe_verifier::accounts::PokeVerify {
                 config: verifier_config(),
                 scratch: poke_scratch_pda(opener, &wat),
             }
             .to_account_metas(None),
-            data: verifier::instruction::PokeVerify {}.data(),
+            data: uscribe_verifier::instruction::PokeVerify {}.data(),
         };
         self.send(ix, &[])
     }
@@ -664,7 +668,7 @@ impl Env {
         opener: &Keypair,
         router: Option<Pubkey>,
     ) -> TxResult {
-        let mut accounts = verifier::accounts::PokeFinalize {
+        let mut accounts = uscribe_verifier::accounts::PokeFinalize {
             config: verifier_config(),
             scratch: poke_scratch_pda(&opener.pubkey(), &wat),
             payer: opener.pubkey(),
@@ -675,9 +679,9 @@ impl Env {
         .to_account_metas(None);
         accounts.extend(router_metas(router));
         let ix = Instruction {
-            program_id: verifier::ID,
+            program_id: uscribe_verifier::ID,
             accounts,
-            data: verifier::instruction::PokeFinalize {
+            data: uscribe_verifier::instruction::PokeFinalize {
                 wat,
                 payload,
                 proof_uri,
@@ -703,13 +707,13 @@ impl Env {
 
     pub fn poke_close_as(&mut self, wat: [u8; 32], payer: &Keypair) -> TxResult {
         let ix = Instruction {
-            program_id: verifier::ID,
-            accounts: verifier::accounts::PokeClose {
+            program_id: uscribe_verifier::ID,
+            accounts: uscribe_verifier::accounts::PokeClose {
                 scratch: poke_scratch_pda(&payer.pubkey(), &wat),
                 payer: payer.pubkey(),
             }
             .to_account_metas(None),
-            data: verifier::instruction::PokeClose {}.data(),
+            data: uscribe_verifier::instruction::PokeClose {}.data(),
         };
         let p = payer.insecure_clone();
         self.send(ix, &[&p])
@@ -728,13 +732,13 @@ impl Env {
             program_id: uscribe_single_val_consumer::ID,
             accounts: uscribe_single_val_consumer::accounts::InitFactory {
                 factory: val_factory(),
-                verifier_program: verifier::ID,
+                verifier_program: uscribe_verifier::ID,
                 verifier_config: verifier_config(),
                 router_program: uscribe_single_val_router::ID,
                 payer,
                 program: uscribe_single_val_consumer::ID,
                 program_data: program_data_address(&uscribe_single_val_consumer::ID),
-                verifier_program_data: program_data_address(&verifier::ID),
+                verifier_program_data: program_data_address(&uscribe_verifier::ID),
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
@@ -866,31 +870,31 @@ impl Env {
 
         let cu = ComputeBudgetInstruction::set_compute_unit_limit(1_400_000);
         let open = Instruction {
-            program_id: verifier::ID,
-            accounts: verifier::accounts::PokeOpen {
+            program_id: uscribe_verifier::ID,
+            accounts: uscribe_verifier::accounts::PokeOpen {
                 config: verifier_config(),
                 scratch,
                 payer,
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
-            data: verifier::instruction::PokeOpen {
+            data: uscribe_verifier::instruction::PokeOpen {
                 wat,
                 digest: signed_digest,
             }
             .data(),
         };
         let accumulate = Instruction {
-            program_id: verifier::ID,
-            accounts: verifier::accounts::PokeAccumulate {
+            program_id: uscribe_verifier::ID,
+            accounts: uscribe_verifier::accounts::PokeAccumulate {
                 config: verifier_config(),
                 scratch,
                 payer,
             }
             .to_account_metas(None),
-            data: verifier::instruction::PokeAccumulate { sigs }.data(),
+            data: uscribe_verifier::instruction::PokeAccumulate { sigs }.data(),
         };
-        let mut finalize_accounts = verifier::accounts::PokeFinalize {
+        let mut finalize_accounts = uscribe_verifier::accounts::PokeFinalize {
             config: verifier_config(),
             scratch,
             payer,
@@ -909,9 +913,9 @@ impl Env {
             None => finalize_accounts.extend(router_metas(router)),
         }
         let finalize = Instruction {
-            program_id: verifier::ID,
+            program_id: uscribe_verifier::ID,
             accounts: finalize_accounts,
-            data: verifier::instruction::PokeFinalize {
+            data: uscribe_verifier::instruction::PokeFinalize {
                 wat,
                 payload,
                 proof_uri,

@@ -12,7 +12,7 @@ pub struct Programs {
 impl Programs {
     pub const fn declared() -> Self {
         Self {
-            verifier: verifier::ID,
+            verifier: uscribe_verifier::ID,
             consumer: uscribe_single_val_consumer::ID,
             router: uscribe_single_val_router::ID,
         }
@@ -22,7 +22,7 @@ impl Programs {
     /// one has in `target/deploy`.
     pub fn named(&self) -> [(&'static str, solana_sdk::pubkey::Pubkey); 3] {
         [
-            ("verifier", self.verifier),
+            ("uscribe_verifier", self.verifier),
             ("uscribe_single_val_consumer", self.consumer),
             ("uscribe_single_val_router", self.router),
         ]

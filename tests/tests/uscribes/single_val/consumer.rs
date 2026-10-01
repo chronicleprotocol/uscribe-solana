@@ -8,7 +8,7 @@ use solana_sdk::signature::{Keypair, Signer};
 use uscribe_tests::*;
 
 use uscribe_single_val_consumer::{Created, Poked, UScribeSingleValueData};
-use verifier::PokeFinalized;
+use uscribe_verifier::PokeFinalized;
 
 //----------------------------------------------------------------------------
 // create
@@ -24,7 +24,7 @@ fn create() {
     assert_eq!(s.proof_uri, "");
     assert_eq!(s.val, 0);
     assert_eq!(s.age, 0);
-    assert_eq!(s.verifier_program, verifier::ID);
+    assert_eq!(s.verifier_program, uscribe_verifier::ID);
     assert_eq!(s.verifier_config, verifier_config());
     assert_eq!(s.router_program, uscribe_single_val_router::ID);
     assert_eq!(s.router, consumer.router);

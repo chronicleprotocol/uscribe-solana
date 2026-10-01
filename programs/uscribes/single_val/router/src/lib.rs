@@ -7,9 +7,7 @@ declare_id!("4rwYTjb2pjZdGYrsHseCXhBLGHr7MyPRxi6pgyqefkqi");
 /// The largest acceptable router name, in bytes.
 pub const MAX_LEN_NAME: usize = 128;
 
-/// The single_val ABI. A consumer account starts with the 8-byte discriminator,
-/// then `wat`, `val`, `age`, `poke_age` and `poke_slot`. The router reads
-/// everything but the `wat`.
+// The uScribe single_val ABI.
 const VAL_OFFSET: usize = 40;
 const AGE_OFFSET: usize = 56;
 const POKE_AGE_OFFSET: usize = 64;
@@ -61,13 +59,11 @@ pub mod uscribe_single_val_router {
     ///
     /// Only callable by the owner.
     pub fn set_owner(ctx: Context<SetOwner>, new_owner: Pubkey) -> Result<()> {
-        // Return early if possible.
         let f = &mut ctx.accounts.factory;
         if f.owner == new_owner {
             return Ok(());
         }
 
-        // Otherwise update state.
         emit!(OwnerUpdated {
             old_owner: f.owner,
             new_owner
@@ -125,7 +121,7 @@ pub mod uscribe_single_val_router {
         let router = &mut ctx.accounts.router;
         require!(
             router.consumer == Pubkey::default(),
-            RouterError::AlreadyPointed
+            RouterError::AlreadyPointed // TODO: AlreadyInitizlied?
         );
 
         router.consumer_program = ctx.accounts.consumer_program.key();
@@ -136,6 +132,8 @@ pub mod uscribe_single_val_router {
             consumer_program: router.consumer_program,
             consumer: router.consumer,
         });
+
+        // Pull from new consumer.
         pull_from_consumer(router, &ctx.accounts.consumer)
     }
 
@@ -162,6 +160,8 @@ pub mod uscribe_single_val_router {
             consumer_program: router.consumer_program,
             consumer: router.consumer,
         });
+
+        // Pull from new consumer.
         pull_from_consumer(router, &ctx.accounts.consumer)
     }
 
@@ -240,10 +240,13 @@ fn pull_from_consumer(router: &mut Account<Router>, consumer: &AccountInfo) -> R
     let poke_slot = u64::from_le_bytes(data[POKE_SLOT_OFFSET..PREFIX_END].try_into().unwrap());
     drop(data);
 
+    // Decide whether consumer updated since last pull.
     let updated = age != router.age
         || val != router.val
         || poke_age != router.poke_age
         || poke_slot != router.poke_slot;
+
+    // Only update if state actually changed.
     if updated {
         router.val = val;
         router.age = age;
@@ -258,6 +261,7 @@ fn pull_from_consumer(router: &mut Account<Router>, consumer: &AccountInfo) -> R
             poke_slot,
         });
     }
+
     Ok(())
 }
 

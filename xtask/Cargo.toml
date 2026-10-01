@@ -26,6 +26,6 @@ solana-client = "3"
 solana-sdk = "3"
 
 consumer-interface = { path = "../crates/consumer-interface" }
-verifier = { path = "../programs/verifier", features = ["no-entrypoint"] }
+uscribe-verifier = { path = "../programs/verifier", features = ["no-entrypoint"] }
 uscribe-single-val-consumer = { path = "../programs/uscribes/single_val/consumer", features = ["no-entrypoint"] }
 uscribe-single-val-router = { path = "../programs/uscribes/single_val/router", features = ["no-entrypoint"] }

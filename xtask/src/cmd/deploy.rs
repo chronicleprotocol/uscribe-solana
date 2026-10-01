@@ -155,7 +155,7 @@ pub fn verifier(rpc: &Rpc, payer: &Keypair, args: VerifierArgs) -> Result<()> {
         rpc.send(
             &[Instruction {
                 program_id: programs.verifier,
-                accounts: verifier::accounts::Initialize {
+                accounts: uscribe_verifier::accounts::Initialize {
                     config,
                     payer: payer.pubkey(),
                     program: programs.verifier,
@@ -163,7 +163,7 @@ pub fn verifier(rpc: &Rpc, payer: &Keypair, args: VerifierArgs) -> Result<()> {
                     system_program: system_program::ID,
                 }
                 .to_account_metas(None),
-                data: verifier::instruction::Initialize {
+                data: uscribe_verifier::instruction::Initialize {
                     owner: payer.pubkey(),
                     bar: args.bar,
                 }
@@ -181,12 +181,12 @@ pub fn verifier(rpc: &Rpc, payer: &Keypair, args: VerifierArgs) -> Result<()> {
     rpc.send(
         &[Instruction {
             program_id: programs.verifier,
-            accounts: verifier::accounts::OwnerOnly {
+            accounts: uscribe_verifier::accounts::OwnerOnly {
                 config,
                 authority: payer.pubkey(),
             }
             .to_account_metas(None),
-            data: verifier::instruction::Lift {
+            data: uscribe_verifier::instruction::Lift {
                 validators: validators.clone(),
             }
             .data(),
@@ -296,12 +296,12 @@ pub fn set_owner(rpc: &Rpc, payer: &Keypair, args: SetOwnerArgs) -> Result<()> {
     let ix = match args.program.as_str() {
         "verifier" => Instruction {
             program_id: programs.verifier,
-            accounts: verifier::accounts::OwnerOnly {
+            accounts: uscribe_verifier::accounts::OwnerOnly {
                 config: chain::verifier_config(),
                 authority: payer.pubkey(),
             }
             .to_account_metas(None),
-            data: verifier::instruction::SetOwner { new_owner }.data(),
+            data: uscribe_verifier::instruction::SetOwner { new_owner }.data(),
         },
         "router" => Instruction {
             program_id: programs.router,

@@ -121,7 +121,7 @@ fn consumer_init_factory_binds_the_verifier() {
     env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
     env.init_val_factory().unwrap();
     let f: uscribe_single_val_consumer::Factory = env.fetch(&val_factory());
-    assert_eq!(f.verifier_program, verifier::ID);
+    assert_eq!(f.verifier_program, uscribe_verifier::ID);
     assert_eq!(f.verifier_config, verifier_config());
     assert_eq!(f.router_program, uscribe_single_val_router::ID);
 }
@@ -150,7 +150,7 @@ fn router_init_factory_fails_if_program_data_is_another_programs() {
     let mut env = Env::new();
     let mut ix = env.init_router_factory_ix(env.factory_owner.pubkey(), env.payer.pubkey());
     // Account 3 is `program_data`. Same upgrade authority, other program.
-    ix.accounts[3].pubkey = program_data_address(&verifier::ID);
+    ix.accounts[3].pubkey = program_data_address(&uscribe_verifier::ID);
     assert_err(env.send(ix, &[]), "NotUpgradeAuthority");
 }
 
@@ -179,9 +179,9 @@ fn router_init_factory_cannot_run_twice() {
 fn verifier_initialize_emits_owner_and_bar() {
     let mut env = Env::new();
     let meta = env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
-    let owner: verifier::OwnerUpdated = event_of(&meta);
+    let owner: uscribe_verifier::OwnerUpdated = event_of(&meta);
     assert_eq!(owner.new_owner, env.verifier_owner.pubkey());
-    let bar: verifier::BarUpdated = event_of(&meta);
+    let bar: uscribe_verifier::BarUpdated = event_of(&meta);
     assert_eq!((bar.old_bar, bar.new_bar), (0, BAR));
 }
 
@@ -203,7 +203,7 @@ fn router_init_factory_emits_owner_updated() {
 fn consumer_init_factory_rejects_a_verifier_under_another_upgrade_authority() {
     let mut env = Env::new();
     let other = env.outsider.insecure_clone();
-    env.reinstall_program(verifier::ID, "verifier", other.pubkey());
+    env.reinstall_program(uscribe_verifier::ID, "uscribe_verifier", other.pubkey());
     // The verifier's own init needs its authority as the payer.
     let ix = env.init_verifier_ix(env.verifier_owner.pubkey(), BAR, other.pubkey());
     env.send(ix, &[&other]).unwrap();

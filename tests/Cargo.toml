@@ -23,7 +23,7 @@ k256 = { version = "0.13", features = ["ecdsa"] }
 litesvm = "0.13"
 solana-sdk = "3"
 
-verifier = { path = "../programs/verifier", features = ["no-entrypoint"] }
+uscribe-verifier = { path = "../programs/verifier", features = ["no-entrypoint"] }
 uscribe-single-val-consumer = { path = "../programs/uscribes/single_val/consumer", features = ["no-entrypoint"] }
 uscribe-single-val-router = { path = "../programs/uscribes/single_val/router", features = ["no-entrypoint"] }
 consumer-interface = { path = "../crates/consumer-interface" }

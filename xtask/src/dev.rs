@@ -12,7 +12,7 @@ const SBPF_V3: u8 = 0x03;
 
 /// The deployable programs, in dependency-free build order.
 const PROGRAMS: [(&str, &str); 3] = [
-    ("programs/verifier", "verifier"),
+    ("programs/verifier", "uscribe_verifier"),
     (
         "programs/uscribes/single_val/consumer",
         "uscribe_single_val_consumer",
