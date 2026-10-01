@@ -19,8 +19,8 @@ declare_id!("GGSyn1H7HAuw9cKs59rKsmaDyMxX6rY26WwX8ByQWL9o");
 ///
 /// A poke can come in more than one transaction. Signatures collect in a
 /// [`PokeScratch`], one per `(payer, wat)`, until they reach `bar`. The
-/// finalize step then sends the payload to the consumer. The poke authority
-/// signs that CPI. It is the PDA `["poke", poke_digest(args)]`, thus the
+/// finalize step then sends the payload to the consumer. The poke signer
+/// signs that CPI. It is the PDA `["poke", args.digest()]`, thus the
 /// signature is bound to the arguments. A program that receives it cannot
 /// pass it on with a different payload. See the consumer interface crate.
 ///
@@ -176,12 +176,12 @@ pub mod verifier {
     //      signer in the scratch bloom.
     //   3. `poke_finalize(wat, payload, proof_uri)` checks that the scratch
     //      holds `bar` signatures, then pokes the consumer. The poke
-    //      authority `["poke", poke_digest(args)]` signs that CPI.
+    //      signer `["poke", args.digest()]` signs that CPI.
     //
     // There is one scratch per `(payer, wat)`. A relayer uses it again for
     // each poke of the same consumer. `poke_close` returns its rent.
     //
-    // The consumer must check that the signer is the poke authority for the
+    // The consumer must check that the signer is the poke signer for the
     // arguments it receives, and that the `wat` is its own, before it trusts
     // the payload. The poke digest is not the signed message. Thus the
     // consumer needs no knowledge of the signature scheme.
@@ -257,14 +257,14 @@ pub mod verifier {
 
     /// Ends a poke. It checks that the scratch holds `bar` signatures for
     /// `(wat, payload, proof_uri)`, then pokes the consumer. The poke
-    /// authority for those arguments signs that CPI.
+    /// signer for those arguments signs that CPI.
     ///
     /// The scratch stays for the next poke of the same consumer by the same
     /// relayer.
     ///
     /// It fails on a stale scratch, on a digest that does not agree, on a
-    /// scratch below `bar`, and on a `poke_authority` account that is not
-    /// the PDA for the arguments (`WrongPokeAuthority`, from the consumer
+    /// scratch below `bar`, and on a `poke_signer` account that is not
+    /// the PDA for the arguments (`WrongPokeSigner`, from the consumer
     /// interface).
     ///
     /// * `wat` - The consumer id. It must agree with the consumer.
@@ -305,11 +305,11 @@ pub mod verifier {
             consumer: ctx.accounts.consumer.key(),
         });
 
-        // Poke the consumer. The poke authority for `args` signs.
+        // Poke the consumer. The poke signer for `args` signs.
         cpi_poke(
             ctx.program_id,
             ctx.accounts.consumer_program.to_account_info(),
-            ctx.accounts.poke_authority.to_account_info(),
+            ctx.accounts.poke_signer.to_account_info(),
             ctx.accounts.consumer.to_account_info(),
             ctx.remaining_accounts,
             args,
@@ -522,11 +522,11 @@ pub struct PokeFinalize<'info> {
     )]
     pub scratch: Account<'info, PokeScratch>,
     pub payer: Signer<'info>,
-    /// The PDA `["poke", poke_digest(args)]` of this program. It signs the
+    /// The PDA `["poke", args.digest()]` of this program. It signs the
     /// CPI. The digest comes from the arguments, thus the address is checked
     /// at run time.
     /// CHECK: `cpi_poke` derives it and compares.
-    pub poke_authority: UncheckedAccount<'info>,
+    pub poke_signer: UncheckedAccount<'info>,
     /// CHECK: The consumer program to poke (any program exposing `poke`).
     pub consumer_program: UncheckedAccount<'info>,
     /// CHECK: the consumer account. The consumer program validates it.

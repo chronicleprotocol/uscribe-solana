@@ -62,15 +62,15 @@ pub fn router(creator: &Pubkey, nonce: u64) -> Pubkey {
     .0
 }
 
-/// The verifier's poke authority for these finalize arguments: the PDA
-/// `["poke", poke_digest(args)]`.
-pub fn poke_authority(wat: &[u8; 32], payload: &[u8], proof_uri: &str) -> Pubkey {
+/// The verifier's poke signer for these finalize arguments: the PDA
+/// `["poke", args.digest()]`.
+pub fn poke_signer(wat: &[u8; 32], payload: &[u8], proof_uri: &str) -> Pubkey {
     let args = consumer_interface::PokeArgs {
         wat: *wat,
         payload: payload.to_vec(),
         proof_uri: proof_uri.to_string(),
     };
-    consumer_interface::expected_poke_authority(&verifier::ID, &args)
+    args.find_signer(&verifier::ID)
 }
 
 /// One scratch per `(opener, wat)`: a relayer reuses it for every poke of a consumer.
@@ -188,7 +188,7 @@ impl PokeIxs {
             config,
             scratch,
             payer,
-            poke_authority: poke_authority(&wat, &payload, &proof_uri),
+            poke_signer: poke_signer(&wat, &payload, &proof_uri),
             consumer_program: uscribe_single_val_consumer::ID,
             consumer: *consumer,
         }

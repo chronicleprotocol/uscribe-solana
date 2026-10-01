@@ -6,7 +6,7 @@ use solana_sdk_ids::bpf_loader_upgradeable;
 
 use anchor_lang::solana_program::instruction::{AccountMeta, Instruction};
 use anchor_lang::solana_program::program::invoke;
-use consumer_interface::{expected_poke_authority, PokeArgs};
+use consumer_interface::PokeArgs;
 
 declare_id!("3GuVb3xKXzGaMq2vc2koewLkuQvaLGACe6kpxNoFoQ9p");
 
@@ -45,6 +45,33 @@ fn cpi_pull<'info>(
         &[router.clone(), consumer.clone(), router_program.clone()],
     )
     .map_err(Into::into)
+}
+
+/// Decodes `abi.encode(PokeData { uint48 age, uint128 val })` into
+/// `(age, val)`.
+///
+/// The payload is two 32-byte words with the padding on the left. The padding
+/// must be zero, as abi.decode needs.
+fn decode_poke_payload(payload: &[u8]) -> Result<(u64, u128)> {
+    require!(payload.len() == LEN_POKE_PAYLOAD, ConsumerError::BadPayload);
+
+    // Word 0: uint48 age.
+    require!(
+        payload[..AGE_PAD_END] == [0u8; AGE_PAD_END],
+        ConsumerError::BadPayload
+    );
+    let mut age_be = [0u8; 8];
+    age_be[2..].copy_from_slice(&payload[AGE_PAD_END..AGE_END]);
+    let age = u64::from_be_bytes(age_be);
+
+    // Word 1: uint128 val.
+    require!(
+        payload[AGE_END..VAL_PAD_END] == [0u8; VAL_PAD_END - AGE_END],
+        ConsumerError::BadPayload
+    );
+    let val = u128::from_be_bytes(payload[VAL_PAD_END..].try_into().unwrap());
+
+    Ok((age, val))
 }
 
 /// # single_val Consumer
@@ -133,60 +160,46 @@ pub mod uscribe_single_val_consumer {
     /// Takes a poke that the verifier checked.
     ///
     /// `payload` is uScribe's `abi.encode(PokeData { uint48 age, uint128 val })`.
-    /// That is two 32-byte words with padding on the left. The program keeps
-    /// `val` as it is, at [`Consumer::DECIMALS`]. Each `age` must be larger
-    /// than the last.
+    /// Val and age are stored as is, with val expected to be in
+    /// [`Consumer::DECIMALS`] precision. Age is required to be strictly
+    /// monotonically increasing.
     ///
     /// `args`: The `wat`, the `payload` and the `proof_uri`.
     pub fn poke<'info>(ctx: Context<'info, Poke<'info>>, args: PokeArgs) -> Result<()> {
-        // The signer must be the verifier's poke authority for the given arguments.
+        // Fail if verifier did not sign arguments.
+        let expected_signer = args.find_signer(&ctx.accounts.consumer.verifier_program);
         require_keys_eq!(
-            ctx.accounts.poke_authority.key(),
-            expected_poke_authority(&ctx.accounts.consumer.verifier_program, &args),
+            ctx.accounts.poke_signer.key(),
+            expected_signer,
             ConsumerError::NotVerifier
         );
 
-        // Borsh writes a struct as its fields in sequence. Thus this shared
-        // struct has the same bytes as separate arguments.
+        let consumer = &mut ctx.accounts.consumer;
         let PokeArgs {
             wat,
             payload,
             proof_uri,
         } = args;
-        require!(payload.len() == LEN_POKE_PAYLOAD, ConsumerError::BadPayload);
+
+        // Fail if wats mismatch.
+        require!(consumer.wat == wat, ConsumerError::WrongWat);
+
+        // Fail if proof URI exceeds max allowed length.
         require!(
             proof_uri.len() <= MAX_LEN_PROOF_URI,
             ConsumerError::ProofUriTooLong
         );
 
-        // Word 0: uint48 age. The padding must be zero, as abi.decode needs.
-        require!(
-            payload[..AGE_PAD_END] == [0u8; AGE_PAD_END],
-            ConsumerError::BadPayload
-        );
-        let mut age_be = [0u8; 8];
-        age_be[2..].copy_from_slice(&payload[AGE_PAD_END..AGE_END]);
-        let age = u64::from_be_bytes(age_be);
+        // Decode poke payload.
+        let (age, val) = decode_poke_payload(&payload)?;
 
-        // Word 1: uint128 val.
-        require!(
-            payload[AGE_END..VAL_PAD_END] == [0u8; VAL_PAD_END - AGE_END],
-            ConsumerError::BadPayload
-        );
-        let val = u128::from_be_bytes(payload[VAL_PAD_END..].try_into().unwrap());
-
-        let consumer = &mut ctx.accounts.consumer;
-
-        // The wat must agree.
-        require!(consumer.wat == wat, ConsumerError::WrongWat);
-        // The age must increase.
+        // Fail if age not strictly monotonically increasing.
         require!(age > consumer.age, ConsumerError::StaleMessage);
 
-        // Store the new val and age.
+        // Store poke data and emit event.
         consumer.age = age;
         consumer.val = val;
         consumer.proof_uri = proof_uri.clone();
-        let (router_program, bound_router) = (consumer.router_program, consumer.router);
         emit!(Poked {
             consumer: consumer.key(),
             wat,
@@ -195,23 +208,29 @@ pub mod uscribe_single_val_consumer {
             proof_uri
         });
 
-        // Tell the router to pull the new value.
-        let [given_program, router, ..] = ctx.remaining_accounts else {
+        // Get router from context.
+        let [router_program, router, ..] = ctx.remaining_accounts else {
             return err!(ConsumerError::RouterMissing);
         };
+
+        // Fail if program mismatch.
         require_keys_eq!(
-            given_program.key(),
-            router_program,
+            router_program.key(),
+            consumer.router_program,
             ConsumerError::NotRouter
         );
-        require_keys_eq!(router.key(), bound_router, ConsumerError::WrongRouter);
 
-        // Anchor writes the account back only after the handler, but the
-        // router reads it during the CPI. So write it now. Anchor writes it
+        // Fail if router mismatch.
+        require_keys_eq!(router.key(), consumer.router, ConsumerError::WrongRouter);
+
+        // Instruct router to pull updated state.
+        //
+        // Note that Anchor writes the account back only after the handler, but
+        // the router reads it during the CPI. So write it now. Anchor writes it
         // again after, which is harmless.
         ctx.accounts.consumer.exit(&crate::ID)?;
         cpi_pull(
-            given_program,
+            router_program,
             router,
             &ctx.accounts.consumer.to_account_info(),
         )
@@ -234,6 +253,7 @@ pub mod uscribe_single_val_consumer {
         Ok(())
     }
 
+    // TODO: Why read_with_age but SDK only uses read?
     /// Returns the latest `(val, age)`. It fails if the consumer holds no
     /// value.
     pub fn read_with_age(ctx: Context<Read>) -> Result<()> {
@@ -258,7 +278,7 @@ pub mod uscribe_single_val_consumer {
 #[account]
 #[derive(InitSpace)]
 pub struct Factory {
-    /// The verifier program this factory trusts. Its poke authority signs
+    /// The verifier program this factory trusts. Its poke signer signs
     /// each `poke` CPI.
     pub verifier_program: Pubkey,
     /// The verifier config PDA. It holds the validator set and `bar`.
@@ -287,7 +307,7 @@ pub struct Consumer {
 
     /// Copied from the factory: the verifier program this consumer is poked
     /// by.
-    /// Its poke authority for the message signs each `poke`.
+    /// Its poke signer for the message signs each `poke`.
     pub verifier_program: Pubkey,
     /// Copied from the factory: the verifier config PDA.
     pub verifier_config: Pubkey,
@@ -400,11 +420,11 @@ pub struct Create<'info> {
 }
 
 /// The context of the verifier's `poke` CPI. The CPI fixes the account order:
-/// 0 is the poke authority, which signs, and 1 is the consumer.
+/// 0 is the poke signer, which signs, and 1 is the consumer.
 #[derive(Accounts)]
 pub struct Poke<'info> {
-    /// The verifier's poke authority. The handler derives and compares it.
-    pub poke_authority: Signer<'info>,
+    /// The verifier's poke signer. The handler derives and compares it.
+    pub poke_signer: Signer<'info>,
     /// The seeds prove this is a consumer the factory made.
     #[account(
         mut,
@@ -454,7 +474,7 @@ pub struct Poked {
 pub enum ConsumerError {
     #[msg("Payload is not an abi-encoded PokeData(uint48 age, uint128 val)")]
     BadPayload,
-    #[msg("Signer is not the trusted verifier's poke authority for this message")]
+    #[msg("Signer is not the trusted verifier's poke signer for this message")]
     NotVerifier,
     #[msg("Consumer wat does not match the poked wat")]
     WrongWat,

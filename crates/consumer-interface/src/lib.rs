@@ -1,16 +1,23 @@
-//! # uScribe consumer interface
+//! # uScribe Consumer Interface
 //!
 //! The verifier and each consumer share this crate. It holds the `poke` ABI:
-//! the discriminator, the arguments, the CPI helper, and the poke authority.
+//! the discriminator, the arguments, the CPI helper, and the poke signer.
 //!
-//! ## The poke authority
+//! ## The Poke Signer
 //!
 //! The verifier signs each `poke` CPI with a PDA of its own program at
-//! `["poke", poke_digest(args)]`, where [`poke_digest`] is a keccak over the
+//! `["poke", args.digest()]`, where [`PokeArgs::digest`] is a keccak over the
 //! arguments. A consumer recomputes that digest from the arguments it
 //! receives and requires the signer to be that PDA, see
-//! [`expected_poke_authority`].
-
+//! [`PokeArgs::find_signer`].
+//!
+//! The seeds hold the arguments, thus the signer is not a standing role. It
+//! is one address per message, and signing as it is the verifier's signature
+//! over exactly those arguments.
+//!
+//! ---
+//!
+//! Chronicle Labs, Inc. · Security contact: <security@chroniclelabs.org>
 use anchor_lang::prelude::*;
 use solana_program::instruction::{AccountMeta, Instruction};
 use solana_program::keccak;
@@ -20,6 +27,10 @@ use solana_program::program::invoke_signed;
 /// `sha256("global:poke")[..8]`.
 pub const POKE_DISCRIMINATOR: [u8; 8] = [46, 24, 16, 107, 212, 9, 17, 5];
 
+/// The seed of the poke signer. The full seeds are
+/// `["poke", args.digest()]`.
+pub const POKE_SIGNER_SEED: &[u8] = b"poke";
+
 /// The arguments of `poke`, in the order Anchor writes them.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
 pub struct PokeArgs {
@@ -28,76 +39,71 @@ pub struct PokeArgs {
     pub proof_uri: String,
 }
 
-/// The seed of the poke authority. The full seeds are
-/// `["poke", poke_digest(args)]`.
-pub const POKE_AUTHORITY_SEED: &[u8] = b"poke";
+impl PokeArgs {
+    /// Returns a digest equal to the inner hash of the Chronicle Signed Message
+    /// without the scheme tag.
+    pub fn digest(&self) -> [u8; 32] {
+        keccak::hashv(&[
+            &self.wat,
+            &keccak::hash(&self.payload).to_bytes(),
+            &keccak::hash(self.proof_uri.as_bytes()).to_bytes(),
+        ])
+        .to_bytes()
+    }
 
-/// `keccak(wat ++ keccak(payload) ++ keccak(proof_uri))`: the inner hash of
-/// the Chronicle Signed Message without the scheme word.
-pub fn poke_digest(args: &PokeArgs) -> [u8; 32] {
-    keccak::hashv(&[
-        &args.wat,
-        &keccak::hash(&args.payload).to_bytes(),
-        &keccak::hash(args.proof_uri.as_bytes()).to_bytes(),
-    ])
-    .to_bytes()
-}
+    /// Returns the poke signer that must sign a `poke` with these arguments.
+    pub fn find_signer(&self, verifier_program: &Pubkey) -> Pubkey {
+        self.find_signer_with_bump(verifier_program).0
+    }
 
-/// Returns the poke authority of `verifier_program` for a poke digest, and
-/// its bump.
-pub fn poke_authority(verifier_program: &Pubkey, digest: &[u8; 32]) -> (Pubkey, u8) {
-    Pubkey::find_program_address(&[POKE_AUTHORITY_SEED, digest], verifier_program)
-}
-
-/// Returns the poke authority that must sign a `poke` with `args`.
-pub fn expected_poke_authority(verifier_program: &Pubkey, args: &PokeArgs) -> Pubkey {
-    poke_authority(verifier_program, &poke_digest(args)).0
+    /// Returns the poke signer that must sign a `poke` with these arguments,
+    /// and its bump.
+    pub fn find_signer_with_bump(&self, verifier_program: &Pubkey) -> (Pubkey, u8) {
+        let digest = self.digest();
+        Pubkey::find_program_address(&[POKE_SIGNER_SEED, &digest], verifier_program)
+    }
 }
 
 #[error_code(offset = 7000)]
 pub enum PokeError {
-    #[msg("Poke authority is not the PDA for these poke arguments")]
-    WrongPokeAuthority,
+    #[msg("Poke signer is not the PDA for these poke arguments")]
+    WrongPokeSigner,
 }
 
-/// Calls `poke` on `consumer_program`, signed by the poke authority for
-/// `args`.
+/// Calls `poke` on `consumer_program`, signed by the poke signer that `args`
+/// derives under `verifier_program`.
 ///
 /// Account order, which every consumer must accept:
-///   0: authority (signer)
+///   0: poke signer (signer)
 ///   1: consumer (writable)
 ///   2..: extra, passed on as given
 pub fn cpi_poke<'info>(
     verifier_program: &Pubkey,
     consumer_program: AccountInfo<'info>,
-    authority: AccountInfo<'info>,
-    store: AccountInfo<'info>,
+    poke_signer: AccountInfo<'info>,
+    consumer: AccountInfo<'info>,
     extra: &[AccountInfo<'info>],
     args: PokeArgs,
 ) -> Result<()> {
-    // Compute the poke digest to derive the signing authority from.
-    let digest = poke_digest(&args);
-    let (expected, bump) = poke_authority(verifier_program, &digest);
+    // Fail early if given signer does not match actual one.
+    let (actual_signer, bump) = args.find_signer_with_bump(verifier_program);
+    require_keys_eq!(*poke_signer.key, actual_signer, PokeError::WrongPokeSigner);
 
-    // Require that the derived poke authority matches that passed by the caller.
-    require_keys_eq!(*authority.key, expected, PokeError::WrongPokeAuthority);
-
-    let seeds: &[&[u8]] = &[POKE_AUTHORITY_SEED, &digest, &[bump]];
-
-    // Construct the ix call args
+    // Construct the ix call args.
     let mut data = POKE_DISCRIMINATOR.to_vec();
     args.serialize(&mut data)?;
 
     // Construct the ix call accounts.
     let mut metas = Vec::with_capacity(2 + extra.len());
-    // Read-only. The authority only proves who pokes.
-    metas.push(AccountMeta::new_readonly(*authority.key, true));
-    metas.push(AccountMeta::new(*store.key, false));
-
-    // Construct the ix call infos.
     let mut infos = Vec::with_capacity(3 + extra.len());
-    infos.push(authority);
-    infos.push(store);
+
+    // Read-only. The poke signer only proves who pokes.
+    metas.push(AccountMeta::new_readonly(*poke_signer.key, true));
+    infos.push(poke_signer);
+
+    metas.push(AccountMeta::new(*consumer.key, false));
+    infos.push(consumer);
+
     for acc in extra {
         metas.push(AccountMeta {
             pubkey: *acc.key,
@@ -107,13 +113,16 @@ pub fn cpi_poke<'info>(
         infos.push(acc.clone());
     }
 
-    // Construct the ix and invoke it with the authority's seeds.
+    let program_id = *consumer_program.key;
+    infos.push(consumer_program);
+
+    // Construct ix and send poke with signer's seeds.
     let ix = Instruction {
-        program_id: *consumer_program.key,
+        program_id,
         accounts: metas,
         data,
     };
-    infos.push(consumer_program);
+    let seeds: &[&[u8]] = &[POKE_SIGNER_SEED, &args.digest(), &[bump]];
     invoke_signed(&ix, &infos, &[seeds]).map_err(Into::into)
 }
 
@@ -125,6 +134,11 @@ mod tests {
     #[test]
     fn poke_discriminator_matches_anchor_preimage() {
         assert_eq!(POKE_DISCRIMINATOR, hash(b"global:poke").to_bytes()[..8]);
+    }
+
+    #[test]
+    fn poke_signer_seed_is_pinned() {
+        assert_eq!(POKE_SIGNER_SEED, b"poke");
     }
 }
 
@@ -162,11 +176,11 @@ mod proptests {
             let mut words = wat.to_vec();
             words.extend_from_slice(&keccak::hash(&payload).to_bytes());
             words.extend_from_slice(&keccak::hash(proof_uri.as_bytes()).to_bytes());
-            prop_assert_eq!(poke_digest(&args), keccak::hash(&words).to_bytes());
+            prop_assert_eq!(args.digest(), keccak::hash(&words).to_bytes());
         }
 
         /// A change to any argument changes the poke digest, and so the
-        /// authority.
+        /// signer.
         #[test]
         fn poke_digest_binds_every_argument(
             wat: [u8; 32],
@@ -175,22 +189,22 @@ mod proptests {
             extra: u8,
         ) {
             let args = PokeArgs { wat, payload: payload.clone(), proof_uri: proof_uri.clone() };
-            let base = poke_digest(&args);
+            let base = args.digest();
             let mut other = args.clone();
             other.wat[0] ^= 1;
-            prop_assert_ne!(base, poke_digest(&other));
+            prop_assert_ne!(base, other.digest());
             let mut other = args.clone();
             other.payload.push(extra);
-            prop_assert_ne!(base, poke_digest(&other));
+            prop_assert_ne!(base, other.digest());
             let mut other = args.clone();
             other.proof_uri.push('x');
-            prop_assert_ne!(base, poke_digest(&other));
+            prop_assert_ne!(base, other.digest());
             // A byte that moves from the payload to the URI changes it.
             if !payload.is_empty() {
                 let mut moved = args.clone();
                 let last = moved.payload.pop().unwrap();
                 moved.proof_uri.insert(0, last as char);
-                prop_assert_ne!(base, poke_digest(&moved));
+                prop_assert_ne!(base, moved.digest());
             }
         }
 

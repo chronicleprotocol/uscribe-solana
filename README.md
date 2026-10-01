@@ -11,7 +11,7 @@ This program maintains a global config PDA with a validator set stored in the
 Ethereum address format and a `bar` value. All oracle updates, called `pokes`,
 must be signed by `bar` validators from the config set.
 
-The forward is a CPI signed by the verifier's *poke authority*, the PDA
+The forward is a CPI signed by the verifier's *poke signer*, the PDA
 `["poke", keccak(wat ++ keccak(payload) ++ keccak(proof_uri))]` over the poke
 arguments. A consumer recomputes that digest from the arguments it receives and
 requires that PDA as the signer. It needs no knowledge of how, and which,

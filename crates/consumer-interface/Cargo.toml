@@ -1,7 +1,7 @@
 [package]
 name = "consumer-interface"
 version = "0.1.0"
-description = "The uScribe consumer interface: how the receiver forwards verified payloads to consumers"
+description = "Chronicle Protocol's uScribe consumer interface"
 edition = "2021"
 
 [lib]

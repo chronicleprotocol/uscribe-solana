@@ -172,7 +172,7 @@ fn poke_finalize_fails_if_the_message_does_not_match() {
                 config: verifier_config(),
                 scratch: poke_scratch_pda(&env.payer.pubkey(), &consumer.wat),
                 payer: env.payer.pubkey(),
-                poke_authority: poke_authority_pda(&consumer.wat, &other_payload, &proof_uri),
+                poke_signer: poke_signer_pda(&consumer.wat, &other_payload, &proof_uri),
                 consumer_program: uscribe_single_val_consumer::ID,
                 consumer: consumer.address,
             },
@@ -559,7 +559,7 @@ fn poke_accumulate_emits_the_signers_of_each_batch() {
 }
 
 #[test]
-fn poke_finalize_fails_if_the_poke_authority_is_not_for_this_message() {
+fn poke_finalize_fails_if_the_poke_signer_is_not_for_this_message() {
     let mut env = Env::bootstrapped(); // bar = 1
     let consumer = env.create_consumer("ETH/USD");
     let payload = encode_poke_data(1_000_000, 3000 * E18);
@@ -570,7 +570,7 @@ fn poke_finalize_fails_if_the_poke_authority_is_not_for_this_message() {
         .unwrap();
 
     // The authority of a different message, and a random key.
-    let other = poke_authority_pda(&consumer.wat, &encode_poke_data(2_000_000, E18), &proof_uri);
+    let other = poke_signer_pda(&consumer.wat, &encode_poke_data(2_000_000, E18), &proof_uri);
     for wrong in [other, solana_sdk::pubkey::Pubkey::new_unique()] {
         let ix = solana_sdk::instruction::Instruction {
             program_id: verifier::ID,
@@ -579,7 +579,7 @@ fn poke_finalize_fails_if_the_poke_authority_is_not_for_this_message() {
                     config: verifier_config(),
                     scratch: poke_scratch_pda(&env.payer.pubkey(), &consumer.wat),
                     payer: env.payer.pubkey(),
-                    poke_authority: wrong,
+                    poke_signer: wrong,
                     consumer_program: uscribe_single_val_consumer::ID,
                     consumer: consumer.address,
                 },
@@ -591,7 +591,7 @@ fn poke_finalize_fails_if_the_poke_authority_is_not_for_this_message() {
                 proof_uri: proof_uri.clone(),
             }),
         };
-        assert_err(env.send(ix, &[]), "WrongPokeAuthority");
+        assert_err(env.send(ix, &[]), "WrongPokeSigner");
     }
     let s: uscribe_single_val_consumer::Consumer = env.fetch(&consumer.address);
     assert_eq!(s.age, 0, "the consumer was never poked");
@@ -657,7 +657,7 @@ fn scratch_instructions_refuse_another_relayers_scratch() {
                 config: verifier_config(),
                 scratch: victim,
                 payer: outsider.pubkey(),
-                poke_authority: poke_authority_pda(&consumer.wat, &payload, &proof_uri),
+                poke_signer: poke_signer_pda(&consumer.wat, &payload, &proof_uri),
                 consumer_program: uscribe_single_val_consumer::ID,
                 consumer: consumer.address,
             },
@@ -734,7 +734,7 @@ fn poke_finalize_fails_if_the_wat_is_not_the_scratch_wat() {
             config: verifier_config(),
             scratch: poke_scratch_pda(&env.payer.pubkey(), &eth.wat),
             payer: env.payer.pubkey(),
-            poke_authority: poke_authority_pda(&btc.wat, &payload, &proof_uri),
+            poke_signer: poke_signer_pda(&btc.wat, &payload, &proof_uri),
             consumer_program: uscribe_single_val_consumer::ID,
             consumer: btc.address,
         },
