@@ -1,7 +1,7 @@
 [package]
 name = "poke-forwarder"
 version = "0.1.0"
-description = "Test-only program: forwards a poke authority with a payload of its own"
+description = "Test-only program: forwards a poke signer with a payload of its own"
 edition = "2021"
 publish = false
 

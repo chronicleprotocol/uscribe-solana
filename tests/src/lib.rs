@@ -214,15 +214,15 @@ pub fn poke_scratch_pda(payer: &Pubkey, wat: &[u8; 32]) -> Pubkey {
     .0
 }
 
-/// The verifier's poke authority for these finalize arguments: the PDA
-/// `["poke", poke_digest(args)]`.
-pub fn poke_authority_pda(wat: &[u8; 32], payload: &[u8], proof_uri: &str) -> Pubkey {
+/// The verifier's poke signer for these finalize arguments: the PDA
+/// `["poke", args.digest()]`.
+pub fn poke_signer_pda(wat: &[u8; 32], payload: &[u8], proof_uri: &str) -> Pubkey {
     let args = consumer_interface::PokeArgs {
         wat: *wat,
         payload: payload.to_vec(),
         proof_uri: proof_uri.to_string(),
     };
-    consumer_interface::expected_poke_authority(&verifier::ID, &args)
+    args.find_signer(&verifier::ID)
 }
 
 pub fn program_data_address(program_id: &Pubkey) -> Pubkey {
@@ -621,7 +621,7 @@ impl Env {
             config: verifier_config(),
             scratch: poke_scratch_pda(&opener.pubkey(), &wat),
             payer: opener.pubkey(),
-            poke_authority: poke_authority_pda(&wat, &payload, &proof_uri),
+            poke_signer: poke_signer_pda(&wat, &payload, &proof_uri),
             consumer_program: uscribe_single_val_consumer::ID,
             consumer,
         }
@@ -847,7 +847,7 @@ impl Env {
             config: verifier_config(),
             scratch,
             payer,
-            poke_authority: poke_authority_pda(&wat, &payload, &proof_uri),
+            poke_signer: poke_signer_pda(&wat, &payload, &proof_uri),
             consumer_program: uscribe_single_val_consumer::ID,
             consumer: args.consumer.unwrap_or(consumer.address),
         }

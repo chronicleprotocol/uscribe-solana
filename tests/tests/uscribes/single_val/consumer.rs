@@ -261,7 +261,7 @@ fn poke_fails_if_the_caller_is_not_the_verifier() {
         program_id: uscribe_single_val_consumer::ID,
         accounts: anchor_lang::ToAccountMetas::to_account_metas(
             &uscribe_single_val_consumer::accounts::Poke {
-                poke_authority: env.outsider.pubkey(),
+                poke_signer: env.outsider.pubkey(),
                 consumer: consumer.address,
             },
             None,
@@ -389,14 +389,14 @@ fn create_lets_two_consumers_share_a_router() {
 }
 
 //----------------------------------------------------------------------------
-// Poke authority
+// Poke signer
 
 //----------------------------------------------------------------------------
-// The poke authority binds the verifier program
+// The poke signer binds the verifier program
 
 /// The forwarder shows the digest binds; this shows the program id binds.
 #[test]
-fn poke_fails_if_another_program_signs_with_its_own_poke_authority() {
+fn poke_fails_if_another_program_signs_with_its_own_poke_signer() {
     let mut env = Env::bootstrapped();
     let consumer = env.create_consumer("ETH/USD");
     let rogue = env.install_program("rogue_verifier");
@@ -407,7 +407,7 @@ fn poke_fails_if_another_program_signs_with_its_own_poke_authority() {
         payload: encode_poke_data(age, E18),
         proof_uri: "ipfs://p".into(),
     };
-    let authority = consumer_interface::expected_poke_authority(&rogue, &args);
+    let authority = args.find_signer(&rogue);
     let ix = Instruction {
         program_id: rogue,
         accounts: vec![
