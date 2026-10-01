@@ -67,7 +67,8 @@ pub enum PokeError {
     WrongPokeSigner,
 }
 
-/// Calls `poke` on `consumer_program`, signed by the poke signer for `args`.
+/// Calls `poke` on `consumer_program`, signed by the poke signer that `args`
+/// derives under `verifier_program`.
 ///
 /// Account order, which every consumer must accept:
 ///   0: poke signer (signer)
@@ -93,14 +94,15 @@ pub fn cpi_poke<'info>(
 
     // Construct the ix call accounts.
     let mut metas = Vec::with_capacity(2 + extra.len());
+    let mut infos = Vec::with_capacity(3 + extra.len());
+
     // Read-only. The poke signer only proves who pokes.
     metas.push(AccountMeta::new_readonly(*poke_signer.key, true));
-    metas.push(AccountMeta::new(*consumer.key, false));
-
-    // Construct the ix call infos.
-    let mut infos = Vec::with_capacity(3 + extra.len());
     infos.push(poke_signer);
+
+    metas.push(AccountMeta::new(*consumer.key, false));
     infos.push(consumer);
+
     for acc in extra {
         metas.push(AccountMeta {
             pubkey: *acc.key,
@@ -110,13 +112,15 @@ pub fn cpi_poke<'info>(
         infos.push(acc.clone());
     }
 
+    let program_id = *consumer_program.key;
+    infos.push(consumer_program);
+
     // Construct the ix and invoke it with the poke signer's seeds.
     let ix = Instruction {
-        program_id: *consumer_program.key,
+        program_id,
         accounts: metas,
         data,
     };
-    infos.push(consumer_program);
     invoke_signed(&ix, &infos, &[seeds]).map_err(Into::into)
 }
 
