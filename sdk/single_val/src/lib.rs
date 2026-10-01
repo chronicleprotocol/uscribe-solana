@@ -3,10 +3,15 @@
 //! Reads a Chronicle price from a router account. No CPI, no other account,
 //! and no dependency beyond the account, error and pubkey crates.
 //!
-//! ```ignore
-//! use uscribe_single_val_sdk::read;
+//! ```
+//! use solana_account_info::AccountInfo;
+//! use uscribe_single_val_sdk::{read, ReadError, ValueAge};
 //!
-//! let ValueAge { val, age } = read(router)?;
+//! /// The oracle applies no staleness limit. Each reader applies its own.
+//! fn price_if_fresh(router: &AccountInfo, now: u64) -> Result<Option<u128>, ReadError> {
+//!     let ValueAge { val, age } = read(router)?;
+//!     Ok((now.saturating_sub(age) <= 3600).then_some(val))
+//! }
 //! ```
 //!
 //! `val` is 18-decimal fixed point. `age` is the unix time of the value. The
@@ -21,12 +26,14 @@
 
 #![deny(missing_docs)]
 
+use std::fmt;
+
 use solana_account_info::AccountInfo;
 use solana_program_error::ProgramError;
 use solana_pubkey::{pubkey, Pubkey};
 
 /// The router program.
-pub const VAL_CONSUMER_ROUTER_ID: Pubkey = pubkey!("4rwYTjb2pjZdGYrsHseCXhBLGHr7MyPRxi6pgyqefkqi");
+pub const ROUTER_PROGRAM_ID: Pubkey = pubkey!("4rwYTjb2pjZdGYrsHseCXhBLGHr7MyPRxi6pgyqefkqi");
 
 /// Anchor discriminator of the `Router` account:
 /// `sha256("account:Router")[..8]`.
@@ -87,6 +94,22 @@ impl From<ReadError> for ProgramError {
     }
 }
 
+impl fmt::Display for ReadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            ReadError::InvalidOwner => "the expected program does not own the account",
+            ReadError::InvalidRoute => {
+                "not a router: too short, wrong discriminator, or an unreadable name"
+            }
+            ReadError::NotValAgeStore => "the account is too small for the val/age prefix",
+            ReadError::NoValue => "the router holds no value",
+            ReadError::AccountBorrowFailed => "the account data is not available",
+        })
+    }
+}
+
+impl std::error::Error for ReadError {}
+
 /// Reads `(val, age)` from a router. No CPI is necessary.
 ///
 /// It fails with [`ReadError::NoValue`] while the router holds no value. Apply
@@ -137,7 +160,7 @@ pub mod parse {
 
     /// Parses a router account. It checks the owner and the discriminator.
     pub fn router(data: &[u8], owner: &Pubkey) -> Result<Router, ReadError> {
-        if owner != &VAL_CONSUMER_ROUTER_ID {
+        if owner != &ROUTER_PROGRAM_ID {
             return Err(ReadError::InvalidOwner);
         }
         if data.len() < ROUTER_FIXED_END || data[..8] != ROUTER_DISCRIMINATOR {
@@ -250,7 +273,7 @@ mod tests {
         let nonce = 11u64;
         let (key, bump) = Pubkey::find_program_address(
             &[ROUTER_SEED, creator.as_ref(), &nonce.to_le_bytes()],
-            &VAL_CONSUMER_ROUTER_ID,
+            &ROUTER_PROGRAM_ID,
         );
         let router = uscribe_single_val_router::Router {
             wat: [3u8; 32],
@@ -281,7 +304,7 @@ mod tests {
             false,
             &mut lamports,
             &mut data,
-            &VAL_CONSUMER_ROUTER_ID,
+            &ROUTER_PROGRAM_ID,
             false,
         );
         assert_eq!(
@@ -314,7 +337,7 @@ mod tests {
             false,
             &mut lamports,
             &mut data,
-            &VAL_CONSUMER_ROUTER_ID,
+            &ROUTER_PROGRAM_ID,
             false,
         );
         assert_eq!(read(&info), Err(ReadError::NoValue));
@@ -330,7 +353,7 @@ mod tests {
 
     #[test]
     fn router_id_matches() {
-        assert_eq!(uscribe_single_val_router::ID, VAL_CONSUMER_ROUTER_ID);
+        assert_eq!(uscribe_single_val_router::ID, ROUTER_PROGRAM_ID);
     }
 
     /// The consumer builds the `pull` CPI by hand. Thus its discriminator
@@ -353,7 +376,7 @@ mod tests {
         let router = a_router();
         let data = account_bytes(uscribe_single_val_router::Router::DISCRIMINATOR, &router);
         assert_eq!(data.len(), ROUTER_FIXED_END + router.name.len());
-        let parsed = parse::router(&data, &VAL_CONSUMER_ROUTER_ID).unwrap();
+        let parsed = parse::router(&data, &ROUTER_PROGRAM_ID).unwrap();
         assert_eq!(parsed.wat, router.wat);
         assert_eq!(parsed.val, router.val);
         assert_eq!(parsed.age, router.age);
@@ -372,7 +395,7 @@ mod tests {
         let mut router = a_router();
         router.name = "BTC/USD".into();
         let data = account_bytes(uscribe_single_val_router::Router::DISCRIMINATOR, &router);
-        let parsed = parse::router(&data, &VAL_CONSUMER_ROUTER_ID).unwrap();
+        let parsed = parse::router(&data, &ROUTER_PROGRAM_ID).unwrap();
         assert_eq!(parsed.name, "BTC/USD");
         assert_eq!(parsed.decimals, VAL_DECIMALS);
     }
@@ -532,7 +555,7 @@ mod proptests {
             let mut data = uscribe_single_val_router::Router::DISCRIMINATOR.to_vec();
             router.serialize(&mut data).unwrap();
 
-            let parsed = parse::router(&data, &VAL_CONSUMER_ROUTER_ID).unwrap();
+            let parsed = parse::router(&data, &ROUTER_PROGRAM_ID).unwrap();
             prop_assert_eq!(parsed.wat, router.wat);
             prop_assert_eq!(parsed.val, router.val);
             prop_assert_eq!(parsed.age, router.age);
@@ -568,7 +591,7 @@ mod proptests {
             prop_assume!(disc != ROUTER_DISCRIMINATOR);
             let mut bad = data;
             bad[..8].copy_from_slice(&disc);
-            prop_assert_eq!(parse::router(&bad, &VAL_CONSUMER_ROUTER_ID), Err(ReadError::InvalidRoute));
+            prop_assert_eq!(parse::router(&bad, &ROUTER_PROGRAM_ID), Err(ReadError::InvalidRoute));
         }
     }
 }
