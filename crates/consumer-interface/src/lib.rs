@@ -14,7 +14,10 @@
 //! The seeds hold the arguments, thus the signer is not a standing role. It
 //! is one address per message, and signing as it is the verifier's signature
 //! over exactly those arguments.
-
+///
+/// ---
+///
+/// Chronicle Labs, Inc. · Security contact: <security@chroniclelabs.org>
 use anchor_lang::prelude::*;
 use solana_program::instruction::{AccountMeta, Instruction};
 use solana_program::keccak;
