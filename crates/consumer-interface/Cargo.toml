@@ -3,6 +3,7 @@ name = "consumer-interface"
 version = "0.1.0"
 description = "Chronicle Protocol's uScribe consumer interface"
 edition = "2021"
+rust-version = "1.89"
 license = "MIT"
 repository = "https://github.com/chronicleprotocol/uscribe-solana"
 publish = false

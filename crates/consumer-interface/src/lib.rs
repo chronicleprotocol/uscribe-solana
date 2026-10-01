@@ -18,6 +18,7 @@
 //! ---
 //!
 //! Chronicle Labs, Inc. · Security contact: <security@chroniclelabs.org>
+
 use anchor_lang::prelude::*;
 use solana_program::instruction::{AccountMeta, Instruction};
 use solana_program::keccak;
@@ -34,8 +35,11 @@ pub const POKE_SIGNER_SEED: &[u8] = b"poke";
 /// The arguments of `poke`, in the order Anchor writes them.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
 pub struct PokeArgs {
+    /// The oracle identifier the poke is for.
     pub wat: [u8; 32],
+    /// The signed payload. This crate does not read it.
     pub payload: Vec<u8>,
+    /// The URI of the proof. This crate does not read it.
     pub proof_uri: String,
 }
 
@@ -64,19 +68,30 @@ impl PokeArgs {
     }
 }
 
+/// Why a CPI did not go out.
+///
+/// The offset clears Anchor's user error base of 6000, so these do not collide
+/// with the errors of whichever program calls [`cpi_poke`].
 #[error_code(offset = 7000)]
 pub enum PokeError {
-    #[msg("Poke signer is not the PDA for these poke arguments")]
+    /// The given signer is not the PDA for these arguments.
+    #[msg("wrong poke signer")]
     WrongPokeSigner,
 }
 
 /// Calls `poke` on `consumer_program`, signed by the poke signer that `args`
 /// derives under `verifier_program`.
 ///
-/// Account order, which every consumer must accept:
-///   0: poke signer (signer)
-///   1: consumer (writable)
-///   2..: extra, passed on as given
+/// The account order every consumer must accept is the poke signer, which
+/// signs, then the consumer, which is writable, then any extra accounts passed
+/// on as given.
+///
+/// Fails if:
+/// * `poke_signer` is not the PDA for `args`
+/// * The consumer refuses the poke
+///
+/// Arguments:
+/// * `args` - The `wat`, the `payload` and the `proof_uri`.
 pub fn cpi_poke<'info>(
     verifier_program: &Pubkey,
     consumer_program: AccountInfo<'info>,
@@ -85,15 +100,12 @@ pub fn cpi_poke<'info>(
     extra: &[AccountInfo<'info>],
     args: PokeArgs,
 ) -> Result<()> {
-    // Fail early if given signer does not match actual one.
     let (actual_signer, bump) = args.find_signer_with_bump(verifier_program);
     require_keys_eq!(*poke_signer.key, actual_signer, PokeError::WrongPokeSigner);
 
-    // Construct the ix call args.
     let mut data = POKE_DISCRIMINATOR.to_vec();
     args.serialize(&mut data)?;
 
-    // Construct the ix call accounts.
     let mut metas = Vec::with_capacity(2 + extra.len());
     let mut infos = Vec::with_capacity(3 + extra.len());
 
@@ -116,7 +128,6 @@ pub fn cpi_poke<'info>(
     let program_id = *consumer_program.key;
     infos.push(consumer_program);
 
-    // Construct ix and send poke with signer's seeds.
     let ix = Instruction {
         program_id,
         accounts: metas,
@@ -129,6 +140,7 @@ pub fn cpi_poke<'info>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
     use solana_program::hash::hash;
 
     #[test]
@@ -140,17 +152,10 @@ mod tests {
     fn poke_signer_seed_is_pinned() {
         assert_eq!(POKE_SIGNER_SEED, b"poke");
     }
-}
-
-#[cfg(test)]
-mod proptests {
-    use super::*;
-    use proptest::prelude::*;
 
     proptest! {
-        /// `PokeArgs` is the sender/receiver ABI: it must round-trip exactly.
         #[test]
-        fn poke_args_round_trip(
+        fn prop_poke_args_round_trip(
             wat: [u8; 32],
             payload in prop::collection::vec(any::<u8>(), 0..128),
             proof_uri in ".{0,64}",
@@ -164,10 +169,8 @@ mod proptests {
             prop_assert_eq!(back.proof_uri, proof_uri);
         }
 
-        /// The poke digest is three words hashed: the wat, the keccak of the
-        /// payload, and the keccak of the URI.
         #[test]
-        fn poke_digest_is_the_keccak_of_three_words(
+        fn prop_poke_digest_is_keccak_of_three_words(
             wat: [u8; 32],
             payload in prop::collection::vec(any::<u8>(), 0..128),
             proof_uri in ".{0,64}",
@@ -179,10 +182,8 @@ mod proptests {
             prop_assert_eq!(args.digest(), keccak::hash(&words).to_bytes());
         }
 
-        /// A change to any argument changes the poke digest, and so the
-        /// signer.
         #[test]
-        fn poke_digest_binds_every_argument(
+        fn prop_poke_digest_binds_every_argument(
             wat: [u8; 32],
             payload in prop::collection::vec(any::<u8>(), 0..64),
             proof_uri in "[a-z]{0,16}",
@@ -208,10 +209,8 @@ mod proptests {
             }
         }
 
-        /// Borsh writes a struct as its fields back-to-back, which is why the
-        /// consumer can take `PokeArgs` where the CPI serializes the fields.
         #[test]
-        fn poke_args_encodes_as_its_fields(
+        fn prop_poke_args_encodes_as_its_fields(
             wat: [u8; 32],
             payload in prop::collection::vec(any::<u8>(), 0..64),
             proof_uri in ".{0,32}",
