@@ -29,6 +29,7 @@ uscribe-single-val-consumer = { path = "../programs/uscribes/single_val/consumer
 uscribe-single-val-router = { path = "../programs/uscribes/single_val/router", features = ["no-entrypoint"] }
 consumer-interface = { path = "../crates/consumer-interface" }
 uscribe-single-val-sdk = { path = "../sdk/single_val" }
+rogue-verifier = { path = "rogue-verifier", features = ["no-entrypoint"] }
 
 [[test]]
 name = "verifier"

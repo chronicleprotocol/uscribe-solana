@@ -3708,6 +3708,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rogue-verifier"
+version = "0.1.0"
+dependencies = [
+ "anchor-lang",
+ "consumer-interface",
+]
+
+[[package]]
 name = "rustc-demangle"
 version = "0.1.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7355,6 +7363,7 @@ dependencies = [
  "consumer-interface",
  "k256",
  "litesvm",
+ "rogue-verifier",
  "solana-account-info",
  "solana-loader-v3-interface",
  "solana-program",

@@ -177,6 +177,11 @@ impl Env {
         res
     }
 
+    /// Installs a test-only program at `program_id`, under `authority`.
+    pub fn install(&mut self, program_id: Pubkey, name: &str, authority: Pubkey) {
+        install_upgradeable(&mut self.svm, program_id, &so_bytes(name), authority);
+    }
+
     /// Returns the data of `key`, which must exist.
     pub fn account_data(&self, key: &Pubkey) -> Vec<u8> {
         self.svm.get_account(key).expect("no such account").data

@@ -1,0 +1,31 @@
+[package]
+name = "rogue-verifier"
+version = "0.1.0"
+description = "Test-only program: pokes a consumer with a poke signer of its own."
+edition = "2021"
+rust-version = "1.89"
+license = "BUSL-1.1"
+repository = "https://github.com/chronicleprotocol/uscribe-solana"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "rogue_verifier"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build", "consumer-interface/idl-build"]
+anchor-debug = []
+custom-heap = []
+custom-panic = []
+
+[dependencies]
+anchor-lang = "1.1.2"
+consumer-interface = { path = "../../crates/consumer-interface" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }
