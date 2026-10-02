@@ -40,6 +40,10 @@ path = "tests/uscribes/single_val/consumer/main.rs"
 name = "single_val_router"
 path = "tests/uscribes/single_val/router/main.rs"
 
+[[test]]
+name = "single_val_system"
+path = "tests/uscribes/single_val/system/main.rs"
+
 # `TxResult` carries LiteSVM's failure metadata, logs included, so the `Err`
 # is large by design.
 [lints.clippy]

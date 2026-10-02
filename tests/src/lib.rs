@@ -34,6 +34,9 @@
 //! A `prop_` name states the claim the generator ranges over, and it holds for
 //! every value the strategy makes. Do not write `any_` or `always_` into it.
 //!
+//! No single instruction drives a `system/` test, so there a name states the
+//! claim and the actor it holds for, as in `relays_can_poke_in_parallel`.
+//!
 //! ## Harness
 //!
 //! [`Env`] loads the compiled programs, so run `cargo xtask build` first. It

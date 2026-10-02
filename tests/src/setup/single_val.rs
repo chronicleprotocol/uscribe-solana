@@ -112,6 +112,9 @@ pub fn poke_args(val: u128, age: u64) -> PokeArgs {
 }
 
 /// Runs the whole verifier flow and returns what `poke_finalize` gave back.
+///
+/// The open and the accumulate must succeed, so a failure here is the
+/// consumer's.
 pub fn send_poke_with(env: &mut Env, args: PokeArgs, extra: Vec<AccountMeta>) -> TxResult {
     let payer = env.payer.pubkey();
     let digest = chronicle_signed_message(&SCHEME_ECDSA, &args.wat, &args.payload, &args.proof_uri);
