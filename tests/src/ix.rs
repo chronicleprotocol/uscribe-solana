@@ -47,7 +47,6 @@ pub mod verifier {
         }
     }
 
-    /// Starts the config. `payer` must be the program upgrade authority.
     pub fn init(owner: Pubkey, bar: u8, payer: Pubkey) -> Instruction {
         Instruction {
             program_id: program::ID,
@@ -63,12 +62,23 @@ pub mod verifier {
         }
     }
 
-    /// Hands the owner role on. `authority` must be the owner.
     pub fn set_owner(authority: Pubkey, new_owner: Pubkey) -> Instruction {
         owner_gated(
             authority,
             program::instruction::SetOwner { new_owner }.data(),
         )
+    }
+
+    pub fn set_bar(authority: Pubkey, bar: u8) -> Instruction {
+        owner_gated(authority, program::instruction::SetBar { bar }.data())
+    }
+
+    pub fn lift(authority: Pubkey, validators: Vec<[u8; 20]>) -> Instruction {
+        owner_gated(authority, program::instruction::Lift { validators }.data())
+    }
+
+    pub fn drop(authority: Pubkey, ids: Vec<u8>) -> Instruction {
+        owner_gated(authority, program::instruction::Drop { ids }.data())
     }
 }
 
