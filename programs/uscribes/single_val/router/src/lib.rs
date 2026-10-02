@@ -813,6 +813,14 @@ mod tests {
     // Pins
 
     #[test]
+    fn pull_discriminator_matches_the_consumer() {
+        assert_eq!(
+            crate::instruction::Pull::DISCRIMINATOR,
+            uscribe_single_val_consumer::PULL_DISCRIMINATOR
+        );
+    }
+
+    #[test]
     fn decimals_match_the_consumer() {
         assert_eq!(Router::DECIMALS, Consumer::DECIMALS);
     }

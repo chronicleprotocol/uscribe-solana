@@ -7355,12 +7355,14 @@ dependencies = [
  "consumer-interface",
  "k256",
  "litesvm",
+ "solana-account-info",
  "solana-loader-v3-interface",
  "solana-program",
  "solana-sdk",
  "solana-sdk-ids",
  "uscribe-single-val-consumer",
  "uscribe-single-val-router",
+ "uscribe-single-val-sdk",
  "uscribe-verifier",
 ]
 

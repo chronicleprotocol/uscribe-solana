@@ -232,16 +232,6 @@ mod tests {
         }
     }
 
-    // TODO: An invariant between the two programs, not one of the SDK. Move it
-    // to the LiteSVM suite in the test refactor.
-    #[test]
-    fn pull_discriminator_matches() {
-        assert_eq!(
-            uscribe_single_val_router::instruction::Pull::DISCRIMINATOR,
-            uscribe_single_val_consumer::PULL_DISCRIMINATOR
-        );
-    }
-
     //--------------------------------------------------------------------------
     // read
 
