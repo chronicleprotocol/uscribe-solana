@@ -369,6 +369,14 @@ pub mod router {
         }
     }
 
+    pub fn pull(router: Pubkey, consumer: Pubkey) -> Instruction {
+        Instruction {
+            program_id: program::ID,
+            accounts: program::accounts::Pull { router, consumer }.to_account_metas(None),
+            data: program::instruction::Pull {}.data(),
+        }
+    }
+
     pub fn read(router: Pubkey) -> Instruction {
         Instruction {
             program_id: program::ID,

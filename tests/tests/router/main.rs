@@ -2,4 +2,5 @@
 
 mod init;
 mod manage;
+mod pull;
 mod read;
