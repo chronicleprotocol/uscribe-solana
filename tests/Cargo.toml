@@ -33,12 +33,12 @@ name = "verifier"
 path = "tests/verifier/main.rs"
 
 [[test]]
-name = "consumer"
-path = "tests/consumer/main.rs"
+name = "single_val_consumer"
+path = "tests/uscribes/single_val/consumer/main.rs"
 
 [[test]]
-name = "router"
-path = "tests/router/main.rs"
+name = "single_val_router"
+path = "tests/uscribes/single_val/router/main.rs"
 
 # `TxResult` carries LiteSVM's failure metadata, logs included, so the `Err`
 # is large by design.

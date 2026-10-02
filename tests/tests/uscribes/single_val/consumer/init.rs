@@ -16,7 +16,7 @@ fn env() -> Env {
 
 /// Sends `init_factory`, paid for by the payer.
 fn send_init_factory(env: &mut Env) -> TxResult {
-    let ix = ix::consumer::init_factory(env.payer.pubkey());
+    let ix = ix::single_val::consumer::init_factory(env.payer.pubkey());
     env.send(ix, &[])
 }
 
@@ -35,7 +35,7 @@ fn init_factory() {
 #[test]
 fn init_factory_fails_if_verifier_program_is_not_executable() {
     let mut env = env();
-    let mut ix = ix::consumer::init_factory(env.payer.pubkey());
+    let mut ix = ix::single_val::consumer::init_factory(env.payer.pubkey());
     swap(&mut ix, uscribe_verifier::ID, env.outsider.pubkey());
     assert_err(env.send(ix, &[]), "ConstraintExecutable");
 }
@@ -43,7 +43,7 @@ fn init_factory_fails_if_verifier_program_is_not_executable() {
 #[test]
 fn init_factory_fails_if_router_program_is_not_executable() {
     let mut env = env();
-    let mut ix = ix::consumer::init_factory(env.payer.pubkey());
+    let mut ix = ix::single_val::consumer::init_factory(env.payer.pubkey());
     swap(&mut ix, router::ID, env.outsider.pubkey());
     assert_err(env.send(ix, &[]), "ConstraintExecutable");
 }
@@ -51,7 +51,7 @@ fn init_factory_fails_if_router_program_is_not_executable() {
 #[test]
 fn init_factory_fails_if_verifier_does_not_own_config() {
     let mut env = env();
-    let mut ix = ix::consumer::init_factory(env.payer.pubkey());
+    let mut ix = ix::single_val::consumer::init_factory(env.payer.pubkey());
     swap(&mut ix, VerifierConfig::find_pda().0, env.outsider.pubkey());
     assert_err(env.send(ix, &[]), "ConstraintOwner");
 }
@@ -59,7 +59,7 @@ fn init_factory_fails_if_verifier_does_not_own_config() {
 #[test]
 fn init_factory_fails_if_payer_is_not_upgrade_authority() {
     let mut env = env();
-    let ix = ix::consumer::init_factory(env.outsider.pubkey());
+    let ix = ix::single_val::consumer::init_factory(env.outsider.pubkey());
     let outsider = env.outsider.insecure_clone();
     assert_err(env.send(ix, &[&outsider]), "NotUpgradeAuthority");
 }
@@ -67,7 +67,7 @@ fn init_factory_fails_if_payer_is_not_upgrade_authority() {
 #[test]
 fn init_factory_fails_if_program_data_is_another_programs() {
     let mut env = env();
-    let mut ix = ix::consumer::init_factory(env.payer.pubkey());
+    let mut ix = ix::single_val::consumer::init_factory(env.payer.pubkey());
     swap(
         &mut ix,
         program_data_address(&consumer::ID),
@@ -79,7 +79,7 @@ fn init_factory_fails_if_program_data_is_another_programs() {
 #[test]
 fn init_factory_fails_if_verifier_program_data_is_another_programs() {
     let mut env = env();
-    let mut ix = ix::consumer::init_factory(env.payer.pubkey());
+    let mut ix = ix::single_val::consumer::init_factory(env.payer.pubkey());
     swap(
         &mut ix,
         program_data_address(&uscribe_verifier::ID),

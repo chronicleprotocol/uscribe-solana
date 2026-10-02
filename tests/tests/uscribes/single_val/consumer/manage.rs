@@ -20,13 +20,13 @@ fn env() -> Env {
     let verifier_init = ix::verifier::init(env.verifier_owner.pubkey(), BAR, payer);
     env.send(verifier_init, &[]).unwrap();
 
-    let consumer_init = ix::consumer::init_factory(payer);
+    let consumer_init = ix::single_val::consumer::init_factory(payer);
     env.send(consumer_init, &[]).unwrap();
 
-    let router_init = ix::router::init_factory(env.router_owner.pubkey(), payer);
+    let router_init = ix::single_val::router::init_factory(env.router_owner.pubkey(), payer);
     env.send(router_init, &[]).unwrap();
 
-    let router_create = ix::router::create(payer, payer, NAME, NONCE);
+    let router_create = ix::single_val::router::create(payer, payer, NAME, NONCE);
     env.send(router_create, &[]).unwrap();
 
     env
@@ -40,7 +40,7 @@ fn router(env: &Env) -> Pubkey {
 /// Sends `create` with the payer as creator.
 fn send_create(env: &mut Env, name: &str, nonce: u64) -> TxResult {
     let payer = env.payer.pubkey();
-    let ix = ix::consumer::create(payer, payer, router(env), name, nonce);
+    let ix = ix::single_val::consumer::create(payer, payer, router(env), name, nonce);
     env.send(ix, &[])
 }
 
@@ -90,7 +90,7 @@ fn create_pays_from_another_key() {
     let mut env = env();
     let creator = env.outsider.insecure_clone();
 
-    let ix = ix::consumer::create(
+    let ix = ix::single_val::consumer::create(
         creator.pubkey(),
         env.payer.pubkey(),
         router(&env),
@@ -111,7 +111,7 @@ fn create_gives_each_creator_its_own_address_space() {
     send_create(&mut env, NAME, NONCE).unwrap();
 
     let outsider = env.outsider.insecure_clone();
-    let ix = ix::consumer::create(
+    let ix = ix::single_val::consumer::create(
         outsider.pubkey(),
         outsider.pubkey(),
         router(&env),
@@ -135,7 +135,8 @@ fn create_fails_if_creator_does_not_sign() {
     let mut env = env();
     let creator = env.outsider.pubkey();
 
-    let mut ix = ix::consumer::create(creator, env.payer.pubkey(), router(&env), NAME, NONCE);
+    let mut ix =
+        ix::single_val::consumer::create(creator, env.payer.pubkey(), router(&env), NAME, NONCE);
     unsign(&mut ix, creator);
     assert_err(env.send(ix, &[]), "AccountNotSigner");
 }
@@ -160,7 +161,7 @@ fn create_fails_if_router_is_not_owned_by_router_program() {
     let mut env = env();
     let payer = env.payer.pubkey();
 
-    let mut ix = ix::consumer::create(payer, payer, router(&env), NAME, NONCE);
+    let mut ix = ix::single_val::consumer::create(payer, payer, router(&env), NAME, NONCE);
     swap(&mut ix, router(&env), env.outsider.pubkey());
     assert_err(env.send(ix, &[]), "ConstraintOwner");
 }

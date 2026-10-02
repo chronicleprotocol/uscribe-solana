@@ -1,7 +1,4 @@
-//! The arrangement more than one test file needs.
-//!
-//! What a single file arranges stays in that file. This holds only what has
-//! earned a home, so the chain a test starts from reads the same everywhere.
+//! The arrangement the single_val tests share.
 
 use anchor_lang::prelude::Pubkey;
 use consumer_interface::PokeArgs;
@@ -13,7 +10,7 @@ use uscribe_single_val_consumer::encode_poke_payload;
 use uscribe_single_val_router as router;
 use uscribe_verifier::crypto::{chronicle_signed_message, SCHEME_ECDSA};
 
-use crate::{ix, validator, Env, TxResult, AGE_INITIAL, BAR};
+use crate::{ix, validator, Env, TxResult, AGE_INITIAL};
 
 /// The name of the oracle [`wired`] makes.
 pub const NAME: &str = "ETH/USD";
@@ -24,7 +21,7 @@ pub const OTHER_NAME: &str = "BTC/USD";
 /// The creator's salt for the router and consumer [`wired`] makes.
 pub const NONCE: u64 = 7;
 
-/// The validators [`wired`] lifts. `BAR` of them sign each poke.
+/// The validators the pokes here sign with. `BAR` of them is enough.
 pub const LIFTED: [u8; 2] = [0x01, 0x02];
 
 pub const PROOF_URI: &str = "ipfs://proof";
@@ -41,25 +38,21 @@ pub const AGE: u64 = AGE_INITIAL as u64;
 /// The router holds no consumer, so a test that wants the two joined calls
 /// `init_router` itself.
 pub fn wired() -> Env {
-    let mut env = Env::new();
+    let mut env = super::verifier(&LIFTED);
     let payer = env.payer.pubkey();
 
-    let init = ix::verifier::init(env.verifier_owner.pubkey(), BAR, payer);
-    env.send(init, &[]).unwrap();
-
-    let owner = env.verifier_owner.insecure_clone();
-    let addrs = LIFTED.iter().map(|&id| validator(id).addr).collect();
-    env.send(ix::verifier::lift(owner.pubkey(), addrs), &[&owner])
+    env.send(ix::single_val::consumer::init_factory(payer), &[])
         .unwrap();
 
-    env.send(ix::consumer::init_factory(payer), &[]).unwrap();
-
-    let init = ix::router::init_factory(env.router_owner.pubkey(), payer);
+    let init = ix::single_val::router::init_factory(env.router_owner.pubkey(), payer);
     env.send(init, &[]).unwrap();
-    env.send(ix::router::create(payer, payer, NAME, NONCE), &[])
-        .unwrap();
+    env.send(
+        ix::single_val::router::create(payer, payer, NAME, NONCE),
+        &[],
+    )
+    .unwrap();
 
-    let create = ix::consumer::create(payer, payer, router_pda(&env), NAME, NONCE);
+    let create = ix::single_val::consumer::create(payer, payer, router_pda(&env), NAME, NONCE);
     env.send(create, &[]).unwrap();
     env
 }
@@ -92,7 +85,12 @@ pub fn router(env: &Env) -> router::Router {
 /// Joins the router to the consumer, which is the live arrangement.
 pub fn join(env: &mut Env) {
     let payer = env.payer.pubkey();
-    let ix = ix::router::init_router(router_pda(env), consumer::ID, consumer_pda(env), payer);
+    let ix = ix::single_val::router::init_router(
+        router_pda(env),
+        consumer::ID,
+        consumer_pda(env),
+        payer,
+    );
     env.send(ix, &[]).unwrap();
 }
 

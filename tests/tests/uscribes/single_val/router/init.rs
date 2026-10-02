@@ -7,7 +7,7 @@ use uscribe_tests::{ix, *};
 
 /// Sends `init_factory` under [`Env::router_owner`], paid for by the payer.
 fn send_init_factory(env: &mut Env) -> TxResult {
-    let ix = ix::router::init_factory(env.router_owner.pubkey(), env.payer.pubkey());
+    let ix = ix::single_val::router::init_factory(env.router_owner.pubkey(), env.payer.pubkey());
     env.send(ix, &[])
 }
 
@@ -24,7 +24,7 @@ fn init_factory() {
 #[test]
 fn init_factory_fails_if_payer_is_not_upgrade_authority() {
     let mut env = Env::new();
-    let ix = ix::router::init_factory(env.router_owner.pubkey(), env.outsider.pubkey());
+    let ix = ix::single_val::router::init_factory(env.router_owner.pubkey(), env.outsider.pubkey());
     let outsider = env.outsider.insecure_clone();
     assert_err(env.send(ix, &[&outsider]), "NotUpgradeAuthority");
 }
@@ -32,7 +32,8 @@ fn init_factory_fails_if_payer_is_not_upgrade_authority() {
 #[test]
 fn init_factory_fails_if_program_data_is_another_programs() {
     let mut env = Env::new();
-    let mut ix = ix::router::init_factory(env.router_owner.pubkey(), env.payer.pubkey());
+    let mut ix =
+        ix::single_val::router::init_factory(env.router_owner.pubkey(), env.payer.pubkey());
     swap(
         &mut ix,
         program_data_address(&router::ID),

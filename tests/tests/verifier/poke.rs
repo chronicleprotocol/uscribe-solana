@@ -9,7 +9,7 @@
 use anchor_lang::prelude::Pubkey;
 use consumer_interface::PokeArgs;
 use solana_sdk::signature::Signer;
-use uscribe_tests::{ix, *};
+use uscribe_tests::{ix, setup, *};
 use uscribe_verifier as verifier;
 use uscribe_verifier::crypto::{chronicle_signed_message, Signature, SCHEME_ECDSA};
 use uscribe_verifier::PokeScratch;
@@ -27,16 +27,7 @@ const PROOF_URI: &str = "ipfs://proof";
 
 /// A chain with the verifier running and [`LIFTED`] in the registry.
 fn env() -> Env {
-    let mut env = Env::new();
-    let owner = env.verifier_owner.insecure_clone();
-
-    let init = ix::verifier::init(owner.pubkey(), BAR, env.payer.pubkey());
-    env.send(init, &[]).unwrap();
-
-    let addrs = LIFTED.iter().map(|&id| validator(id).addr).collect();
-    let lift = ix::verifier::lift(owner.pubkey(), addrs);
-    env.send(lift, &[&owner]).unwrap();
-    env
+    setup::verifier(&LIFTED)
 }
 
 /// The arguments of the poke the fixture signs.
