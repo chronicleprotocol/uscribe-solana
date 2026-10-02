@@ -20,6 +20,20 @@ pub fn swap(ix: &mut Instruction, key: Pubkey, other: Pubkey) {
     meta.pubkey = other;
 }
 
+/// Drops the signer flag from `key`, so the program sees an account that did
+/// not sign.
+///
+/// Panics if the instruction carries no `key`.
+#[track_caller]
+pub fn unsign(ix: &mut Instruction, key: Pubkey) {
+    let meta = ix
+        .accounts
+        .iter_mut()
+        .find(|m| m.pubkey == key)
+        .expect("instruction carries no such account");
+    meta.is_signer = false;
+}
+
 //------------------------------------------------------------------------------
 
 pub mod verifier {

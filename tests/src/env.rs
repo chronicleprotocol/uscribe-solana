@@ -22,7 +22,7 @@ const AIRDROP: u64 = 100_000_000_000;
 /// Initial chain's clock used in [`Env::new`].
 pub const AGE_INITIAL: i64 = 1_000_000;
 /// Initial chain's slot used in [`Env::new`].
-pub const SLOT_INITIAL: i64 = 1_000;
+pub const SLOT_INITIAL: u64 = 1_000;
 
 //------------------------------------------------------------------------------
 // Program Installation

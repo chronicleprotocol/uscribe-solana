@@ -64,7 +64,7 @@ fn from_key(key: u64) -> Validator {
     Validator { sk, addr }
 }
 
-/// The private key of the validator for each slot.
+/// The list of validator private key's per slot.
 #[rustfmt::skip]
 const KEYS: [u64; 256] = [
     130, 296, 536, 254, 104, 111, 512, 171,

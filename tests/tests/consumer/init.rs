@@ -48,7 +48,6 @@ fn init_factory_fails_if_router_program_is_not_executable() {
     assert_err(env.send(ix, &[]), "ConstraintExecutable");
 }
 
-/// The system program owns the outsider's account, not the verifier.
 #[test]
 fn init_factory_fails_if_verifier_does_not_own_config() {
     let mut env = env();
@@ -65,8 +64,6 @@ fn init_factory_fails_if_payer_is_not_upgrade_authority() {
     assert_err(env.send(ix, &[&outsider]), "NotUpgradeAuthority");
 }
 
-/// The router's program data carries the same upgrade authority, so only the
-/// program it belongs to tells the two apart.
 #[test]
 fn init_factory_fails_if_program_data_is_another_programs() {
     let mut env = env();
@@ -79,8 +76,6 @@ fn init_factory_fails_if_program_data_is_another_programs() {
     assert_err(env.send(ix, &[]), "NotUpgradeAuthority");
 }
 
-/// The seeds bind `verifier_program_data` to `verifier_program`, so a program
-/// data of another program cannot stand in for it.
 #[test]
 fn init_factory_fails_if_verifier_program_data_is_another_programs() {
     let mut env = env();

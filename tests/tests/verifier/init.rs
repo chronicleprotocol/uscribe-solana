@@ -37,8 +37,6 @@ fn init_fails_if_payer_is_not_upgrade_authority() {
     assert_err(env.send(ix, &[&outsider]), "NotUpgradeAuthority");
 }
 
-/// The router's program data carries the same upgrade authority, so only the
-/// program it belongs to tells the two apart.
 #[test]
 fn init_fails_if_program_data_is_another_programs() {
     let mut env = Env::new();

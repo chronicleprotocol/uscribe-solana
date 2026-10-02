@@ -15,7 +15,7 @@ fn env() -> Env {
     env
 }
 
-/// The config of the moment.
+/// The current config.
 fn config(env: &Env) -> VerifierConfig {
     env.load(&VerifierConfig::find_pda().0)
 }
@@ -23,7 +23,6 @@ fn config(env: &Env) -> VerifierConfig {
 //------------------------------------------------------------------------------
 // set_owner
 
-/// Sends `set_owner` as `authority`, who must sign.
 fn send_set_owner(env: &mut Env, authority: &Keypair, new_owner: Pubkey) -> TxResult {
     let ix = ix::verifier::set_owner(authority.pubkey(), new_owner);
     env.send(ix, &[authority])
@@ -86,7 +85,6 @@ fn set_owner_emits_nothing_if_owner_is_unchanged() {
 //------------------------------------------------------------------------------
 // set_bar
 
-/// Sends `set_bar` as `authority`, who must sign.
 fn send_set_bar(env: &mut Env, authority: &Keypair, bar: u8) -> TxResult {
     let ix = ix::verifier::set_bar(authority.pubkey(), bar);
     env.send(ix, &[authority])
@@ -139,7 +137,6 @@ fn set_bar_emits_nothing_if_bar_is_unchanged() {
 //------------------------------------------------------------------------------
 // lift
 
-/// Sends `lift` as `authority`, who must sign.
 fn send_lift(env: &mut Env, authority: &Keypair, validators: &[[u8; 20]]) -> TxResult {
     let ix = ix::verifier::lift(authority.pubkey(), validators.to_vec());
     env.send(ix, &[authority])
@@ -241,7 +238,6 @@ fn lift_emits_nothing_if_validator_is_already_lifted() {
 //------------------------------------------------------------------------------
 // drop
 
-/// Sends `drop` as `authority`, who must sign.
 fn send_drop(env: &mut Env, authority: &Keypair, ids: &[u8]) -> TxResult {
     let ix = ix::verifier::drop(authority.pubkey(), ids.to_vec());
     env.send(ix, &[authority])

@@ -48,8 +48,8 @@ mod env;
 pub mod ix;
 mod validator;
 
-pub use env::{program_data_address, Env, AGE_ORIGIN};
-pub use ix::swap;
+pub use env::{program_data_address, Env, AGE_INITIAL, SLOT_INITIAL};
+pub use ix::{swap, unsign};
 pub use validator::{colliding_validator, validator, Validator};
 
 /// What a sent transaction gives back, its metadata either way.
