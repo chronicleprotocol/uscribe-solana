@@ -1,4 +1,5 @@
-//! The single_val system tests, which span more than one program.
+//! The single_val system tests.
 
 mod consumer_rotation;
+mod integrator;
 mod relay;

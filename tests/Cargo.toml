@@ -21,12 +21,14 @@ litesvm = "0.13"
 solana-loader-v3-interface = { version = "6", features = ["bincode"] }
 solana-sdk = "3"
 solana-sdk-ids = "3"
+solana-account-info = "3"
 solana-program = "3"
 
 uscribe-verifier = { path = "../programs/verifier", features = ["no-entrypoint"] }
 uscribe-single-val-consumer = { path = "../programs/uscribes/single_val/consumer", features = ["no-entrypoint"] }
 uscribe-single-val-router = { path = "../programs/uscribes/single_val/router", features = ["no-entrypoint"] }
 consumer-interface = { path = "../crates/consumer-interface" }
+uscribe-single-val-sdk = { path = "../sdk/single_val" }
 
 [[test]]
 name = "verifier"
