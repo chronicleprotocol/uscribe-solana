@@ -293,4 +293,23 @@ pub mod router {
             .data(),
         }
     }
+
+    pub fn init_router(
+        router: Pubkey,
+        consumer_program: Pubkey,
+        consumer: Pubkey,
+        creator: Pubkey,
+    ) -> Instruction {
+        Instruction {
+            program_id: program::ID,
+            accounts: program::accounts::InitRouter {
+                router,
+                consumer_program,
+                consumer,
+                creator,
+            }
+            .to_account_metas(None),
+            data: program::instruction::InitRouter {}.data(),
+        }
+    }
 }
