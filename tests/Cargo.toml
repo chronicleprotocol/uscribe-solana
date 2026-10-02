@@ -13,13 +13,22 @@ name = "uscribe_tests"
 
 [dependencies]
 anchor-lang = "1.1.2"
+base64 = "0.22"
+bincode = "1"
+bytemuck = "1"
 litesvm = "0.13"
+solana-loader-v3-interface = { version = "6", features = ["bincode"] }
 solana-sdk = "3"
+solana-sdk-ids = "3"
 
 uscribe-verifier = { path = "../programs/verifier", features = ["no-entrypoint"] }
 uscribe-single-val-consumer = { path = "../programs/uscribes/single_val/consumer", features = ["no-entrypoint"] }
 uscribe-single-val-router = { path = "../programs/uscribes/single_val/router", features = ["no-entrypoint"] }
 consumer-interface = { path = "../crates/consumer-interface" }
+
+[[test]]
+name = "verifier"
+path = "tests/verifier/main.rs"
 
 # `TxResult` carries LiteSVM's failure metadata, logs included, so the `Err`
 # is large by design.

@@ -7349,9 +7349,14 @@ name = "uscribe-tests"
 version = "0.1.0"
 dependencies = [
  "anchor-lang",
+ "base64 0.22.1",
+ "bincode",
+ "bytemuck",
  "consumer-interface",
  "litesvm",
+ "solana-loader-v3-interface",
  "solana-sdk",
+ "solana-sdk-ids",
  "uscribe-single-val-consumer",
  "uscribe-single-val-router",
  "uscribe-verifier",

@@ -135,7 +135,7 @@ The deployer is the upgrade authority for now. Step 9 moves it to the vault.
 
 ## 5. Start the verifier
 
-This makes the global config and adds the validator set. `initialize` needs
+This makes the global config and adds the validator set. `init` needs
 the deployer to be the program upgrade authority.
 
 ```bash

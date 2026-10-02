@@ -53,7 +53,7 @@ pub mod verifier {
     /// * `bar` - The number of different validators a message needs.
     ///
     /// Only callable by the program upgrade authority.
-    pub fn initialize(ctx: Context<Initialize>, owner: Pubkey, bar: u8) -> Result<()> {
+    pub fn init(ctx: Context<Init>, owner: Pubkey, bar: u8) -> Result<()> {
         require!(bar != 0, VerifierError::InvalidBar);
         let mut cfg = ctx.accounts.config.load_init()?;
         cfg.owner = owner;
@@ -478,7 +478,7 @@ impl PokeScratch {
 /// Makes the `VerifierConfig` singleton. The signer must be the program
 /// upgrade authority.
 #[derive(Accounts)]
-pub struct Initialize<'info> {
+pub struct Init<'info> {
     /// The config this call makes.
     #[account(
         init,

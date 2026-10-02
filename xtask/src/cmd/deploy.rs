@@ -155,7 +155,7 @@ pub fn verifier(rpc: &Rpc, payer: &Keypair, args: VerifierArgs) -> Result<()> {
         rpc.send(
             &[Instruction {
                 program_id: programs.verifier,
-                accounts: uscribe_verifier::accounts::Initialize {
+                accounts: uscribe_verifier::accounts::Init {
                     config,
                     payer: payer.pubkey(),
                     program: programs.verifier,
@@ -163,7 +163,7 @@ pub fn verifier(rpc: &Rpc, payer: &Keypair, args: VerifierArgs) -> Result<()> {
                     system_program: system_program::ID,
                 }
                 .to_account_metas(None),
-                data: uscribe_verifier::instruction::Initialize {
+                data: uscribe_verifier::instruction::Init {
                     owner: payer.pubkey(),
                     bar: args.bar,
                 }
@@ -173,7 +173,7 @@ pub fn verifier(rpc: &Rpc, payer: &Keypair, args: VerifierArgs) -> Result<()> {
             &[],
         )?;
         ok(&format!(
-            "verifier.initialize (owner = deployer, bar = {})",
+            "verifier.init (owner = deployer, bar = {})",
             args.bar
         ));
     }
