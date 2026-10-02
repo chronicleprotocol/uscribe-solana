@@ -16,10 +16,12 @@ anchor-lang = "1.1.2"
 base64 = "0.22"
 bincode = "1"
 bytemuck = "1"
+k256 = { version = "0.13", features = ["ecdsa"] }
 litesvm = "0.13"
 solana-loader-v3-interface = { version = "6", features = ["bincode"] }
 solana-sdk = "3"
 solana-sdk-ids = "3"
+solana-program = "3"
 
 uscribe-verifier = { path = "../programs/verifier", features = ["no-entrypoint"] }
 uscribe-single-val-consumer = { path = "../programs/uscribes/single_val/consumer", features = ["no-entrypoint"] }

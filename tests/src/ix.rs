@@ -27,10 +27,12 @@ pub mod verifier {
 
     use anchor_lang::prelude::Pubkey;
     use anchor_lang::{InstructionData, ToAccountMetas};
+    use consumer_interface::PokeArgs;
     use solana_sdk::instruction::Instruction;
     use solana_sdk_ids::system_program;
     use uscribe_verifier as program;
-    use uscribe_verifier::VerifierConfig;
+    use uscribe_verifier::crypto::Signature;
+    use uscribe_verifier::{PokeScratch, VerifierConfig};
 
     use crate::env::program_data_address;
 
@@ -62,6 +64,9 @@ pub mod verifier {
         }
     }
 
+    //--------------------------------------------------------------------------
+    // Management
+
     pub fn set_owner(authority: Pubkey, new_owner: Pubkey) -> Instruction {
         owner_gated(
             authority,
@@ -79,6 +84,87 @@ pub mod verifier {
 
     pub fn drop(authority: Pubkey, ids: Vec<u8>) -> Instruction {
         owner_gated(authority, program::instruction::Drop { ids }.data())
+    }
+
+    //--------------------------------------------------------------------------
+    // Poke Verification
+
+    pub fn poke_open(payer: Pubkey, wat: [u8; 32], digest: [u8; 32]) -> Instruction {
+        Instruction {
+            program_id: program::ID,
+            accounts: program::accounts::PokeOpen {
+                config: VerifierConfig::find_pda().0,
+                scratch: PokeScratch::find_pda(&payer, &wat).0,
+                payer,
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+            data: program::instruction::PokeOpen { wat, digest }.data(),
+        }
+    }
+
+    pub fn poke_accumulate(payer: Pubkey, wat: [u8; 32], sigs: Vec<Signature>) -> Instruction {
+        Instruction {
+            program_id: program::ID,
+            accounts: program::accounts::PokeAccumulate {
+                config: VerifierConfig::find_pda().0,
+                scratch: PokeScratch::find_pda(&payer, &wat).0,
+                payer,
+            }
+            .to_account_metas(None),
+            data: program::instruction::PokeAccumulate { sigs }.data(),
+        }
+    }
+
+    pub fn poke_verify(payer: Pubkey, wat: [u8; 32]) -> Instruction {
+        Instruction {
+            program_id: program::ID,
+            accounts: program::accounts::PokeVerify {
+                config: VerifierConfig::find_pda().0,
+                scratch: PokeScratch::find_pda(&payer, &wat).0,
+            }
+            .to_account_metas(None),
+            data: program::instruction::PokeVerify {}.data(),
+        }
+    }
+
+    pub fn poke_finalize(
+        payer: Pubkey,
+        consumer_program: Pubkey,
+        consumer: Pubkey,
+        args: PokeArgs,
+    ) -> Instruction {
+        let (poke_signer, _bump) = args.find_signer(&program::ID);
+        Instruction {
+            program_id: program::ID,
+            accounts: program::accounts::PokeFinalize {
+                config: VerifierConfig::find_pda().0,
+                scratch: PokeScratch::find_pda(&payer, &args.wat).0,
+                payer,
+                poke_signer,
+                consumer_program,
+                consumer,
+            }
+            .to_account_metas(None),
+            data: program::instruction::PokeFinalize {
+                wat: args.wat,
+                payload: args.payload,
+                proof_uri: args.proof_uri,
+            }
+            .data(),
+        }
+    }
+
+    pub fn poke_close(payer: Pubkey, wat: [u8; 32]) -> Instruction {
+        Instruction {
+            program_id: program::ID,
+            accounts: program::accounts::PokeClose {
+                scratch: PokeScratch::find_pda(&payer, &wat).0,
+                payer,
+            }
+            .to_account_metas(None),
+            data: program::instruction::PokeClose {}.data(),
+        }
     }
 }
 

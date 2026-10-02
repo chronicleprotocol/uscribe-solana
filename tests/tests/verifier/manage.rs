@@ -20,14 +20,6 @@ fn config(env: &Env) -> VerifierConfig {
     env.load(&VerifierConfig::find_pda().0)
 }
 
-/// A validator address in slot `id`. Two addresses with one `id` and
-/// different `seed`s contend for the same slot.
-fn validator(id: u8, seed: u8) -> [u8; 20] {
-    let mut addr = [seed; 20];
-    addr[0] = id;
-    addr
-}
-
 //------------------------------------------------------------------------------
 // set_owner
 
@@ -157,11 +149,14 @@ fn send_lift(env: &mut Env, authority: &Keypair, validators: &[[u8; 20]]) -> TxR
 fn lift() {
     let mut env = env();
     let authority = env.verifier_owner.insecure_clone();
-    let addr = validator(7, 1);
+    let addr = validator(0x07).addr;
     send_lift(&mut env, &authority, &[addr]).unwrap();
 
     let cfg = config(&env);
-    assert_eq!(cfg.validators[7], addr, "an address sits in slot addr[0]");
+    assert_eq!(
+        cfg.validators[0x07], addr,
+        "an address sits in slot addr[0]"
+    );
     assert_eq!(cfg.registry_rev(), 1);
 }
 
@@ -169,7 +164,11 @@ fn lift() {
 fn lift_many() {
     let mut env = env();
     let authority = env.verifier_owner.insecure_clone();
-    let addrs = [validator(1, 9), validator(2, 9), validator(3, 9)];
+    let addrs = [
+        validator(0x01).addr,
+        validator(0x02).addr,
+        validator(0x03).addr,
+    ];
     send_lift(&mut env, &authority, &addrs).unwrap();
 
     let cfg = config(&env);
@@ -184,7 +183,7 @@ fn lift_is_owner_gated() {
     let mut env = env();
     let outsider = env.outsider.insecure_clone();
     assert_err(
-        send_lift(&mut env, &outsider, &[validator(7, 1)]),
+        send_lift(&mut env, &outsider, &[validator(0x07).addr]),
         "NotOwner",
     );
 }
@@ -203,21 +202,21 @@ fn lift_fails_if_validator_is_zero() {
 fn lift_fails_if_slot_is_taken() {
     let mut env = env();
     let authority = env.verifier_owner.insecure_clone();
-    let first = validator(7, 1);
+    let first = validator(0x07).addr;
     send_lift(&mut env, &authority, &[first]).unwrap();
 
     assert_err(
-        send_lift(&mut env, &authority, &[validator(7, 2)]),
+        send_lift(&mut env, &authority, &[colliding_validator(0x07).addr]),
         "ValidatorSlotTaken",
     );
-    assert_eq!(config(&env).validators[7], first);
+    assert_eq!(config(&env).validators[0x07], first);
 }
 
 #[test]
 fn lift_emits_validator_lifted_and_registry_rev_bumped() {
     let mut env = env();
     let authority = env.verifier_owner.insecure_clone();
-    let addr = validator(7, 1);
+    let addr = validator(0x07).addr;
     let meta = send_lift(&mut env, &authority, &[addr]).unwrap();
 
     let lifted: verifier::ValidatorLifted = event_of(&meta);
@@ -230,7 +229,7 @@ fn lift_emits_validator_lifted_and_registry_rev_bumped() {
 fn lift_emits_nothing_if_validator_is_already_lifted() {
     let mut env = env();
     let authority = env.verifier_owner.insecure_clone();
-    let addr = validator(7, 1);
+    let addr = validator(0x07).addr;
     send_lift(&mut env, &authority, &[addr]).unwrap();
     let meta = send_lift(&mut env, &authority, &[addr]).unwrap();
 
@@ -252,11 +251,11 @@ fn send_drop(env: &mut Env, authority: &Keypair, ids: &[u8]) -> TxResult {
 fn drop() {
     let mut env = env();
     let authority = env.verifier_owner.insecure_clone();
-    send_lift(&mut env, &authority, &[validator(7, 1)]).unwrap();
-    send_drop(&mut env, &authority, &[7]).unwrap();
+    send_lift(&mut env, &authority, &[validator(0x07).addr]).unwrap();
+    send_drop(&mut env, &authority, &[0x07]).unwrap();
 
     let cfg = config(&env);
-    assert_eq!(cfg.validators[7], [0u8; 20]);
+    assert_eq!(cfg.validators[0x07], [0u8; 20]);
     assert_eq!(cfg.registry_rev(), 2);
 }
 
@@ -264,31 +263,31 @@ fn drop() {
 fn drop_is_owner_gated() {
     let mut env = env();
     let authority = env.verifier_owner.insecure_clone();
-    send_lift(&mut env, &authority, &[validator(7, 1)]).unwrap();
+    send_lift(&mut env, &authority, &[validator(0x07).addr]).unwrap();
 
     let outsider = env.outsider.insecure_clone();
-    assert_err(send_drop(&mut env, &outsider, &[7]), "NotOwner");
+    assert_err(send_drop(&mut env, &outsider, &[0x07]), "NotOwner");
 }
 
 #[test]
 fn drop_frees_slot() {
     let mut env = env();
     let authority = env.verifier_owner.insecure_clone();
-    send_lift(&mut env, &authority, &[validator(7, 1)]).unwrap();
-    send_drop(&mut env, &authority, &[7]).unwrap();
+    send_lift(&mut env, &authority, &[validator(0x07).addr]).unwrap();
+    send_drop(&mut env, &authority, &[0x07]).unwrap();
 
-    let other = validator(7, 2);
+    let other = colliding_validator(0x07).addr;
     send_lift(&mut env, &authority, &[other]).unwrap();
-    assert_eq!(config(&env).validators[7], other);
+    assert_eq!(config(&env).validators[0x07], other);
 }
 
 #[test]
 fn drop_emits_validator_dropped_and_registry_rev_bumped() {
     let mut env = env();
     let authority = env.verifier_owner.insecure_clone();
-    let addr = validator(7, 1);
+    let addr = validator(0x07).addr;
     send_lift(&mut env, &authority, &[addr]).unwrap();
-    let meta = send_drop(&mut env, &authority, &[7]).unwrap();
+    let meta = send_drop(&mut env, &authority, &[0x07]).unwrap();
 
     let dropped: verifier::ValidatorDropped = event_of(&meta);
     assert_eq!(dropped.validator, addr, "the event names who left");
@@ -300,7 +299,7 @@ fn drop_emits_validator_dropped_and_registry_rev_bumped() {
 fn drop_emits_nothing_if_slot_is_empty() {
     let mut env = env();
     let authority = env.verifier_owner.insecure_clone();
-    let meta = send_drop(&mut env, &authority, &[7]).unwrap();
+    let meta = send_drop(&mut env, &authority, &[0x07]).unwrap();
 
     assert!(events_of::<verifier::ValidatorDropped>(&meta).is_empty());
     assert!(events_of::<verifier::RegistryRevBumped>(&meta).is_empty());

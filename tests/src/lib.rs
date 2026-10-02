@@ -46,9 +46,11 @@ use litesvm::types::{FailedTransactionMetadata, TransactionMetadata};
 
 mod env;
 pub mod ix;
+mod validator;
 
 pub use env::{program_data_address, Env};
 pub use ix::swap;
+pub use validator::{colliding_validator, validator, Validator};
 
 /// What a sent transaction gives back, its metadata either way.
 pub type TxResult = Result<TransactionMetadata, FailedTransactionMetadata>;
