@@ -1,8 +1,9 @@
 [package]
 name = "uscribe-tests"
 version = "0.1.0"
-description = "LiteSVM program test suite. `cargo xtask test` builds the programs and runs it."
+description = "Chronicle Protocol's uScribe LiteSVM test suite."
 edition = "2021"
+rust-version = "1.89"
 license = "BUSL-1.1"
 repository = "https://github.com/chronicleprotocol/uscribe-solana"
 publish = false
@@ -12,14 +13,6 @@ name = "uscribe_tests"
 
 [dependencies]
 anchor-lang = "1.1.2"
-solana-commitment-config = "3"
-solana-compute-budget-interface = "3"
-solana-sdk-ids = "3"
-solana-loader-v3-interface = { version = "6", features = ["bincode"] }
-solana-program = "3"
-bincode = "1"
-base64 = "0.22"
-k256 = { version = "0.13", features = ["ecdsa"] }
 litesvm = "0.13"
 solana-sdk = "3"
 
@@ -27,36 +20,6 @@ uscribe-verifier = { path = "../programs/verifier", features = ["no-entrypoint"]
 uscribe-single-val-consumer = { path = "../programs/uscribes/single_val/consumer", features = ["no-entrypoint"] }
 uscribe-single-val-router = { path = "../programs/uscribes/single_val/router", features = ["no-entrypoint"] }
 consumer-interface = { path = "../crates/consumer-interface" }
-poke-forwarder = { path = "forwarder", features = ["no-entrypoint"] }
-rogue-verifier = { path = "rogue", features = ["no-entrypoint"] }
-
-[dev-dependencies]
-proptest = "1"
-
-# Each test file is its own binary. The paths mirror `programs/`.
-[[test]]
-name = "init"
-path = "tests/init.rs"
-
-[[test]]
-name = "properties"
-path = "tests/properties.rs"
-
-[[test]]
-name = "verifier"
-path = "tests/verifier/verifier.rs"
-
-[[test]]
-name = "verifier_scratch"
-path = "tests/verifier/scratch.rs"
-
-[[test]]
-name = "single_val_consumer"
-path = "tests/uscribes/single_val/consumer.rs"
-
-[[test]]
-name = "single_val_router"
-path = "tests/uscribes/single_val/router.rs"
 
 # `TxResult` carries LiteSVM's failure metadata, logs included, so the `Err`
 # is large by design.

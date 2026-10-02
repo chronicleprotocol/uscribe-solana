@@ -74,7 +74,8 @@ pub fn poke_signer(wat: &[u8; 32], payload: &[u8], proof_uri: &str) -> Pubkey {
         payload: payload.to_vec(),
         proof_uri: proof_uri.to_string(),
     };
-    args.find_signer(&uscribe_verifier::ID)
+    let (signer, _bump) = args.find_signer(&uscribe_verifier::ID);
+    signer
 }
 
 /// One scratch per `(opener, wat)`: a relayer reuses it for every poke of a consumer.

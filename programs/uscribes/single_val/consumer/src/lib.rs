@@ -37,10 +37,10 @@ const AGE_PAD_END: usize = 26;
 const AGE_END: usize = 32;
 const VAL_PAD_END: usize = 48;
 
-/// Instructs the router to pull.
+/// Instructs the router to pull from the consumer.
 ///
-/// NO-OP on the router's side unless the router names this consumer, which is
-/// what lets a consumer rotate.
+/// NO-OP on the router's side unless the router links to this consumer, which
+/// is what lets a router rotate to a new consumer.
 ///
 /// Fails if:
 /// * The router refuses the pull
@@ -235,7 +235,7 @@ pub mod uscribe_single_val_consumer {
     /// Arguments:
     /// * `args` - The `wat`, the `payload` and the `proof_uri`.
     pub fn poke<'info>(ctx: Context<'info, Poke<'info>>, args: PokeArgs) -> Result<()> {
-        let expected_signer = args.find_signer(&ctx.accounts.consumer.verifier_program);
+        let (expected_signer, _bump) = args.find_signer(&ctx.accounts.consumer.verifier_program);
         require_keys_eq!(
             ctx.accounts.poke_signer.key(),
             expected_signer,
@@ -363,7 +363,7 @@ impl Factory {
     pub const SEED: &'static [u8] = b"factory";
 
     /// The factory PDA and its bump.
-    pub fn pda() -> (Pubkey, u8) {
+    pub fn find_pda() -> (Pubkey, u8) {
         Pubkey::find_program_address(&[Self::SEED], &crate::ID)
     }
 }
@@ -421,7 +421,7 @@ impl Consumer {
     pub const DECIMALS: u8 = 18;
 
     /// The consumer PDA of `(creator, nonce)` and its bump.
-    pub fn pda(creator: &Pubkey, nonce: u64) -> (Pubkey, u8) {
+    pub fn find_pda(creator: &Pubkey, nonce: u64) -> (Pubkey, u8) {
         Pubkey::find_program_address(
             &[Self::SEED, creator.as_ref(), &nonce.to_le_bytes()],
             &crate::ID,
@@ -709,8 +709,6 @@ mod tests {
     }
 
     proptest! {
-        /// Every pair the two words can carry reads back, so the offsets and
-        /// the big-endian widening hold across the whole range.
         #[test]
         fn prop_decode_poke_payload_round_trips(age in 0u64..=MAX_AGE, val: u128) {
             prop_assert_eq!(decode_poke_payload(&encode_poke_payload(val, age).unwrap()).unwrap(), (val, age));

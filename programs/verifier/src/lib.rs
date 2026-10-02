@@ -374,7 +374,7 @@ impl VerifierConfig {
     pub const SEED: &'static [u8] = b"verifier";
 
     /// The config PDA and its bump.
-    pub fn pda() -> (Pubkey, u8) {
+    pub fn find_pda() -> (Pubkey, u8) {
         Pubkey::find_program_address(&[Self::SEED], &crate::ID)
     }
 
@@ -430,7 +430,7 @@ impl PokeScratch {
     pub const SEED: &'static [u8] = b"scratch";
 
     /// The scratch PDA of `(payer, wat)` and its bump.
-    pub fn pda(payer: &Pubkey, wat: &[u8; 32]) -> (Pubkey, u8) {
+    pub fn find_pda(payer: &Pubkey, wat: &[u8; 32]) -> (Pubkey, u8) {
         Pubkey::find_program_address(&[Self::SEED, payer.as_ref(), wat], &crate::ID)
     }
 

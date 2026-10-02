@@ -307,7 +307,7 @@ impl Factory {
     pub const SEED: &'static [u8] = b"factory";
 
     /// The factory PDA and its bump.
-    pub fn pda() -> (Pubkey, u8) {
+    pub fn find_pda() -> (Pubkey, u8) {
         Pubkey::find_program_address(&[Self::SEED], &crate::ID)
     }
 }
@@ -352,7 +352,7 @@ impl Router {
     pub const SEED: &'static [u8] = b"router";
 
     /// The router PDA of `(creator, nonce)` and its bump.
-    pub fn pda(creator: &Pubkey, nonce: u64) -> (Pubkey, u8) {
+    pub fn find_pda(creator: &Pubkey, nonce: u64) -> (Pubkey, u8) {
         Pubkey::find_program_address(
             &[Self::SEED, creator.as_ref(), &nonce.to_le_bytes()],
             &crate::ID,

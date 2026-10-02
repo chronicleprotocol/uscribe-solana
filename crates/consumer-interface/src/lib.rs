@@ -55,16 +55,13 @@ impl PokeArgs {
         .to_bytes()
     }
 
-    /// Returns the poke signer that must sign a `poke` with these arguments.
-    pub fn find_signer(&self, verifier_program: &Pubkey) -> Pubkey {
-        self.find_signer_with_bump(verifier_program).0
-    }
-
-    /// Returns the poke signer that must sign a `poke` with these arguments,
-    /// and its bump.
-    pub fn find_signer_with_bump(&self, verifier_program: &Pubkey) -> (Pubkey, u8) {
-        let digest = self.digest();
-        Pubkey::find_program_address(&[POKE_SIGNER_SEED, &digest], verifier_program)
+    /// The poke signer that must sign a `poke` with these arguments, and its
+    /// bump.
+    ///
+    /// Arguments:
+    /// * `verifier_program` - The program the signer is a PDA of.
+    pub fn find_signer(&self, verifier_program: &Pubkey) -> (Pubkey, u8) {
+        Pubkey::find_program_address(&[POKE_SIGNER_SEED, &self.digest()], verifier_program)
     }
 }
 
@@ -100,7 +97,7 @@ pub fn cpi_poke<'info>(
     extra: &[AccountInfo<'info>],
     args: PokeArgs,
 ) -> Result<()> {
-    let (actual_signer, bump) = args.find_signer_with_bump(verifier_program);
+    let (actual_signer, bump) = args.find_signer(verifier_program);
     require_keys_eq!(*poke_signer.key, actual_signer, PokeError::WrongPokeSigner);
 
     let mut data = POKE_DISCRIMINATOR.to_vec();

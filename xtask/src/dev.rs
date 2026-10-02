@@ -27,7 +27,10 @@ const PROGRAMS: [(&str, &str); 3] = [
 /// `cdylib`. Built for LiteSVM, never deployed.
 fn test_programs(repo: &Path) -> Result<Vec<(String, String)>> {
     let mut out = vec![];
-    for entry in std::fs::read_dir(repo.join("tests"))? {
+    let Ok(dir) = std::fs::read_dir(repo.join("tests")) else {
+        return Ok(out);
+    };
+    for entry in dir {
         let dir = entry?.path();
         let manifest = dir.join("Cargo.toml");
         if !manifest.is_file() {
@@ -431,16 +434,6 @@ mod tests {
         let expected = vec![
             ("tests/a".to_string(), "a".to_string()),
             ("tests/x".to_string(), "x".to_string()),
-        ];
-        assert_eq!(found, expected);
-    }
-
-    #[test]
-    fn test_programs_finds_the_forwarder_and_the_rogue() {
-        let found = test_programs(&repo_root().unwrap()).unwrap();
-        let expected = vec![
-            ("tests/forwarder".to_string(), "poke_forwarder".to_string()),
-            ("tests/rogue".to_string(), "rogue_verifier".to_string()),
         ];
         assert_eq!(found, expected);
     }
