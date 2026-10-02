@@ -46,6 +46,7 @@ use litesvm::types::{FailedTransactionMetadata, TransactionMetadata};
 
 mod env;
 pub mod ix;
+pub mod setup;
 mod validator;
 
 pub use env::{program_data_address, Env, AGE_INITIAL, SLOT_INITIAL};

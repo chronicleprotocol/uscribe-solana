@@ -245,6 +245,30 @@ pub mod consumer {
             .data(),
         }
     }
+
+    //--------------------------------------------------------------------------
+    // Read Interface
+
+    pub fn wat(consumer: Pubkey) -> Instruction {
+        read_only(consumer, program::instruction::Wat {}.data())
+    }
+
+    pub fn name(consumer: Pubkey) -> Instruction {
+        read_only(consumer, program::instruction::Name {}.data())
+    }
+
+    pub fn read(consumer: Pubkey) -> Instruction {
+        read_only(consumer, program::instruction::Read {}.data())
+    }
+
+    /// The shared shape of every instruction that only reads.
+    fn read_only(consumer: Pubkey, data: Vec<u8>) -> Instruction {
+        Instruction {
+            program_id: program::ID,
+            accounts: program::accounts::Read { consumer }.to_account_metas(None),
+            data,
+        }
+    }
 }
 
 //------------------------------------------------------------------------------
@@ -310,6 +334,14 @@ pub mod router {
             }
             .to_account_metas(None),
             data: program::instruction::InitRouter {}.data(),
+        }
+    }
+
+    pub fn read(router: Pubkey) -> Instruction {
+        Instruction {
+            program_id: program::ID,
+            accounts: program::accounts::Read { router }.to_account_metas(None),
+            data: program::instruction::Read {}.data(),
         }
     }
 }

@@ -1,5 +1,6 @@
 //! The single_val consumer program tests.
 
-mod create;
 mod init;
+mod manage;
 mod poke;
+mod read;
