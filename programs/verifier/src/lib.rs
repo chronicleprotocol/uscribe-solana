@@ -373,6 +373,11 @@ impl VerifierConfig {
     /// The only seed of the config PDA, which makes it a singleton.
     pub const SEED: &'static [u8] = b"verifier";
 
+    /// The config PDA and its bump.
+    pub fn pda() -> (Pubkey, u8) {
+        Pubkey::find_program_address(&[Self::SEED], &crate::ID)
+    }
+
     /// The current registry revision.
     pub fn registry_rev(&self) -> u64 {
         u64::from_le_bytes(self.registry_rev)
@@ -424,6 +429,11 @@ impl PokeScratch {
     /// The first seed of a scratch PDA. The rest are the payer and the `wat`.
     pub const SEED: &'static [u8] = b"scratch";
 
+    /// The scratch PDA of `(payer, wat)` and its bump.
+    pub fn pda(payer: &Pubkey, wat: &[u8; 32]) -> (Pubkey, u8) {
+        Pubkey::find_program_address(&[Self::SEED, payer.as_ref(), wat], &crate::ID)
+    }
+
     /// The number of different signers in `bloom`.
     pub fn signer_count(&self) -> u32 {
         self.bloom.iter().map(|w| w.count_ones()).sum()
@@ -469,6 +479,7 @@ impl PokeScratch {
 /// upgrade authority.
 #[derive(Accounts)]
 pub struct Initialize<'info> {
+    /// The config this call makes.
     #[account(
         init,
         payer = payer,
@@ -476,7 +487,6 @@ pub struct Initialize<'info> {
         seeds = [VerifierConfig::SEED],
         bump
     )]
-    /// The config this call makes.
     pub config: AccountLoader<'info, VerifierConfig>,
     /// Pays the rent, and must be the upgrade authority.
     #[account(mut)]
@@ -533,12 +543,12 @@ pub struct PokeAccumulate<'info> {
     /// The config this call reads.
     #[account(seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
     pub config: AccountLoader<'info, VerifierConfig>,
+    /// The scratch the signatures collect in.
     #[account(
         mut,
         seeds = [PokeScratch::SEED, payer.key().as_ref(), scratch.wat.as_ref()],
         bump = scratch.bump,
     )]
-    /// The scratch the signatures collect in.
     pub scratch: Account<'info, PokeScratch>,
     /// Must be the key that opened the scratch, which the seeds enforce.
     pub payer: Signer<'info>,
@@ -578,11 +588,11 @@ pub struct PokeVerify<'info> {
     /// The config this call reads.
     #[account(seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
     pub config: AccountLoader<'info, VerifierConfig>,
+    /// The scratch to read. Any key may name one.
     #[account(
         seeds = [PokeScratch::SEED, scratch.payer.as_ref(), scratch.wat.as_ref()],
         bump = scratch.bump
     )]
-    /// The scratch to read. Any key may name one.
     pub scratch: Account<'info, PokeScratch>,
 }
 
@@ -590,13 +600,13 @@ pub struct PokeVerify<'info> {
 /// scratch's opener may close.
 #[derive(Accounts)]
 pub struct PokeClose<'info> {
+    /// The scratch to close.
     #[account(
         mut,
         close = payer,
         seeds = [PokeScratch::SEED, payer.key().as_ref(), scratch.wat.as_ref()],
         bump = scratch.bump,
     )]
-    /// The scratch to close.
     pub scratch: Account<'info, PokeScratch>,
     /// Must be the key that opened the scratch, and takes the rent back.
     #[account(mut)]
@@ -700,52 +710,52 @@ pub struct RegistryRevBumped {
 #[error_code]
 pub enum VerifierError {
     // Authority / init
-    #[msg("not upgrade authority")]
     /// The signer is not this program's upgrade authority.
+    #[msg("not upgrade authority")]
     NotUpgradeAuthority,
-    #[msg("not owner")]
     /// The signer is not the config owner.
+    #[msg("not owner")]
     NotOwner,
 
     // Config
-    #[msg("zero bar")]
     /// A `bar` of zero would let any poke through.
+    #[msg("zero bar")]
     InvalidBar,
 
     // Signatures
-    #[msg("invalid signature")]
     /// The signature did not recover an address.
+    #[msg("invalid signature")]
     SignatureInvalid,
 
     // Registry
-    #[msg("zero validator")]
     /// The zero address cannot be lifted.
+    #[msg("zero validator")]
     ZeroValidator,
-    #[msg("slot taken")]
     /// Another address already holds that slot.
+    #[msg("slot taken")]
     ValidatorSlotTaken,
-    #[msg("zero address recovered")]
     /// The signature recovered the zero address.
+    #[msg("zero address recovered")]
     RecoveredAddressIsZero,
-    #[msg("unknown validator")]
     /// The recovered address is not a lifted validator.
+    #[msg("unknown validator")]
     UnknownValidator,
 
     // Scratch / poke
-    #[msg("stale scratch")]
     /// The registry changed after the scratch was opened.
+    #[msg("stale scratch")]
     StaleScratch,
-    #[msg("digest mismatch")]
     /// The finalized message is not what the scratch holds.
+    #[msg("digest mismatch")]
     ScratchDigestMismatch,
-    #[msg("duplicate signer")]
     /// That validator already signed this digest.
+    #[msg("duplicate signer")]
     DuplicateSigner,
-    #[msg("bar not reached")]
     /// The scratch holds fewer signers than `bar`.
+    #[msg("bar not reached")]
     BarNotReached,
-    #[msg("wat mismatch")]
     /// The finalized `wat` is not the scratch's.
+    #[msg("wat mismatch")]
     ScratchWatMismatch,
 }
 

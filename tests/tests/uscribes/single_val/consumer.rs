@@ -1,4 +1,4 @@
-//! Val consumer Tests
+//! single_val Consumer Tests
 
 use anchor_lang::prelude::Clock;
 use anchor_lang::{AnchorDeserialize, InstructionData};

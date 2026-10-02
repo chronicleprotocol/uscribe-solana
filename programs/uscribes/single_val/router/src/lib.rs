@@ -305,6 +305,11 @@ pub struct Factory {
 impl Factory {
     /// The only seed of the factory PDA, which makes it a singleton.
     pub const SEED: &'static [u8] = b"factory";
+
+    /// The factory PDA and its bump.
+    pub fn pda() -> (Pubkey, u8) {
+        Pubkey::find_program_address(&[Self::SEED], &crate::ID)
+    }
 }
 
 /// A pointer to a consumer, and a copy of its value. A client reads this one
@@ -345,6 +350,14 @@ pub struct Router {
 impl Router {
     /// The first seed of a router PDA. The creator and the nonce follow.
     pub const SEED: &'static [u8] = b"router";
+
+    /// The router PDA of `(creator, nonce)` and its bump.
+    pub fn pda(creator: &Pubkey, nonce: u64) -> (Pubkey, u8) {
+        Pubkey::find_program_address(
+            &[Self::SEED, creator.as_ref(), &nonce.to_le_bytes()],
+            &crate::ID,
+        )
+    }
     /// The decimal precision every router's `val` carries.
     pub const DECIMALS: u8 = 18;
 }
@@ -578,29 +591,29 @@ pub struct Pulled {
 /// Why an instruction failed.
 #[error_code]
 pub enum RouterError {
-    #[msg("not upgrade authority")]
     /// The signer is not this program's upgrade authority.
+    #[msg("not upgrade authority")]
     NotUpgradeAuthority,
-    #[msg("not owner")]
     /// The signer is not the factory's owner.
+    #[msg("not owner")]
     NotOwner,
-    #[msg("no value")]
     /// The router holds no value yet.
+    #[msg("no value")]
     NoValue,
-    #[msg("not a single_val consumer")]
     /// The account is too short for the single_val prefix.
+    #[msg("not a single_val consumer")]
     NotSingleValConsumer,
-    #[msg("wrong consumer program")]
     /// The router's consumer program does not own the account.
+    #[msg("wrong consumer program")]
     NotConsumerProgram,
-    #[msg("bad name")]
     /// The name is empty, or over [`MAX_LEN_NAME`] bytes.
+    #[msg("bad name")]
     BadName,
-    #[msg("consumer already set")]
     /// The router has a consumer already.
+    #[msg("consumer already set")]
     AlreadyInitialized,
-    #[msg("not creator")]
     /// The signer is not the router's creator.
+    #[msg("not creator")]
     NotCreator,
 }
 

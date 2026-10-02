@@ -25,14 +25,30 @@ pub const MAX_LEN_PROOF_URI: usize = 256;
 /// How far ahead of the chain's clock a poke's `age` may be, in seconds.
 pub const MAX_AGE_AHEAD: u64 = 10 * 60;
 
-// The poke payload, `abi.encode(PokeData { uint48 age, uint128 val })`.
-const LEN_POKE_PAYLOAD: usize = 64;
+/// The largest `age` the payload's `uint48` word carries.
+pub const MAX_AGE: u64 = (1 << 48) - 1;
+
+/// The length of a poke payload, `abi.encode(PokeData { uint48 age,
+/// uint128 val })`, which is two 32-byte words.
+pub const LEN_POKE_PAYLOAD: usize = 64;
+
+// The offsets within those two words.
 const AGE_PAD_END: usize = 26;
 const AGE_END: usize = 32;
 const VAL_PAD_END: usize = 48;
 
-/// Instructs the router to pull. NO-OP on the router's side unless the router
-/// names this consumer.
+/// Instructs the router to pull.
+///
+/// NO-OP on the router's side unless the router names this consumer, which is
+/// what lets a consumer rotate.
+///
+/// Fails if:
+/// * The router refuses the pull
+///
+/// Arguments:
+/// * `router_program` - The program that owns `router`.
+/// * `router` - The router to tell.
+/// * `consumer` - This consumer, which the router reads.
 fn cpi_pull<'info>(
     router_program: &AccountInfo<'info>,
     router: &AccountInfo<'info>,
@@ -53,11 +69,38 @@ fn cpi_pull<'info>(
     .map_err(Into::into)
 }
 
-/// Decodes `abi.encode(PokeData { uint48 age, uint128 val })` into
-/// `(val, age)`.
+/// Encodes `(val, age)` as `abi.encode(PokeData { uint48 age, uint128 val })`,
+/// the inverse of [`decode_poke_payload`].
 ///
-/// The payload is two 32-byte words with zero padding on the left.
-fn decode_poke_payload(payload: &[u8]) -> Result<(u128, u64)> {
+/// Fails if:
+/// * `age` runs over [`MAX_AGE`], which the `uint48` word cannot carry
+///
+/// Arguments:
+/// * `val` - The value, in [`Consumer::DECIMALS`] precision.
+/// * `age` - When the validators signed the value.
+pub fn encode_poke_payload(val: u128, age: u64) -> Result<Vec<u8>> {
+    require!(age <= MAX_AGE, ConsumerError::BadPayload);
+
+    let mut payload = vec![0u8; LEN_POKE_PAYLOAD];
+    payload[AGE_PAD_END..AGE_END].copy_from_slice(&age.to_be_bytes()[2..]);
+    payload[VAL_PAD_END..].copy_from_slice(&val.to_be_bytes());
+    Ok(payload)
+}
+
+/// Decodes `abi.encode(PokeData { uint48 age, uint128 val })` into
+/// `(val, age)`, the inverse of [`encode_poke_payload`].
+///
+/// The payload is two 32-byte words, each padded on the left. That padding
+/// must be zero, as `abi.decode` needs.
+///
+/// Fails if:
+/// * `payload` is not [`LEN_POKE_PAYLOAD`] bytes
+/// * The padding of the `uint48` word is not zero
+/// * The padding of the `uint128` word is not zero
+///
+/// Arguments:
+/// * `payload` - The abi-encoded `PokeData`.
+pub fn decode_poke_payload(payload: &[u8]) -> Result<(u128, u64)> {
     require!(payload.len() == LEN_POKE_PAYLOAD, ConsumerError::BadPayload);
 
     require!(
@@ -318,6 +361,11 @@ pub struct Factory {
 impl Factory {
     /// The only seed of the factory PDA, which makes it a singleton.
     pub const SEED: &'static [u8] = b"factory";
+
+    /// The factory PDA and its bump.
+    pub fn pda() -> (Pubkey, u8) {
+        Pubkey::find_program_address(&[Self::SEED], &crate::ID)
+    }
 }
 
 /// A consumer at `["consumer", creator, nonce]`.
@@ -368,8 +416,17 @@ pub struct Consumer {
 impl Consumer {
     /// The first seed of a consumer PDA. The creator and the nonce follow.
     pub const SEED: &'static [u8] = b"consumer";
+
     /// The value is a 18-decimal fixed point.
     pub const DECIMALS: u8 = 18;
+
+    /// The consumer PDA of `(creator, nonce)` and its bump.
+    pub fn pda(creator: &Pubkey, nonce: u64) -> (Pubkey, u8) {
+        Pubkey::find_program_address(
+            &[Self::SEED, creator.as_ref(), &nonce.to_le_bytes()],
+            &crate::ID,
+        )
+    }
 }
 
 /// The return value of `read`.
@@ -415,8 +472,8 @@ pub struct InitFactory<'info> {
     /// Must be this program's upgrade authority. Only the deployer starts it.
     #[account(mut)]
     pub payer: Signer<'info>,
-    #[account(constraint = program.programdata_address()? == Some(program_data.key()) @ ConsumerError::NotUpgradeAuthority)]
     /// This program, whose upgrade authority the constraint reads.
+    #[account(constraint = program.programdata_address()? == Some(program_data.key()) @ ConsumerError::NotUpgradeAuthority)]
     pub program: Program<'info, crate::program::UscribeSingleValConsumer>,
     /// Holds the upgrade authority the constraint compares.
     #[account(constraint = program_data.upgrade_authority_address == Some(payer.key()) @ ConsumerError::NotUpgradeAuthority)]
@@ -485,11 +542,11 @@ pub struct Poke<'info> {
 /// made.
 #[derive(Accounts)]
 pub struct Read<'info> {
+    /// The consumer to read.
     #[account(
         seeds = [Consumer::SEED, consumer.creator.as_ref(), &consumer.nonce.to_le_bytes()],
         bump = consumer.bump
     )]
-    /// The consumer to read.
     pub consumer: Account<'info, Consumer>,
 }
 
@@ -541,44 +598,44 @@ pub struct Poked {
 /// Why an instruction failed.
 #[error_code]
 pub enum ConsumerError {
-    #[msg("bad payload")]
     /// The payload is not an abi-encoded `PokeData`.
+    #[msg("bad payload")]
     BadPayload,
-    #[msg("not verifier")]
     /// The signer is not the verifier's poke signer for these arguments.
+    #[msg("not verifier")]
     NotVerifier,
-    #[msg("wrong wat")]
     /// The poked `wat` is not this consumer's.
+    #[msg("wrong wat")]
     WrongWat,
-    #[msg("stale message")]
     /// The age does not move forward.
+    #[msg("stale message")]
     StaleMessage,
-    #[msg("bad name")]
     /// The name is empty, or over [`MAX_LEN_NAME`] bytes.
+    #[msg("bad name")]
     BadName,
-    #[msg("no value")]
     /// The consumer holds no value yet.
+    #[msg("no value")]
     NoValue,
-    #[msg("not upgrade authority")]
     /// The signer is not this program's upgrade authority.
+    #[msg("not upgrade authority")]
     NotUpgradeAuthority,
-    #[msg("upgrade authority mismatch")]
     /// This program and the verifier do not share one upgrade authority.
+    #[msg("upgrade authority mismatch")]
     UpgradeAuthorityMismatch,
-    #[msg("proof uri too long")]
     /// The proof URI runs over [`MAX_LEN_PROOF_URI`] bytes.
+    #[msg("proof uri too long")]
     ProofUriTooLong,
-    #[msg("wrong router program")]
     /// The call carries a program the factory did not bind.
+    #[msg("wrong router program")]
     NotRouter,
-    #[msg("wrong router")]
     /// The call carries a router this consumer is not bound to.
+    #[msg("wrong router")]
     WrongRouter,
-    #[msg("router missing")]
     /// The call carries no router accounts.
+    #[msg("router missing")]
     RouterMissing,
-    #[msg("future message")]
     /// The age runs too far past the chain's clock.
+    #[msg("future message")]
     FutureMessage,
 }
 
@@ -586,9 +643,6 @@ pub enum ConsumerError {
 mod tests {
     use super::*;
     use proptest::prelude::*;
-
-    /// The largest `age` the `uint48` word can carry.
-    const MAX_AGE: u64 = (1 << 48) - 1;
 
     #[track_caller]
     fn assert_err<T: std::fmt::Debug>(res: Result<T>, expected: &str) {
@@ -601,26 +655,19 @@ mod tests {
         }
     }
 
-    /// `abi.encode(PokeData { uint48 age, uint128 val })`, the way the
-    /// validators sign it. Two 32-byte words, each padded on the left.
-    fn encode(age: u64, val: u128) -> Vec<u8> {
-        let mut out = vec![0u8; LEN_POKE_PAYLOAD];
-        out[AGE_PAD_END..AGE_END].copy_from_slice(&age.to_be_bytes()[2..]);
-        out[VAL_PAD_END..].copy_from_slice(&val.to_be_bytes());
-        out
-    }
-
-    /// The extremes of both words, which a generator reaches only by chance.
     #[test]
     fn decode_poke_payload_reads_the_boundaries() {
         for (age, val) in [(0, 0), (MAX_AGE, u128::MAX), (MAX_AGE, 0), (1, u128::MAX)] {
-            assert_eq!(decode_poke_payload(&encode(age, val)).unwrap(), (val, age));
+            assert_eq!(
+                decode_poke_payload(&encode_poke_payload(val, age).unwrap()).unwrap(),
+                (val, age)
+            );
         }
     }
 
     #[test]
     fn decode_poke_payload_fails_if_length_is_wrong() {
-        let payload = encode(1, 1);
+        let payload = encode_poke_payload(1, 1).unwrap();
         for len in [0, 1, AGE_END, LEN_POKE_PAYLOAD - 1] {
             assert_err(decode_poke_payload(&payload[..len]), "BadPayload");
         }
@@ -628,6 +675,14 @@ mod tests {
         let mut longer = payload;
         longer.push(0);
         assert_err(decode_poke_payload(&longer), "BadPayload");
+    }
+
+    #[test]
+    fn encode_poke_payload_fails_if_age_does_not_fit() {
+        assert!(encode_poke_payload(1, MAX_AGE).is_ok());
+        for age in [MAX_AGE + 1, u64::MAX] {
+            assert_err(encode_poke_payload(1, age), "BadPayload");
+        }
     }
 
     /// Anchor numbers a user error enum from 6000, in declaration order, so a
@@ -658,7 +713,7 @@ mod tests {
         /// the big-endian widening hold across the whole range.
         #[test]
         fn prop_decode_poke_payload_round_trips(age in 0u64..=MAX_AGE, val: u128) {
-            prop_assert_eq!(decode_poke_payload(&encode(age, val)).unwrap(), (val, age));
+            prop_assert_eq!(decode_poke_payload(&encode_poke_payload(val, age).unwrap()).unwrap(), (val, age));
         }
 
         #[test]
@@ -666,7 +721,7 @@ mod tests {
             index in prop_oneof![0usize..AGE_PAD_END, AGE_END..VAL_PAD_END],
             byte in 1u8..=u8::MAX,
         ) {
-            let mut payload = encode(1, 1);
+            let mut payload = encode_poke_payload(1, 1).unwrap();
             payload[index] = byte;
             assert_err(decode_poke_payload(&payload), "BadPayload");
         }
