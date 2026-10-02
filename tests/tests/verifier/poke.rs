@@ -48,7 +48,7 @@ fn args() -> PokeArgs {
     }
 }
 
-/// The digest of `args`, built by the program's own hasher.
+/// The digest of `args`.
 fn digest() -> [u8; 32] {
     chronicle_signed_message(&SCHEME_ECDSA, &WAT, PAYLOAD, PROOF_URI)
 }
@@ -98,6 +98,7 @@ fn send_finalize(env: &mut Env, args: PokeArgs) -> TxResult {
         uscribe_single_val_consumer::ID,
         Pubkey::new_unique(),
         args,
+        vec![],
     );
     env.send(ix, &[])
 }
@@ -341,6 +342,7 @@ fn poke_finalize_fails_if_wat_is_not_scratch_wat() {
         uscribe_single_val_consumer::ID,
         Pubkey::new_unique(),
         other.clone(),
+        vec![],
     );
     // The builder derived the scratch of the other `wat`, which does not
     // exist. Point it at the open one, so the check inside runs.
@@ -373,6 +375,7 @@ fn poke_finalize_fails_if_poke_signer_is_wrong() {
         uscribe_single_val_consumer::ID,
         Pubkey::new_unique(),
         args(),
+        vec![],
     );
     swap(&mut ix, signer, Pubkey::new_unique());
     assert_err(env.send(ix, &[]), "WrongPokeSigner");
@@ -388,6 +391,7 @@ fn poke_finalize_is_payer_gated() {
         uscribe_single_val_consumer::ID,
         Pubkey::new_unique(),
         args(),
+        vec![],
     );
     swap(&mut ix, env.payer.pubkey(), outsider.pubkey());
     assert_err(env.send(ix, &[&outsider]), "ConstraintSeeds");

@@ -28,7 +28,7 @@ pub mod verifier {
     use anchor_lang::prelude::Pubkey;
     use anchor_lang::{InstructionData, ToAccountMetas};
     use consumer_interface::PokeArgs;
-    use solana_sdk::instruction::Instruction;
+    use solana_sdk::instruction::{AccountMeta, Instruction};
     use solana_sdk_ids::system_program;
     use uscribe_verifier as program;
     use uscribe_verifier::crypto::Signature;
@@ -133,19 +133,23 @@ pub mod verifier {
         consumer_program: Pubkey,
         consumer: Pubkey,
         args: PokeArgs,
+        extra: Vec<AccountMeta>,
     ) -> Instruction {
         let (poke_signer, _bump) = args.find_signer(&program::ID);
+        let mut accounts = program::accounts::PokeFinalize {
+            config: VerifierConfig::find_pda().0,
+            scratch: PokeScratch::find_pda(&payer, &args.wat).0,
+            payer,
+            poke_signer,
+            consumer_program,
+            consumer,
+        }
+        .to_account_metas(None);
+        accounts.extend(extra);
+
         Instruction {
             program_id: program::ID,
-            accounts: program::accounts::PokeFinalize {
-                config: VerifierConfig::find_pda().0,
-                scratch: PokeScratch::find_pda(&payer, &args.wat).0,
-                payer,
-                poke_signer,
-                consumer_program,
-                consumer,
-            }
-            .to_account_metas(None),
+            accounts,
             data: program::instruction::PokeFinalize {
                 wat: args.wat,
                 payload: args.payload,
@@ -183,8 +187,6 @@ pub mod consumer {
 
     use crate::env::program_data_address;
 
-    /// Starts the factory, bound to the verifier and the router program.
-    /// `payer` must be the program upgrade authority.
     pub fn init_factory(payer: Pubkey) -> Instruction {
         Instruction {
             program_id: program::ID,
@@ -203,6 +205,32 @@ pub mod consumer {
             data: program::instruction::InitFactory {}.data(),
         }
     }
+
+    pub fn create(
+        creator: Pubkey,
+        payer: Pubkey,
+        router: Pubkey,
+        name: &str,
+        nonce: u64,
+    ) -> Instruction {
+        Instruction {
+            program_id: program::ID,
+            accounts: program::accounts::Create {
+                factory: program::Factory::find_pda().0,
+                child: program::Consumer::find_pda(&creator, nonce).0,
+                creator,
+                router,
+                payer,
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+            data: program::instruction::Create {
+                name: name.to_string(),
+                nonce,
+            }
+            .data(),
+        }
+    }
 }
 
 //------------------------------------------------------------------------------
@@ -218,8 +246,6 @@ pub mod router {
 
     use crate::env::program_data_address;
 
-    /// Starts the factory under `owner`. `payer` must be the program upgrade
-    /// authority.
     pub fn init_factory(owner: Pubkey, payer: Pubkey) -> Instruction {
         Instruction {
             program_id: program::ID,
@@ -232,6 +258,25 @@ pub mod router {
             }
             .to_account_metas(None),
             data: program::instruction::InitFactory { owner }.data(),
+        }
+    }
+
+    pub fn create(creator: Pubkey, payer: Pubkey, name: &str, nonce: u64) -> Instruction {
+        Instruction {
+            program_id: program::ID,
+            accounts: program::accounts::Create {
+                factory: program::Factory::find_pda().0,
+                router: program::Router::find_pda(&creator, nonce).0,
+                creator,
+                payer,
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+            data: program::instruction::Create {
+                name: name.to_string(),
+                nonce,
+            }
+            .data(),
         }
     }
 }

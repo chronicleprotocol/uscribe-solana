@@ -4,7 +4,7 @@
 //! send comes from [`crate::ix`], and a multi-step arrangement is the test
 //! file's own fixture.
 
-use anchor_lang::prelude::Pubkey;
+use anchor_lang::prelude::{Clock, Pubkey};
 use anchor_lang::AnchorDeserialize;
 use litesvm::LiteSVM;
 use solana_loader_v3_interface::state::UpgradeableLoaderState;
@@ -18,6 +18,11 @@ use crate::TxResult;
 
 /// Enough lamports that no actor ever runs out.
 const AIRDROP: u64 = 100_000_000_000;
+
+/// Initial chain's clock used in [`Env::new`].
+pub const AGE_INITIAL: i64 = 1_000_000;
+/// Initial chain's slot used in [`Env::new`].
+pub const SLOT_INITIAL: i64 = 1_000;
 
 //------------------------------------------------------------------------------
 // Program Installation
@@ -116,14 +121,30 @@ impl Env {
             install_upgradeable(&mut svm, id, &so_bytes(name), payer.pubkey());
         }
 
-        let env = Self {
+        let mut env = Self {
             svm,
             payer,
             verifier_owner: Keypair::new(),
             router_owner: Keypair::new(),
             outsider: Keypair::new(),
         };
+        env.set_clock(AGE_INITIAL, SLOT_INITIAL);
         env.funded()
+    }
+
+    /// The chain's clock.
+    pub fn clock(&self) -> Clock {
+        self.svm.get_sysvar::<Clock>()
+    }
+
+    /// Moves the chain's clock.
+    pub fn set_clock(&mut self, unix_timestamp: i64, slot: u64) {
+        let clock = Clock {
+            unix_timestamp,
+            slot,
+            ..self.clock()
+        };
+        self.svm.set_sysvar(&clock);
     }
 
     /// Airdrops to every actor.
