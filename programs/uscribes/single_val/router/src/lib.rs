@@ -156,8 +156,6 @@ pub mod uscribe_single_val_router {
 
     /// Sets a live router's consumer and pulls from it.
     ///
-    /// It always pulls, but only a change of consumer raises an event.
-    ///
     /// Fails if:
     /// * `consumer_program` is not executable
     /// * `consumer_program` does not own `consumer`
@@ -170,16 +168,18 @@ pub mod uscribe_single_val_router {
             ctx.accounts.consumer.key(),
         );
         let router = &mut ctx.accounts.router;
-        if router.consumer != consumer || router.consumer_program != consumer_program {
-            router.consumer_program = consumer_program;
-            router.consumer = consumer;
-            emit!(ConsumerUpdated {
-                wat: router.wat,
-                router: router.key(),
-                consumer_program: router.consumer_program,
-                consumer: router.consumer,
-            });
+        if router.consumer == consumer && router.consumer_program == consumer_program {
+            return Ok(());
         }
+
+        router.consumer_program = consumer_program;
+        router.consumer = consumer;
+        emit!(ConsumerUpdated {
+            wat: router.wat,
+            router: router.key(),
+            consumer_program: router.consumer_program,
+            consumer: router.consumer,
+        });
 
         pull_from_consumer(router, &ctx.accounts.consumer)
     }

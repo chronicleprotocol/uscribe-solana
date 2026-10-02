@@ -337,6 +337,38 @@ pub mod router {
         }
     }
 
+    pub fn set_owner(authority: Pubkey, new_owner: Pubkey) -> Instruction {
+        Instruction {
+            program_id: program::ID,
+            accounts: program::accounts::SetOwner {
+                factory: program::Factory::find_pda().0,
+                authority,
+            }
+            .to_account_metas(None),
+            data: program::instruction::SetOwner { new_owner }.data(),
+        }
+    }
+
+    pub fn set_consumer(
+        router: Pubkey,
+        consumer_program: Pubkey,
+        consumer: Pubkey,
+        authority: Pubkey,
+    ) -> Instruction {
+        Instruction {
+            program_id: program::ID,
+            accounts: program::accounts::SetConsumer {
+                factory: program::Factory::find_pda().0,
+                router,
+                consumer_program,
+                consumer,
+                authority,
+            }
+            .to_account_metas(None),
+            data: program::instruction::SetConsumer {}.data(),
+        }
+    }
+
     pub fn read(router: Pubkey) -> Instruction {
         Instruction {
             program_id: program::ID,
