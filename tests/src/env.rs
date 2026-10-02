@@ -1,18 +1,18 @@
-//! The chain a test runs against, and the instruction builders that drive it.
+//! The chain a test runs against.
+//!
+//! [`Env`] holds the installed programs and the actors, and sends. What to
+//! send comes from [`crate::ix`], and a multi-step arrangement is the test
+//! file's own fixture.
 
 use anchor_lang::prelude::Pubkey;
-use anchor_lang::{AnchorDeserialize, InstructionData, ToAccountMetas};
+use anchor_lang::AnchorDeserialize;
 use litesvm::LiteSVM;
 use solana_loader_v3_interface::state::UpgradeableLoaderState;
 use solana_sdk::account::Account;
 use solana_sdk::instruction::Instruction;
 use solana_sdk::signature::{Keypair, Signer};
 use solana_sdk::transaction::Transaction;
-use solana_sdk_ids::{bpf_loader_upgradeable, system_program};
-
-use uscribe_single_val_consumer as consumer;
-use uscribe_single_val_router as router;
-use uscribe_verifier::VerifierConfig;
+use solana_sdk_ids::bpf_loader_upgradeable;
 
 use crate::TxResult;
 
@@ -55,20 +55,6 @@ fn install_upgradeable(svm: &mut LiteSVM, program_id: Pubkey, so: &[u8], authori
     })
     .unwrap();
     set_account(svm, program_id, program, bpf_loader_upgradeable::ID, true);
-}
-
-/// Points the account meta at `key` to `other` instead, so a test can hand an
-/// instruction an account it must refuse.
-///
-/// Panics if the instruction carries no `key`.
-#[track_caller]
-pub fn swap(ix: &mut Instruction, key: Pubkey, other: Pubkey) {
-    let meta = ix
-        .accounts
-        .iter_mut()
-        .find(|m| m.pubkey == key)
-        .expect("instruction carries no such account");
-    meta.pubkey = other;
 }
 
 /// Writes a rent-exempt account.
@@ -176,102 +162,13 @@ impl Env {
     }
 
     /// Returns the Anchor account at `key`, read past its discriminator.
-    fn fetch<T: AnchorDeserialize>(&self, key: &Pubkey) -> T {
+    pub fn fetch<T: AnchorDeserialize>(&self, key: &Pubkey) -> T {
         T::deserialize(&mut &self.account_data(key)[8..]).unwrap()
     }
 
-    //--------------------------------------------------------------------------
-    // Verifier Functions
-
-    /// Returns the verifier config, read off its zero-copy layout.
-    pub fn verifier_config(&self) -> VerifierConfig {
-        let data = self.account_data(&VerifierConfig::find_pda().0);
-        *bytemuck::from_bytes(&data[8..])
-    }
-
-    /// Returns the `init` instruction.
-    pub fn init_verifier_ix(&self, owner: Pubkey, bar: u8, payer: Pubkey) -> Instruction {
-        Instruction {
-            program_id: uscribe_verifier::ID,
-            accounts: uscribe_verifier::accounts::Init {
-                config: VerifierConfig::find_pda().0,
-                payer,
-                program: uscribe_verifier::ID,
-                program_data: program_data_address(&uscribe_verifier::ID),
-                system_program: system_program::ID,
-            }
-            .to_account_metas(None),
-            data: uscribe_verifier::instruction::Init { owner, bar }.data(),
-        }
-    }
-
-    /// Initializes the verifier config, paid for by the payer.
-    pub fn init_verifier(&mut self, owner: Pubkey, bar: u8) -> TxResult {
-        let ix = self.init_verifier_ix(owner, bar, self.payer.pubkey());
-        self.send(ix, &[])
-    }
-
-    //--------------------------------------------------------------------------
-    // Consumer Functions
-
-    /// Returns the consumer factory.
-    pub fn consumer_factory(&self) -> consumer::Factory {
-        self.fetch(&consumer::Factory::find_pda().0)
-    }
-
-    /// Returns the `init_factory` instruction.
-    pub fn init_consumer_factory_ix(&self, payer: Pubkey) -> Instruction {
-        Instruction {
-            program_id: consumer::ID,
-            accounts: consumer::accounts::InitFactory {
-                factory: consumer::Factory::find_pda().0,
-                verifier_program: uscribe_verifier::ID,
-                verifier_config: VerifierConfig::find_pda().0,
-                router_program: router::ID,
-                payer,
-                program: consumer::ID,
-                program_data: program_data_address(&consumer::ID),
-                verifier_program_data: program_data_address(&uscribe_verifier::ID),
-                system_program: system_program::ID,
-            }
-            .to_account_metas(None),
-            data: consumer::instruction::InitFactory {}.data(),
-        }
-    }
-
-    /// Initializes the consumer factory, paid for by the payer.
-    pub fn init_consumer_factory(&mut self) -> TxResult {
-        let ix = self.init_consumer_factory_ix(self.payer.pubkey());
-        self.send(ix, &[])
-    }
-
-    //--------------------------------------------------------------------------
-    // Router Functions
-
-    /// Returns the router factory.
-    pub fn router_factory(&self) -> router::Factory {
-        self.fetch(&router::Factory::find_pda().0)
-    }
-
-    /// Returns the `init_factory` instruction.
-    pub fn init_router_factory_ix(&self, owner: Pubkey, payer: Pubkey) -> Instruction {
-        Instruction {
-            program_id: router::ID,
-            accounts: router::accounts::InitFactory {
-                factory: router::Factory::find_pda().0,
-                payer,
-                program: router::ID,
-                program_data: program_data_address(&router::ID),
-                system_program: system_program::ID,
-            }
-            .to_account_metas(None),
-            data: router::instruction::InitFactory { owner }.data(),
-        }
-    }
-
-    /// Initializes the router factory, paid for by the payer.
-    pub fn init_router_factory(&mut self, owner: Pubkey) -> TxResult {
-        let ix = self.init_router_factory_ix(owner, self.payer.pubkey());
-        self.send(ix, &[])
+    /// Returns the `zero_copy` Anchor account at `key`, read past its
+    /// discriminator.
+    pub fn load<T: bytemuck::AnyBitPattern>(&self, key: &Pubkey) -> T {
+        *bytemuck::from_bytes(&self.account_data(key)[8..])
     }
 }

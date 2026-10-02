@@ -45,8 +45,10 @@ use base64::Engine;
 use litesvm::types::{FailedTransactionMetadata, TransactionMetadata};
 
 mod env;
+pub mod ix;
 
-pub use env::{program_data_address, swap, Env};
+pub use env::{program_data_address, Env};
+pub use ix::swap;
 
 /// What a sent transaction gives back, its metadata either way.
 pub type TxResult = Result<TransactionMetadata, FailedTransactionMetadata>;

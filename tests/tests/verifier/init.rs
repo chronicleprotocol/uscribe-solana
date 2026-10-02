@@ -2,14 +2,21 @@
 
 use anchor_lang::prelude::Pubkey;
 use solana_sdk::signature::Signer;
-use uscribe_tests::*;
+use uscribe_tests::{ix, *};
+use uscribe_verifier::VerifierConfig;
+
+/// Sends `init` under [`Env::verifier_owner`], paid for by the payer.
+fn send_init(env: &mut Env, bar: u8) -> TxResult {
+    let ix = ix::verifier::init(env.verifier_owner.pubkey(), bar, env.payer.pubkey());
+    env.send(ix, &[])
+}
 
 #[test]
 fn init() {
     let mut env = Env::new();
-    env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
+    send_init(&mut env, BAR).unwrap();
 
-    let cfg = env.verifier_config();
+    let cfg: VerifierConfig = env.load(&VerifierConfig::find_pda().0);
     assert_eq!(cfg.owner, env.verifier_owner.pubkey());
     assert_eq!(cfg.bar, BAR);
     assert_eq!(cfg.registry_rev, [0u8; 8]);
@@ -19,16 +26,13 @@ fn init() {
 #[test]
 fn init_fails_if_bar_is_zero() {
     let mut env = Env::new();
-    assert_err(
-        env.init_verifier(env.verifier_owner.pubkey(), 0),
-        "InvalidBar",
-    );
+    assert_err(send_init(&mut env, 0), "InvalidBar");
 }
 
 #[test]
 fn init_fails_if_payer_is_not_upgrade_authority() {
     let mut env = Env::new();
-    let ix = env.init_verifier_ix(env.verifier_owner.pubkey(), BAR, env.outsider.pubkey());
+    let ix = ix::verifier::init(env.verifier_owner.pubkey(), BAR, env.outsider.pubkey());
     let outsider = env.outsider.insecure_clone();
     assert_err(env.send(ix, &[&outsider]), "NotUpgradeAuthority");
 }
@@ -38,7 +42,7 @@ fn init_fails_if_payer_is_not_upgrade_authority() {
 #[test]
 fn init_fails_if_program_data_is_another_programs() {
     let mut env = Env::new();
-    let mut ix = env.init_verifier_ix(env.verifier_owner.pubkey(), BAR, env.payer.pubkey());
+    let mut ix = ix::verifier::init(env.verifier_owner.pubkey(), BAR, env.payer.pubkey());
     swap(
         &mut ix,
         program_data_address(&uscribe_verifier::ID),
@@ -50,17 +54,14 @@ fn init_fails_if_program_data_is_another_programs() {
 #[test]
 fn init_fails_if_already_initialized() {
     let mut env = Env::new();
-    env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
-    assert_err(
-        env.init_verifier(env.verifier_owner.pubkey(), BAR),
-        "already in use",
-    );
+    send_init(&mut env, BAR).unwrap();
+    assert_err(send_init(&mut env, BAR), "already in use");
 }
 
 #[test]
 fn init_emits_owner_updated_and_bar_updated() {
     let mut env = Env::new();
-    let meta = env.init_verifier(env.verifier_owner.pubkey(), BAR).unwrap();
+    let meta = send_init(&mut env, BAR).unwrap();
 
     let owner: uscribe_verifier::OwnerUpdated = event_of(&meta);
     assert_eq!(owner.old_owner, Pubkey::default());

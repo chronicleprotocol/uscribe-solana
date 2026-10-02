@@ -1,0 +1,141 @@
+//! Instruction builders, one module per program.
+//!
+//! A builder is pure, so a test can alter what it gives back before sending
+//! it. [`swap`] is the usual alteration.
+
+use anchor_lang::prelude::Pubkey;
+use solana_sdk::instruction::Instruction;
+
+/// Points the account meta at `key` to `other` instead, so a test can hand an
+/// instruction an account it must refuse.
+///
+/// Panics if the instruction carries no `key`.
+#[track_caller]
+pub fn swap(ix: &mut Instruction, key: Pubkey, other: Pubkey) {
+    let meta = ix
+        .accounts
+        .iter_mut()
+        .find(|m| m.pubkey == key)
+        .expect("instruction carries no such account");
+    meta.pubkey = other;
+}
+
+//------------------------------------------------------------------------------
+
+pub mod verifier {
+    //! The verifier program.
+
+    use anchor_lang::prelude::Pubkey;
+    use anchor_lang::{InstructionData, ToAccountMetas};
+    use solana_sdk::instruction::Instruction;
+    use solana_sdk_ids::system_program;
+    use uscribe_verifier as program;
+    use uscribe_verifier::VerifierConfig;
+
+    use crate::env::program_data_address;
+
+    /// The shared shape of every instruction only the owner can call.
+    fn owner_gated(authority: Pubkey, data: Vec<u8>) -> Instruction {
+        Instruction {
+            program_id: program::ID,
+            accounts: program::accounts::OwnerOnly {
+                config: VerifierConfig::find_pda().0,
+                authority,
+            }
+            .to_account_metas(None),
+            data,
+        }
+    }
+
+    /// Starts the config. `payer` must be the program upgrade authority.
+    pub fn init(owner: Pubkey, bar: u8, payer: Pubkey) -> Instruction {
+        Instruction {
+            program_id: program::ID,
+            accounts: program::accounts::Init {
+                config: VerifierConfig::find_pda().0,
+                payer,
+                program: program::ID,
+                program_data: program_data_address(&program::ID),
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+            data: program::instruction::Init { owner, bar }.data(),
+        }
+    }
+
+    /// Hands the owner role on. `authority` must be the owner.
+    pub fn set_owner(authority: Pubkey, new_owner: Pubkey) -> Instruction {
+        owner_gated(
+            authority,
+            program::instruction::SetOwner { new_owner }.data(),
+        )
+    }
+}
+
+//------------------------------------------------------------------------------
+
+pub mod consumer {
+    //! The single_val consumer program.
+
+    use anchor_lang::prelude::Pubkey;
+    use anchor_lang::{InstructionData, ToAccountMetas};
+    use solana_sdk::instruction::Instruction;
+    use solana_sdk_ids::system_program;
+    use uscribe_single_val_consumer as program;
+    use uscribe_single_val_router as router;
+    use uscribe_verifier::VerifierConfig;
+
+    use crate::env::program_data_address;
+
+    /// Starts the factory, bound to the verifier and the router program.
+    /// `payer` must be the program upgrade authority.
+    pub fn init_factory(payer: Pubkey) -> Instruction {
+        Instruction {
+            program_id: program::ID,
+            accounts: program::accounts::InitFactory {
+                factory: program::Factory::find_pda().0,
+                verifier_program: uscribe_verifier::ID,
+                verifier_config: VerifierConfig::find_pda().0,
+                router_program: router::ID,
+                payer,
+                program: program::ID,
+                program_data: program_data_address(&program::ID),
+                verifier_program_data: program_data_address(&uscribe_verifier::ID),
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+            data: program::instruction::InitFactory {}.data(),
+        }
+    }
+}
+
+//------------------------------------------------------------------------------
+
+pub mod router {
+    //! The single_val router program.
+
+    use anchor_lang::prelude::Pubkey;
+    use anchor_lang::{InstructionData, ToAccountMetas};
+    use solana_sdk::instruction::Instruction;
+    use solana_sdk_ids::system_program;
+    use uscribe_single_val_router as program;
+
+    use crate::env::program_data_address;
+
+    /// Starts the factory under `owner`. `payer` must be the program upgrade
+    /// authority.
+    pub fn init_factory(owner: Pubkey, payer: Pubkey) -> Instruction {
+        Instruction {
+            program_id: program::ID,
+            accounts: program::accounts::InitFactory {
+                factory: program::Factory::find_pda().0,
+                payer,
+                program: program::ID,
+                program_data: program_data_address(&program::ID),
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+            data: program::instruction::InitFactory { owner }.data(),
+        }
+    }
+}
