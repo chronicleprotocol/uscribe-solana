@@ -39,7 +39,11 @@ fn init_fails_if_payer_is_not_upgrade_authority() {
 fn init_fails_if_program_data_is_another_programs() {
     let mut env = Env::new();
     let mut ix = env.init_verifier_ix(env.verifier_owner.pubkey(), BAR, env.payer.pubkey());
-    ix.accounts[3].pubkey = program_data_address(&uscribe_single_val_router::ID);
+    swap(
+        &mut ix,
+        program_data_address(&uscribe_verifier::ID),
+        program_data_address(&uscribe_single_val_router::ID),
+    );
     assert_err(env.send(ix, &[]), "NotUpgradeAuthority");
 }
 

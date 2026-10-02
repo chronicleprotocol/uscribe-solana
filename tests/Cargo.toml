@@ -30,6 +30,14 @@ consumer-interface = { path = "../crates/consumer-interface" }
 name = "verifier"
 path = "tests/verifier/main.rs"
 
+[[test]]
+name = "consumer"
+path = "tests/consumer/main.rs"
+
+[[test]]
+name = "router"
+path = "tests/router/main.rs"
+
 # `TxResult` carries LiteSVM's failure metadata, logs included, so the `Err`
 # is large by design.
 [lints.clippy]

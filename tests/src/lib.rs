@@ -46,7 +46,7 @@ use litesvm::types::{FailedTransactionMetadata, TransactionMetadata};
 
 mod env;
 
-pub use env::{program_data_address, Env};
+pub use env::{program_data_address, swap, Env};
 
 /// What a sent transaction gives back, its metadata either way.
 pub type TxResult = Result<TransactionMetadata, FailedTransactionMetadata>;

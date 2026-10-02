@@ -1,7 +1,7 @@
 //! The chain a test runs against, and the instruction builders that drive it.
 
 use anchor_lang::prelude::Pubkey;
-use anchor_lang::{InstructionData, ToAccountMetas};
+use anchor_lang::{AnchorDeserialize, InstructionData, ToAccountMetas};
 use litesvm::LiteSVM;
 use solana_loader_v3_interface::state::UpgradeableLoaderState;
 use solana_sdk::account::Account;
@@ -10,6 +10,8 @@ use solana_sdk::signature::{Keypair, Signer};
 use solana_sdk::transaction::Transaction;
 use solana_sdk_ids::{bpf_loader_upgradeable, system_program};
 
+use uscribe_single_val_consumer as consumer;
+use uscribe_single_val_router as router;
 use uscribe_verifier::VerifierConfig;
 
 use crate::TxResult;
@@ -55,6 +57,20 @@ fn install_upgradeable(svm: &mut LiteSVM, program_id: Pubkey, so: &[u8], authori
     set_account(svm, program_id, program, bpf_loader_upgradeable::ID, true);
 }
 
+/// Points the account meta at `key` to `other` instead, so a test can hand an
+/// instruction an account it must refuse.
+///
+/// Panics if the instruction carries no `key`.
+#[track_caller]
+pub fn swap(ix: &mut Instruction, key: Pubkey, other: Pubkey) {
+    let meta = ix
+        .accounts
+        .iter_mut()
+        .find(|m| m.pubkey == key)
+        .expect("instruction carries no such account");
+    meta.pubkey = other;
+}
+
 /// Writes a rent-exempt account.
 fn set_account(svm: &mut LiteSVM, key: Pubkey, data: Vec<u8>, owner: Pubkey, executable: bool) {
     let lamports = svm.minimum_balance_for_rent_exemption(data.len());
@@ -84,6 +100,8 @@ pub struct Env {
     pub payer: Keypair,
     /// The verifier owner, who controls the validator set and `bar`.
     pub verifier_owner: Keypair,
+    /// The router factory owner, who sets a live router's consumer.
+    pub router_owner: Keypair,
     /// An actor with no role at all.
     pub outsider: Keypair,
 }
@@ -95,7 +113,8 @@ impl Default for Env {
 }
 
 impl Env {
-    /// A fresh chain, ready for the first instruction.
+    /// A fresh chain, ready for the first instruction. One upgrade authority,
+    /// the payer, holds all three programs.
     pub fn new() -> Self {
         let mut svm = LiteSVM::new();
         let payer = Keypair::new();
@@ -115,6 +134,7 @@ impl Env {
             svm,
             payer,
             verifier_owner: Keypair::new(),
+            router_owner: Keypair::new(),
             outsider: Keypair::new(),
         };
         env.funded()
@@ -125,6 +145,7 @@ impl Env {
         for key in [
             self.payer.pubkey(),
             self.verifier_owner.pubkey(),
+            self.router_owner.pubkey(),
             self.outsider.pubkey(),
         ] {
             self.svm.airdrop(&key, AIRDROP).unwrap();
@@ -152,6 +173,11 @@ impl Env {
     /// Returns the data of `key`, which must exist.
     pub fn account_data(&self, key: &Pubkey) -> Vec<u8> {
         self.svm.get_account(key).expect("no such account").data
+    }
+
+    /// Returns the Anchor account at `key`, read past its discriminator.
+    fn fetch<T: AnchorDeserialize>(&self, key: &Pubkey) -> T {
+        T::deserialize(&mut &self.account_data(key)[8..]).unwrap()
     }
 
     //--------------------------------------------------------------------------
@@ -182,6 +208,70 @@ impl Env {
     /// Initializes the verifier config, paid for by the payer.
     pub fn init_verifier(&mut self, owner: Pubkey, bar: u8) -> TxResult {
         let ix = self.init_verifier_ix(owner, bar, self.payer.pubkey());
+        self.send(ix, &[])
+    }
+
+    //--------------------------------------------------------------------------
+    // Consumer Functions
+
+    /// Returns the consumer factory.
+    pub fn consumer_factory(&self) -> consumer::Factory {
+        self.fetch(&consumer::Factory::find_pda().0)
+    }
+
+    /// Returns the `init_factory` instruction.
+    pub fn init_consumer_factory_ix(&self, payer: Pubkey) -> Instruction {
+        Instruction {
+            program_id: consumer::ID,
+            accounts: consumer::accounts::InitFactory {
+                factory: consumer::Factory::find_pda().0,
+                verifier_program: uscribe_verifier::ID,
+                verifier_config: VerifierConfig::find_pda().0,
+                router_program: router::ID,
+                payer,
+                program: consumer::ID,
+                program_data: program_data_address(&consumer::ID),
+                verifier_program_data: program_data_address(&uscribe_verifier::ID),
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+            data: consumer::instruction::InitFactory {}.data(),
+        }
+    }
+
+    /// Initializes the consumer factory, paid for by the payer.
+    pub fn init_consumer_factory(&mut self) -> TxResult {
+        let ix = self.init_consumer_factory_ix(self.payer.pubkey());
+        self.send(ix, &[])
+    }
+
+    //--------------------------------------------------------------------------
+    // Router Functions
+
+    /// Returns the router factory.
+    pub fn router_factory(&self) -> router::Factory {
+        self.fetch(&router::Factory::find_pda().0)
+    }
+
+    /// Returns the `init_factory` instruction.
+    pub fn init_router_factory_ix(&self, owner: Pubkey, payer: Pubkey) -> Instruction {
+        Instruction {
+            program_id: router::ID,
+            accounts: router::accounts::InitFactory {
+                factory: router::Factory::find_pda().0,
+                payer,
+                program: router::ID,
+                program_data: program_data_address(&router::ID),
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+            data: router::instruction::InitFactory { owner }.data(),
+        }
+    }
+
+    /// Initializes the router factory, paid for by the payer.
+    pub fn init_router_factory(&mut self, owner: Pubkey) -> TxResult {
+        let ix = self.init_router_factory_ix(owner, self.payer.pubkey());
         self.send(ix, &[])
     }
 }
