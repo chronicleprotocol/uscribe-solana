@@ -218,6 +218,7 @@ mod tests {
             uscribe_single_val_router::Router::DISCRIMINATOR
         );
         assert_eq!(DECIMALS, uscribe_single_val_router::Router::DECIMALS);
+        assert_eq!(DECIMALS, uscribe_single_val_consumer::Consumer::DECIMALS);
     }
 
     #[test]
