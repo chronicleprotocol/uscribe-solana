@@ -27,7 +27,7 @@ use solana_program_error::ProgramError;
 use solana_pubkey::{pubkey, Pubkey};
 
 /// The router program.
-pub const ROUTER_PROGRAM_ID: Pubkey = pubkey!("4rwYTjb2pjZdGYrsHseCXhBLGHr7MyPRxi6pgyqefkqi");
+pub const ROUTER_PROGRAM_ID: Pubkey = pubkey!("Fp6eJ9m1rNBAH73Y5G1YL8RjPNcZfPqgHNkM6wTkeSai");
 
 /// Every Anchor account starts with an 8-byte discriminator.
 const DISCRIMINATOR_LEN: usize = 8;

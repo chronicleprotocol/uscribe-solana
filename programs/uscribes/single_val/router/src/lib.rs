@@ -6,7 +6,7 @@ use anchor_lang::prelude::*;
 use solana_program::keccak;
 use solana_program::program::set_return_data;
 
-declare_id!("4rwYTjb2pjZdGYrsHseCXhBLGHr7MyPRxi6pgyqefkqi");
+declare_id!("Fp6eJ9m1rNBAH73Y5G1YL8RjPNcZfPqgHNkM6wTkeSai");
 
 /// The largest acceptable router name, in bytes.
 pub const MAX_LEN_NAME: usize = 128;

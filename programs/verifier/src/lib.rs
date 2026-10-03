@@ -12,7 +12,7 @@ pub mod crypto;
 
 use crypto::{chronicle_signed_message, recover_evm_address, CryptoError, Signature, SCHEME_ECDSA};
 
-declare_id!("GGSyn1H7HAuw9cKs59rKsmaDyMxX6rY26WwX8ByQWL9o");
+declare_id!("BWbq7GfmW6C2Sfyxb2TLiTgdZknnopDYCJWEiKivQMV4");
 
 /// # uScribe Verifier
 ///

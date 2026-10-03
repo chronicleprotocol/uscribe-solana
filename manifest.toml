@@ -17,17 +17,17 @@ sbpf_arch = "v3"
 [[program]]
 name = "verifier"
 artifact = "uscribe_verifier.so"
-id = "GGSyn1H7HAuw9cKs59rKsmaDyMxX6rY26WwX8ByQWL9o"
+id = "BWbq7GfmW6C2Sfyxb2TLiTgdZknnopDYCJWEiKivQMV4"
 
 [[program]]
 name = "single_val_consumer"
 artifact = "uscribe_single_val_consumer.so"
-id = "3GuVb3xKXzGaMq2vc2koewLkuQvaLGACe6kpxNoFoQ9p"
+id = "ApNXa7xDPsx6SGsdap56t8Wn8FAtJQjHcFHhKtzYM67W"
 
 [[program]]
 name = "single_val_router"
 artifact = "uscribe_single_val_router.so"
-id = "4rwYTjb2pjZdGYrsHseCXhBLGHr7MyPRxi6pgyqefkqi"
+id = "Fp6eJ9m1rNBAH73Y5G1YL8RjPNcZfPqgHNkM6wTkeSai"
 
 [[external]]
 name = "squads_multisig"

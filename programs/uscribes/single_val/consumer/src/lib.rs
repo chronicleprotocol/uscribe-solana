@@ -12,7 +12,7 @@ use anchor_lang::solana_program::instruction::{AccountMeta, Instruction};
 use anchor_lang::solana_program::program::invoke;
 use consumer_interface::PokeArgs;
 
-declare_id!("3GuVb3xKXzGaMq2vc2koewLkuQvaLGACe6kpxNoFoQ9p");
+declare_id!("ApNXa7xDPsx6SGsdap56t8Wn8FAtJQjHcFHhKtzYM67W");
 
 /// Anchor discriminator of the router's `pull`: `sha256("global:pull")[..8]`.
 pub const PULL_DISCRIMINATOR: [u8; 8] = [78, 119, 161, 115, 9, 167, 75, 125];
