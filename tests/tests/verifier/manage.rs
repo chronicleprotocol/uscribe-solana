@@ -154,7 +154,7 @@ fn lift() {
         cfg.validators[0x07], addr,
         "an address sits in slot addr[0]"
     );
-    assert_eq!(cfg.registry_rev(), 1);
+    assert_eq!(cfg.validator_set_rev(), 1);
 }
 
 #[test]
@@ -172,7 +172,7 @@ fn lift_many() {
     for addr in addrs {
         assert_eq!(cfg.validators[addr[0] as usize], addr);
     }
-    assert_eq!(cfg.registry_rev(), 1);
+    assert_eq!(cfg.validator_set_rev(), 1);
 }
 
 #[test]
@@ -210,7 +210,7 @@ fn lift_fails_if_slot_is_taken() {
 }
 
 #[test]
-fn lift_emits_validator_lifted_and_registry_rev_bumped() {
+fn lift_emits_validator_lifted_and_validator_set_rev_bumped() {
     let mut env = env();
     let authority = env.verifier_owner.insecure_clone();
     let addr = validator(0x07).addr;
@@ -218,7 +218,7 @@ fn lift_emits_validator_lifted_and_registry_rev_bumped() {
 
     let lifted: verifier::ValidatorLifted = event_of(&meta);
     assert_eq!(lifted.validator, addr);
-    let bumped: verifier::RegistryRevBumped = event_of(&meta);
+    let bumped: verifier::ValidatorSetRevBumped = event_of(&meta);
     assert_eq!(bumped.new_rev, 1);
 }
 
@@ -231,8 +231,8 @@ fn lift_emits_nothing_if_validator_is_already_lifted() {
     let meta = send_lift(&mut env, &authority, &[addr]).unwrap();
 
     assert!(events_of::<verifier::ValidatorLifted>(&meta).is_empty());
-    assert!(events_of::<verifier::RegistryRevBumped>(&meta).is_empty());
-    assert_eq!(config(&env).registry_rev(), 1);
+    assert!(events_of::<verifier::ValidatorSetRevBumped>(&meta).is_empty());
+    assert_eq!(config(&env).validator_set_rev(), 1);
 }
 
 //------------------------------------------------------------------------------
@@ -252,7 +252,7 @@ fn drop() {
 
     let cfg = config(&env);
     assert_eq!(cfg.validators[0x07], [0u8; 20]);
-    assert_eq!(cfg.registry_rev(), 2);
+    assert_eq!(cfg.validator_set_rev(), 2);
 }
 
 #[test]
@@ -278,7 +278,7 @@ fn drop_frees_slot() {
 }
 
 #[test]
-fn drop_emits_validator_dropped_and_registry_rev_bumped() {
+fn drop_emits_validator_dropped_and_validator_set_rev_bumped() {
     let mut env = env();
     let authority = env.verifier_owner.insecure_clone();
     let addr = validator(0x07).addr;
@@ -287,7 +287,7 @@ fn drop_emits_validator_dropped_and_registry_rev_bumped() {
 
     let dropped: verifier::ValidatorDropped = event_of(&meta);
     assert_eq!(dropped.validator, addr, "the event names who left");
-    let bumped: verifier::RegistryRevBumped = event_of(&meta);
+    let bumped: verifier::ValidatorSetRevBumped = event_of(&meta);
     assert_eq!(bumped.new_rev, 2);
 }
 
@@ -298,6 +298,6 @@ fn drop_emits_nothing_if_slot_is_empty() {
     let meta = send_drop(&mut env, &authority, &[0x07]).unwrap();
 
     assert!(events_of::<verifier::ValidatorDropped>(&meta).is_empty());
-    assert!(events_of::<verifier::RegistryRevBumped>(&meta).is_empty());
-    assert_eq!(config(&env).registry_rev(), 0);
+    assert!(events_of::<verifier::ValidatorSetRevBumped>(&meta).is_empty());
+    assert_eq!(config(&env).validator_set_rev(), 0);
 }

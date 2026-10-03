@@ -15,7 +15,7 @@ use crate::{ix, validator, Env};
 /// The signature threshold [`verifier`] starts a chain with.
 pub const BAR: u8 = 2;
 
-/// A chain with the verifier running and `lifted` in its registry.
+/// A chain with the verifier running and `lifted` in its validator set.
 ///
 /// Nothing else is started, so each uscribe builds on this.
 pub fn verifier(lifted: &[u8]) -> Env {

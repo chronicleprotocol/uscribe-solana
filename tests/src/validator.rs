@@ -15,7 +15,7 @@ pub struct Validator {
 }
 
 impl Validator {
-    /// The registry slot this validator takes, which is `addr[0]`.
+    /// The slot this validator takes in the validator set, which is `addr[0]`.
     pub fn id(&self) -> u8 {
         self.addr[0]
     }

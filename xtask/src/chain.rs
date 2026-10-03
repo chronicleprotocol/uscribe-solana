@@ -136,7 +136,7 @@ impl Validator {
     }
 }
 
-/// `count` validators with distinct `addr[0]` (the registry slot index).
+/// `count` validators with distinct `addr[0]` (the validator set slot index).
 pub fn gen_validators(count: usize) -> Vec<Validator> {
     let mut out: Vec<Validator> = vec![];
     while out.len() < count {

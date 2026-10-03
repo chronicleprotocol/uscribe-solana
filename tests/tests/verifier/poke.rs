@@ -126,7 +126,7 @@ fn poke_open() {
     assert_eq!(scratch.digest, digest(PAYLOAD));
     assert_eq!(scratch.signer_count(), 0);
     let cfg: VerifierConfig = env.load(&VerifierConfig::find_pda().0);
-    assert_eq!(scratch.registry_rev, cfg.registry_rev());
+    assert_eq!(scratch.validator_set_rev, cfg.validator_set_rev());
     assert_eq!(
         scratch.bump,
         PokeScratch::find_pda(&env.payer.pubkey(), &WAT).1

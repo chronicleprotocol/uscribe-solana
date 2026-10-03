@@ -23,7 +23,7 @@ fn init() {
     let cfg: VerifierConfig = env.load(&VerifierConfig::find_pda().0);
     assert_eq!(cfg.owner, env.verifier_owner.pubkey());
     assert_eq!(cfg.bar, setup::BAR);
-    assert_eq!(cfg.registry_rev, [0u8; 8]);
+    assert_eq!(cfg.validator_set_rev, [0u8; 8]);
     assert!(cfg.validators.iter().all(|v| *v == [0u8; 20]));
 }
 

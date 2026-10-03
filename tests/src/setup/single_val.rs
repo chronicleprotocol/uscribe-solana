@@ -35,7 +35,7 @@ pub const VAL: u128 = 2_500_000_000_000_000_000_000;
 /// An age the starting clock accepts, being the clock itself.
 pub const AGE: u64 = AGE_INITIAL as u64;
 
-/// A chain with the verifier running, [`LIFTED`] in the registry, both
+/// A chain with the verifier running, [`LIFTED`] in the validator set, both
 /// factories started, and one router and consumer made.
 ///
 /// The router links to no consumer yet, if required call [`init_router`]

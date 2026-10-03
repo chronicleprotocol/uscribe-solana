@@ -20,7 +20,7 @@ declare_id!("GGSyn1H7HAuw9cKs59rKsmaDyMxX6rY26WwX8ByQWL9o");
 /// byte with the EVM version.
 ///
 /// [`VerifierConfig`] is a singleton at the PDA `[b"verifier"]`. It holds the
-/// validator registry, the signature threshold `bar`, and the owner.
+/// validator set, the signature threshold `bar`, and the owner.
 ///
 /// A poke can come in more than one transaction. Signatures collect in a
 /// [`PokeScratch`], one per `(payer, wat)`, until they reach `bar`. The
@@ -134,9 +134,9 @@ pub mod verifier {
 
         // A new revision makes each open scratch stale.
         if changed {
-            cfg.bump_registry_rev();
-            emit!(RegistryRevBumped {
-                new_rev: cfg.registry_rev()
+            cfg.bump_validator_set_rev();
+            emit!(ValidatorSetRevBumped {
+                new_rev: cfg.validator_set_rev()
             });
         }
 
@@ -164,9 +164,9 @@ pub mod verifier {
 
         // A new revision makes each open scratch stale.
         if changed {
-            cfg.bump_registry_rev();
-            emit!(RegistryRevBumped {
-                new_rev: cfg.registry_rev()
+            cfg.bump_validator_set_rev();
+            emit!(ValidatorSetRevBumped {
+                new_rev: cfg.validator_set_rev()
             });
         }
 
@@ -206,13 +206,13 @@ pub mod verifier {
     /// * `digest` - The digest the signatures must sign.
     pub fn poke_open(ctx: Context<PokeOpen>, wat: [u8; 32], digest: [u8; 32]) -> Result<()> {
         let payer = ctx.accounts.payer.key();
-        let registry_rev = ctx.accounts.config.load()?.registry_rev();
+        let validator_set_rev = ctx.accounts.config.load()?.validator_set_rev();
         ctx.accounts.scratch.set_inner(PokeScratch {
             payer,
             wat,
             digest,
             bloom: [0; 4],
-            registry_rev,
+            validator_set_rev,
             bump: ctx.bumps.scratch,
         });
         emit!(PokeOpened { wat, digest, payer });
@@ -235,7 +235,7 @@ pub mod verifier {
     pub fn poke_accumulate(ctx: Context<PokeAccumulate>, sigs: Vec<Signature>) -> Result<()> {
         let cfg = ctx.accounts.config.load()?;
         let scratch = &mut ctx.accounts.scratch;
-        scratch.check_registry_rev(&cfg)?;
+        scratch.check_validator_set_rev(&cfg)?;
 
         let mut added = Vec::with_capacity(sigs.len());
         for sig in &sigs {
@@ -254,7 +254,7 @@ pub mod verifier {
     }
 
     /// Returns the scratch digest if the scratch holds `bar` different
-    /// valid signatures under the current registry.
+    /// valid signatures under the current validator set.
     ///
     /// Fails if:
     /// * The scratch is stale
@@ -264,7 +264,7 @@ pub mod verifier {
     pub fn poke_verify(ctx: Context<PokeVerify>) -> Result<()> {
         let cfg = ctx.accounts.config.load()?;
         let scratch = &ctx.accounts.scratch;
-        scratch.check_registry_rev(&cfg)?;
+        scratch.check_validator_set_rev(&cfg)?;
         scratch.check_bar_reached(&cfg)?;
         set_return_data(&scratch.digest);
         Ok(())
@@ -297,7 +297,7 @@ pub mod verifier {
     ) -> Result<()> {
         let cfg = ctx.accounts.config.load()?;
         let scratch = &ctx.accounts.scratch;
-        scratch.check_registry_rev(&cfg)?;
+        scratch.check_validator_set_rev(&cfg)?;
         scratch.check_bar_reached(&cfg)?;
 
         require!(scratch.wat == wat, VerifierError::ScratchWatMismatch);
@@ -367,7 +367,7 @@ pub struct VerifierConfig {
     /// Bumped by each `lift` and `drop`. A scratch opened under an older
     /// revision is stale. Bytes, not `u64`, to keep the layout free of
     /// padding.
-    pub registry_rev: [u8; 8],
+    pub validator_set_rev: [u8; 8],
 }
 
 impl VerifierConfig {
@@ -379,17 +379,17 @@ impl VerifierConfig {
         Pubkey::find_program_address(&[Self::SEED], &crate::ID)
     }
 
-    /// The current registry revision.
-    pub fn registry_rev(&self) -> u64 {
-        u64::from_le_bytes(self.registry_rev)
+    /// The current validator set revision.
+    pub fn validator_set_rev(&self) -> u64 {
+        u64::from_le_bytes(self.validator_set_rev)
     }
 
-    /// Increments the registry revision.
-    fn bump_registry_rev(&mut self) {
-        self.registry_rev = self.registry_rev().saturating_add(1).to_le_bytes();
+    /// Increments the validator set revision.
+    fn bump_validator_set_rev(&mut self) {
+        self.validator_set_rev = self.validator_set_rev().saturating_add(1).to_le_bytes();
     }
 
-    /// Returns the registry id of an EVM address.
+    /// Returns the validator id of an EVM address.
     ///
     /// Fails if:
     /// * The address is zero
@@ -420,8 +420,8 @@ pub struct PokeScratch {
     pub digest: [u8; 32],
     /// A 256-bit bloom of the validator ids that signed `digest`.
     pub bloom: [u64; 4],
-    /// The `registry_rev` at `poke_open`. Stale once the registry changes.
-    pub registry_rev: u64,
+    /// The `validator_set_rev` at `poke_open`. Stale once the validator set changes.
+    pub validator_set_rev: u64,
     /// PDA bump seed.
     pub bump: u8,
 }
@@ -454,10 +454,10 @@ impl PokeScratch {
         Ok(())
     }
 
-    /// Fails unless the scratch holds the current registry revision.
-    pub fn check_registry_rev(&self, cfg: &VerifierConfig) -> Result<()> {
+    /// Fails unless the scratch holds the current validator set revision.
+    pub fn check_validator_set_rev(&self, cfg: &VerifierConfig) -> Result<()> {
         require!(
-            self.registry_rev == cfg.registry_rev(),
+            self.validator_set_rev == cfg.validator_set_rev(),
             VerifierError::StaleScratch
         );
         Ok(())
@@ -674,14 +674,14 @@ pub struct OwnerUpdated {
     pub new_owner: Pubkey,
 }
 
-/// A validator was added to the registry.
+/// A validator was added to the validator set.
 #[event]
 pub struct ValidatorLifted {
     /// The validator's EVM address.
     pub validator: [u8; 20],
 }
 
-/// A validator was removed from the registry.
+/// A validator was removed from the validator set.
 #[event]
 pub struct ValidatorDropped {
     /// The validator's EVM address.
@@ -697,9 +697,9 @@ pub struct BarUpdated {
     pub new_bar: u8,
 }
 
-/// The registry revision advanced. Open scratches are now stale.
+/// The validator set revision advanced. Open scratches are now stale.
 #[event]
-pub struct RegistryRevBumped {
+pub struct ValidatorSetRevBumped {
     /// The revision after this call.
     pub new_rev: u64,
 }
@@ -728,7 +728,7 @@ pub enum VerifierError {
     #[msg("invalid signature")]
     SignatureInvalid,
 
-    // Registry
+    // Validator Set
     /// The zero address cannot be lifted.
     #[msg("zero validator")]
     ZeroValidator,
@@ -743,7 +743,7 @@ pub enum VerifierError {
     UnknownValidator,
 
     // Scratch / poke
-    /// The registry changed after the scratch was opened.
+    /// The validator set changed after the scratch was opened.
     #[msg("stale scratch")]
     StaleScratch,
     /// The finalized message is not what the scratch holds.
@@ -790,7 +790,7 @@ mod tests {
             wat: [0u8; 32],
             digest: [0u8; 32],
             bloom: [0u64; 4],
-            registry_rev: 0,
+            validator_set_rev: 0,
             bump: 0,
         }
     }
@@ -884,14 +884,14 @@ mod tests {
     }
 
     #[test]
-    fn check_registry_rev_fails_if_revision_moved() {
+    fn check_validator_set_rev_fails_if_revision_moved() {
         let mut cfg = zero_cfg();
         let mut scratch = empty_scratch();
-        scratch.registry_rev = cfg.registry_rev();
-        scratch.check_registry_rev(&cfg).unwrap();
+        scratch.validator_set_rev = cfg.validator_set_rev();
+        scratch.check_validator_set_rev(&cfg).unwrap();
 
-        cfg.bump_registry_rev();
-        assert_err(scratch.check_registry_rev(&cfg), "StaleScratch");
+        cfg.bump_validator_set_rev();
+        assert_err(scratch.check_validator_set_rev(&cfg), "StaleScratch");
     }
 
     //--------------------------------------------------------------------------
@@ -900,24 +900,24 @@ mod tests {
     /// The revision is bytes, not a `u64`, to keep the `zero_copy` layout free
     /// of padding.
     #[test]
-    fn registry_rev_round_trips_through_bytes() {
+    fn validator_set_rev_round_trips_through_bytes() {
         let mut cfg = zero_cfg();
         for rev in [0u64, 1, 255, 256, u64::MAX - 1, u64::MAX] {
-            cfg.registry_rev = rev.to_le_bytes();
-            assert_eq!(cfg.registry_rev(), rev);
+            cfg.validator_set_rev = rev.to_le_bytes();
+            assert_eq!(cfg.validator_set_rev(), rev);
         }
     }
 
     #[test]
-    fn bump_registry_rev_saturates_at_max() {
+    fn bump_validator_set_rev_saturates_at_max() {
         let mut cfg = zero_cfg();
-        cfg.bump_registry_rev();
-        assert_eq!(cfg.registry_rev(), 1);
+        cfg.bump_validator_set_rev();
+        assert_eq!(cfg.validator_set_rev(), 1);
 
-        cfg.registry_rev = u64::MAX.to_le_bytes();
-        cfg.bump_registry_rev();
+        cfg.validator_set_rev = u64::MAX.to_le_bytes();
+        cfg.bump_validator_set_rev();
         assert_eq!(
-            cfg.registry_rev(),
+            cfg.validator_set_rev(),
             u64::MAX,
             "a wrap would unstale every scratch"
         );
