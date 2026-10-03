@@ -32,8 +32,6 @@ crate = "programs/uscribes/single_val/router"
 artifact = "uscribe_single_val_router.so"
 id = "4rwYTjb2pjZdGYrsHseCXhBLGHr7MyPRxi6pgyqefkqi"
 
-# Programs not written by chronicle, which this system depends on. `verify` gets
-# its bytes from its own image, not from `target/deploy`.
 [[external]]
 name = "squads_multisig"
 id = "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf"
