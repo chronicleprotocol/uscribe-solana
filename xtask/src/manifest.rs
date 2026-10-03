@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{bail, Context, Result};
+use sha2::{Digest, Sha256};
+
+use crate::{process, programs};
 
 /// A tool the host runs a command with.
 #[derive(Clone, Copy, Debug)]
@@ -43,6 +46,36 @@ impl Entry {
     /// The `[lib]` name, which `solana-verify` asks for.
     pub fn lib(&self) -> &str {
         self.artifact.strip_suffix(".so").unwrap_or(&self.artifact)
+    }
+
+    /// Builds the program in the pinned image, and gives back the hash of
+    /// what it wrote.
+    ///
+    /// A program built on a developer's machine carries that machine's paths
+    /// and toolchain, so its bytes are correct but cannot be compared with
+    /// anyone else's. `solana-verify` builds in an image pinned by digest,
+    /// which makes the bytes the same everywhere and the hash worth publishing.
+    ///
+    /// Fails if:
+    /// * The build fails
+    /// * The artifact it wrote does not read back
+    pub fn verify_build(&self, repo: &Path, toolchain: &Toolchain) -> Result<String> {
+        process::run(
+            Command::new("solana-verify").current_dir(repo).args([
+                "build",
+                "--library-name",
+                self.lib(),
+                "--arch",
+                &toolchain.sbpf_arch,
+            ]),
+            &format!("verifying {}", self.name),
+        )?;
+
+        let artifact = programs::artifacts_dir(repo).join(&self.artifact);
+        let bytes =
+            std::fs::read(&artifact).with_context(|| format!("reading {}", artifact.display()))?;
+        let end = bytes.iter().rposition(|b| *b != 0).map_or(0, |i| i + 1);
+        Ok(format!("{:x}", Sha256::digest(&bytes[..end])))
     }
 }
 
