@@ -142,7 +142,8 @@ impl Manifest {
     ///
     /// Fails if:
     /// * `rust-toolchain.toml` pins another Rust
-    /// * `Anchor.toml` pins another Anchor or Agave
+    /// * `Anchor.toml` pins another Anchor or Agave, or gives a program
+    ///   another id
     /// * `Cargo.toml` names another Solana for `solana-verify`
     /// * A program declares an id the manifest does not give it
     fn check_repo_setup(&self, repo: &Path) -> Result<()> {
