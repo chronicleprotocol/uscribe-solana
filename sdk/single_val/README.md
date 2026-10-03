@@ -55,9 +55,12 @@ fn main() {}
 `read` fails unless the account is a router of the Chronicle router program
 with a value.
 
-Pin the address, as above. Creating an oracle router is permissionless, so the
-owner and discriminator checks say only that the Chronicle router program wrote
-the account, not which oracle it serves.
+> [!WARNING]
+> **Pin the oracle's address.**
+>
+> `read` checks that the Chronicle router program owns the account and that it
+> carries a router discriminator. It does not, and cannot, check *which* oracle
+> the account serves.
 
 ## Errors
 
