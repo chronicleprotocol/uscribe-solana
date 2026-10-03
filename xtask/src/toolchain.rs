@@ -3,7 +3,7 @@
 //! Four files declare versions, and a repeatable build needs them to agree.
 //! [`Toolchain::check_repo_setup`] is what holds them together.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{bail, Context, Result};
@@ -65,6 +65,17 @@ impl Toolchain {
         self.check_rust_toolchain(repo)?;
         self.check_anchor_toml(repo)?;
         self.check_dockerfile(repo)
+    }
+
+    /// Where `cargo build-sbf` keeps its intermediates.
+    ///
+    /// The pinned versions are in the path, so artifacts of one toolchain are
+    /// never handed to another.
+    pub fn sbf_target_dir(&self, repo: &Path) -> PathBuf {
+        repo.join("target/sbf").join(format!(
+            "agave-{}-build-sbf-{}-platform-{}-{}",
+            self.agave, self.build_sbf, self.platform_tools, self.sbpf_arch
+        ))
     }
 
     /// Fails unless this machine carries each of `tools` at the pinned

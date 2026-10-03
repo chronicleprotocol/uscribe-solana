@@ -1,10 +1,14 @@
 //! Finding the programs in the workspace.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
+
+use crate::process;
+use crate::toolchain::Toolchain;
 
 /// A program this repository builds.
 pub struct Program {
@@ -14,24 +18,6 @@ pub struct Program {
     pub lib: String,
     /// Whether it goes onchain, or is only built for the test suite.
     pub onchain: bool,
-}
-
-#[derive(Deserialize)]
-struct Metadata {
-    packages: Vec<Package>,
-    workspace_root: PathBuf,
-}
-
-#[derive(Deserialize)]
-struct Package {
-    manifest_path: PathBuf,
-    targets: Vec<Target>,
-}
-
-#[derive(Deserialize)]
-struct Target {
-    name: String,
-    crate_types: Vec<String>,
 }
 
 /// Every workspace member that builds a loadable program.
@@ -77,4 +63,89 @@ pub fn all(repo: &Path) -> Result<Vec<Program>> {
 
     found.sort_by(|a, b| (!a.onchain, &a.dir).cmp(&(!b.onchain, &b.dir)));
     Ok(found)
+}
+
+impl Program {
+    /// Builds the program into [`artifacts_dir`].
+    ///
+    /// Fails if:
+    /// * The build fails
+    /// * It produces anything but an SBPF v3 ELF64
+    pub fn build(&self, repo: &Path, toolchain: &Toolchain) -> Result<()> {
+        let out = artifacts_dir(repo);
+        std::fs::create_dir_all(&out)?;
+        process::run(
+            Command::new("cargo")
+                .current_dir(repo.join(&self.dir))
+                .env("CARGO_BUILD_JOBS", "2")
+                .env("CARGO_TARGET_DIR", toolchain.sbf_target_dir(repo))
+                .args(["build-sbf", "--arch", &toolchain.sbpf_arch, "--sbf-out-dir"])
+                .arg(&out),
+            &format!("building {}", self.dir.display()),
+        )?;
+
+        let artifact = self.artifact(repo);
+        let flags = e_flags(&artifact)?;
+        if flags != SBPF_V3 {
+            bail!(
+                "{} is SBPF v{flags}, expected v{SBPF_V3}",
+                artifact.display()
+            );
+        }
+        Ok(())
+    }
+
+    /// The artifact `build` writes.
+    pub fn artifact(&self, repo: &Path) -> PathBuf {
+        artifacts_dir(repo).join(format!("{}.so", self.lib))
+    }
+}
+
+/// Where `build` writes the artifacts it makes.
+fn artifacts_dir(repo: &Path) -> PathBuf {
+    repo.join("target/deploy")
+}
+
+/// The ELF `e_flags` value that marks SBPF v3.
+const SBPF_V3: u32 = 3;
+
+/// The `e_flags` field sits at this offset of an ELF64 header.
+const E_FLAGS_OFFSET: usize = 48;
+
+/// The `e_flags` of an ELF64 file, which for a Solana program is its SBPF
+/// version.
+///
+/// Fails if:
+/// * The file does not open or is shorter than its own header
+/// * It is not an ELF64, which `e_ident` reports as class 2
+fn e_flags(so: &Path) -> Result<u32> {
+    let mut file = std::fs::File::open(so).with_context(|| format!("opening {}", so.display()))?;
+    let mut header = [0u8; E_FLAGS_OFFSET + 4];
+    file.read_exact(&mut header)
+        .with_context(|| format!("reading the header of {}", so.display()))?;
+
+    if !header.starts_with(b"\x7fELF") || header[4] != 2 {
+        bail!("{} is not an ELF64 file", so.display());
+    }
+    Ok(u32::from_le_bytes(
+        header[E_FLAGS_OFFSET..].try_into().unwrap(),
+    ))
+}
+
+#[derive(Deserialize)]
+struct Metadata {
+    packages: Vec<Package>,
+    workspace_root: PathBuf,
+}
+
+#[derive(Deserialize)]
+struct Package {
+    manifest_path: PathBuf,
+    targets: Vec<Target>,
+}
+
+#[derive(Deserialize)]
+struct Target {
+    name: String,
+    crate_types: Vec<String>,
 }
