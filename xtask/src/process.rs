@@ -15,14 +15,14 @@ const INHERITED_CARGO_VARS: [&str; 6] = [
     "CARGO_MAKEFLAGS",
 ];
 
-/// Announces `step`, then runs `cmd` to completion with this process's cargo
-/// environment removed.
+/// Announces `doing`, then runs `cmd` to completion with this process's
+/// cargo environment removed.
 ///
 /// Every command xtask shells out to goes through here, so none of them runs
 /// unannounced. A probe that only reads a version calls [`Command::output`]
 /// itself and stays quiet.
-pub fn run(cmd: &mut Command, step: &str) -> Result<()> {
-    announce(step);
+pub fn run(cmd: &mut Command, doing: &str) -> Result<()> {
+    step(doing);
     for var in INHERITED_CARGO_VARS {
         cmd.env_remove(var);
     }
@@ -36,6 +36,7 @@ pub fn run(cmd: &mut Command, step: &str) -> Result<()> {
     }
 }
 
-fn announce(step: &str) {
-    println!(">> {step}");
+/// Announces a step that runs no command of its own.
+pub fn step(doing: &str) {
+    println!(">> {doing}");
 }

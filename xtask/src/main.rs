@@ -4,6 +4,7 @@
 //!
 //! ```text
 //! cargo xtask build            # SBPF v3 -> target/deploy
+//! cargo xtask clean            # remove what build wrote
 //! ```
 
 use std::path::PathBuf;
@@ -27,6 +28,8 @@ struct Cli {
 enum Command {
     /// Build the programs' SBPF artifacts into `target/deploy`.
     Build,
+    /// Remove what `build` wrote, keeping the rest of `target`.
+    Clean,
 }
 
 /// The repository root, which is the workspace this crate sits in.
@@ -40,5 +43,6 @@ fn repo() -> PathBuf {
 fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Build => cmd::build::run(&repo()),
+        Command::Clean => cmd::clean::run(&repo()),
     }
 }
