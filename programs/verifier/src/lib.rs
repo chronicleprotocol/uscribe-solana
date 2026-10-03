@@ -51,7 +51,7 @@ pub mod verifier {
     /// `bar` is set to 255 to ensure poking is not possible.
     ///
     /// Arguments:
-    /// * `owner` - Controls the validator set and `bar`.
+    /// * `owner` - Controls the validator set and `bar`
     ///
     /// Only callable by the program upgrade authority.
     pub fn init(ctx: Context<Init>, owner: Pubkey) -> Result<()> {
@@ -91,7 +91,7 @@ pub mod verifier {
     /// Sets `bar`.
     ///
     /// Arguments:
-    /// * `bar` - The number of different validators a message needs.
+    /// * `bar` - The number of different validators a message needs
     ///
     /// Only callable by the owner.
     pub fn set_bar(ctx: Context<OwnerOnly>, bar: u8) -> Result<()> {
@@ -113,7 +113,7 @@ pub mod verifier {
     /// Adds validators.
     ///
     /// Arguments:
-    /// * `validators` - The EVM addresses to add.
+    /// * `validators` - The EVM addresses to add
     ///
     /// Only callable by the owner.
     pub fn lift(ctx: Context<OwnerOnly>, validators: Vec<[u8; 20]>) -> Result<()> {
@@ -146,7 +146,7 @@ pub mod verifier {
     /// Removes validators.
     ///
     /// Arguments:
-    /// * `ids` - The ids to remove.
+    /// * `ids` - The ids to remove
     ///
     /// Only callable by the owner.
     pub fn drop(ctx: Context<OwnerOnly>, ids: Vec<u8>) -> Result<()> {
@@ -202,8 +202,8 @@ pub mod verifier {
     /// the account.
     ///
     /// Arguments:
-    /// * `wat` - The consumer this scratch is for.
-    /// * `digest` - The digest the signatures must sign.
+    /// * `wat` - The consumer this scratch is for
+    /// * `digest` - The digest the signatures must sign
     pub fn poke_open(ctx: Context<PokeOpen>, wat: [u8; 32], digest: [u8; 32]) -> Result<()> {
         let payer = ctx.accounts.payer.key();
         let validator_set_rev = ctx.accounts.config.load()?.validator_set_rev();
@@ -229,7 +229,7 @@ pub mod verifier {
     /// * A signer already signed
     ///
     /// Arguments:
-    /// * `sigs` - The ECDSA signatures to check.
+    /// * `sigs` - The ECDSA signatures to check
     ///
     /// Only callable by the key that opened the scratch.
     pub fn poke_accumulate(ctx: Context<PokeAccumulate>, sigs: Vec<Signature>) -> Result<()> {
@@ -284,9 +284,9 @@ pub mod verifier {
     /// * `poke_signer` is not the PDA for the arguments
     ///
     /// Arguments:
-    /// * `wat` - The consumer id. It must agree with the consumer.
-    /// * `payload` - The poke payload. The verifier does not read it.
-    /// * `proof_uri` - The URI of the proof. The verifier does not read it.
+    /// * `wat` - The consumer id. It must agree with the consumer
+    /// * `payload` - The poke payload. The verifier does not read it
+    /// * `proof_uri` - The URI of the proof. The verifier does not read it
     ///
     /// Only callable by the key that opened the scratch.
     pub fn poke_finalize<'info>(

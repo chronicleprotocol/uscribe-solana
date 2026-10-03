@@ -10,12 +10,10 @@ use solana_program::secp256k1_recover::secp256k1_recover;
 /// An ECDSA signature in the EVM format.
 ///
 /// Notes:
-/// * A compact signature (EIP-2098) is not permitted.
-/// * `v` must be 27 or 28.
-/// * `s` is not checked for a low value. Solana's `secp256k1_recover` accepts
-///   a high `s`, as EVM `ecrecover` does. A malleated `(r, n - s, v')` pair
-///   recovers to the same address, and the scratch rejects a repeated
-///   signer. Thus malleability cannot raise the signer count.
+/// * A compact signature (EIP-2098) is not permitted
+/// * `v` must be 27 or 28
+/// * `s` is not checked for a low value, ie high `s` values are accepted
+///   and signature malleability must be handled by upstream
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Signature {
     /// The recovery byte, 27 or 28, as on the EVM.

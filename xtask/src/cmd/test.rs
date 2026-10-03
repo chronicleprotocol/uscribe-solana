@@ -14,8 +14,8 @@ use crate::process;
 /// first or the tests run against whatever was left there.
 ///
 /// Arguments:
-/// * `skip_build` - Reuse what is in `target/deploy` already.
-/// * `forwarded` - Handed to the test harness after a `--`.
+/// * `skip_build` - Reuse what is in `target/deploy` already
+/// * `forwarded` - Handed to the test harness after a `--`
 ///
 /// Fails if:
 /// * The build fails

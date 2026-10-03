@@ -95,8 +95,8 @@ pub mod uscribe_single_val_router {
     /// * The `(creator, nonce)` pair has a router already
     ///
     /// Arguments:
-    /// * `name` - The router's name. 128 bytes at most.
-    /// * `nonce` - The creator's salt.
+    /// * `name` - The router's name. 128 bytes at most
+    /// * `nonce` - The creator's salt
     ///
     /// Permissionless, but the creator must sign. The seeds hold the creator.
     pub fn create(ctx: Context<Create>, name: String, nonce: u64) -> Result<()> {

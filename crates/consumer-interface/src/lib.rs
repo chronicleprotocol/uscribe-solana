@@ -59,7 +59,7 @@ impl PokeArgs {
     /// bump.
     ///
     /// Arguments:
-    /// * `verifier_program` - The program the signer is a PDA of.
+    /// * `verifier_program` - The program the signer is a PDA of
     pub fn find_signer(&self, verifier_program: &Pubkey) -> (Pubkey, u8) {
         Pubkey::find_program_address(&[POKE_SIGNER_SEED, &self.digest()], verifier_program)
     }
@@ -88,7 +88,7 @@ pub enum PokeError {
 /// * The consumer refuses the poke
 ///
 /// Arguments:
-/// * `args` - The `wat`, the `payload` and the `proof_uri`.
+/// * `args` - The `wat`, the `payload` and the `proof_uri`
 pub fn cpi_poke<'info>(
     verifier_program: &Pubkey,
     consumer_program: AccountInfo<'info>,

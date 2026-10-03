@@ -16,7 +16,7 @@ pub mod rogue_verifier {
     /// Pokes the consumer with this program's own poke signer.
     ///
     /// Arguments:
-    /// * `args` - The `wat`, the `payload` and the `proof_uri`.
+    /// * `args` - The `wat`, the `payload` and the `proof_uri`
     pub fn poke<'info>(ctx: Context<'info, Poke<'info>>, args: PokeArgs) -> Result<()> {
         cpi_poke(
             &crate::ID,

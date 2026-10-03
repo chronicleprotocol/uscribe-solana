@@ -21,7 +21,7 @@ const W: usize = 20;
 /// Prints a cluster's current deployment and configuration status.
 ///
 /// Arguments:
-/// * `rpc_url` - The cluster to ask.
+/// * `rpc_url` - The cluster to ask
 ///
 /// Fails if:
 /// * The repository is not set up for the pinned toolchain

@@ -45,9 +45,9 @@ const VAL_PAD_END: usize = 48;
 /// * The router refuses the pull
 ///
 /// Arguments:
-/// * `router_program` - The program that owns `router`.
-/// * `router` - The router to tell.
-/// * `consumer` - This consumer, which the router reads.
+/// * `router_program` - The program that owns `router`
+/// * `router` - The router instructed to pull
+/// * `consumer` - The consumer the router should pull from
 fn cpi_pull<'info>(
     router_program: &AccountInfo<'info>,
     router: &AccountInfo<'info>,
@@ -75,8 +75,8 @@ fn cpi_pull<'info>(
 /// * `age` runs over [`MAX_AGE`], which the `uint48` word cannot carry
 ///
 /// Arguments:
-/// * `val` - The value, in [`Consumer::DECIMALS`] precision.
-/// * `age` - When the validators signed the value.
+/// * `val` - The value, in [`Consumer::DECIMALS`] precision
+/// * `age` - When the validators signed the value
 pub fn encode_poke_payload(val: u128, age: u64) -> Result<Vec<u8>> {
     require!(age <= MAX_AGE, ConsumerError::BadPayload);
 
@@ -98,7 +98,7 @@ pub fn encode_poke_payload(val: u128, age: u64) -> Result<Vec<u8>> {
 /// * The padding of the `uint128` word is not zero
 ///
 /// Arguments:
-/// * `payload` - The abi-encoded `PokeData`.
+/// * `payload` - The abi-encoded `PokeData`
 pub fn decode_poke_payload(payload: &[u8]) -> Result<(u128, u64)> {
     require!(payload.len() == LEN_POKE_PAYLOAD, ConsumerError::BadPayload);
 
@@ -168,8 +168,8 @@ pub mod uscribe_single_val_consumer {
     /// * The factory's router program does not own `router`
     ///
     /// Arguments:
-    /// * `name` - The consumer's name. 128 bytes at most.
-    /// * `nonce` - The creator's salt.
+    /// * `name` - The consumer's name. 128 bytes at most
+    /// * `nonce` - The creator's salt
     ///
     /// Permissionless, but the creator must sign. The seeds hold the creator
     /// and a salt provided by the creator.
@@ -232,7 +232,7 @@ pub mod uscribe_single_val_consumer {
     /// * The call does not carry this consumer's router program and router
     ///
     /// Arguments:
-    /// * `args` - The `wat`, the `payload` and the `proof_uri`.
+    /// * `args` - The `wat`, the `payload` and the `proof_uri`
     pub fn poke<'info>(ctx: Context<'info, Poke<'info>>, args: PokeArgs) -> Result<()> {
         let (expected_signer, _bump) = args.find_signer(&ctx.accounts.consumer.verifier_program);
         require_keys_eq!(
