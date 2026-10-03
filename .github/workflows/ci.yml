@@ -29,6 +29,8 @@ jobs:
       # rust-toolchain.toml pins the version, so this needs no argument.
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check formatting
         if: always()
@@ -39,3 +41,101 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked
         env:
           RUSTFLAGS: -Dwarnings
+
+  test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-bin: false
+
+      - name: Read pinned versions
+        run: cargo run -q -p xtask -- toolchain >> "$GITHUB_ENV"
+
+      - name: Cache Solana tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.local/share/solana
+            ~/.cache/solana
+          key: ${{ runner.os }}-solana-${{ env.AGAVE }}-${{ env.BUILD_SBF }}-${{ env.PLATFORM_TOOLS }}
+
+      - name: Cache Anchor CLI
+        id: anchor
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/anchor
+          key: ${{ runner.os }}-anchor-${{ env.ANCHOR }}
+
+      - name: Install Solana tools
+        run: |
+          BIN="$HOME/.local/share/solana/install/active_release/bin"
+          if [ ! -x "$BIN/solana" ]; then
+            sh -c "$(curl -sSfL "https://release.anza.xyz/v${AGAVE}/install")"
+          fi
+          echo "$BIN" >> "$GITHUB_PATH"
+
+      - name: Install Anchor
+        if: steps.anchor.outputs.cache-hit != 'true'
+        run: cargo install --git https://github.com/coral-xyz/anchor
+             --tag "v${ANCHOR}" anchor-cli --locked
+
+      - name: Build programs
+        run: cargo xtask build
+
+      - name: Build IDLs
+        run: cargo xtask idl
+
+      - name: Run test suite
+        run: cargo xtask test
+
+  verify:
+    name: Repeatable builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-bin: false
+
+      - name: Read pinned versions
+        run: cargo run -q -p xtask -- toolchain >> "$GITHUB_ENV"
+
+      - name: Cache solana-verify
+        id: solana-verify
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/solana-verify
+          key: ${{ runner.os }}-solana-verify-${{ env.SOLANA_VERIFY }}
+
+      - name: Install solana-verify
+        if: steps.solana-verify.outputs.cache-hit != 'true'
+        run: cargo install solana-verify --version "${SOLANA_VERIFY}" --locked
+
+      - name: Build each program repeatably
+        run: cargo xtask verify --store-hashes hashes.txt
+
+      - name: Report program hashes
+        run: |
+          {
+            echo '### Program hashes'
+            echo
+            echo '| program | id | hash |'
+            echo '|---|---|---|'
+            awk 'NF { print "| " $1 " | `" $2 "` | `" $3 "` |" }' hashes.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+
