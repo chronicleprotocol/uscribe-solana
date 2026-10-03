@@ -1,6 +1,6 @@
 //! Scripts for building, testing and deploying the uscribe-solana programs.
 //!
-//! Invoked through the alias in `.cargo/config.toml`.
+//! See https://github.com/matklad/cargo-xtask.
 
 use std::path::PathBuf;
 

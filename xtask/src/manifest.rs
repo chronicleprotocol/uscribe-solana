@@ -34,8 +34,6 @@ pub struct Manifest {
 pub struct Entry {
     /// Its short name, as the manifest writes it.
     pub name: String,
-    /// The directory holding its manifest, relative to the repository root.
-    pub dir: PathBuf,
     /// The `.so` a build writes.
     pub artifact: String,
     /// The address it is deployed at.
@@ -125,7 +123,6 @@ pub fn load(repo: &Path) -> Result<Manifest> {
         .map(|entry| {
             Ok(Entry {
                 name: entry_field(entry, "name")?,
-                dir: PathBuf::from(entry_field(entry, "crate")?),
                 artifact: entry_field(entry, "artifact")?,
                 id: entry_field(entry, "id")?,
             })

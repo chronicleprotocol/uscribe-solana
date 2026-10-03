@@ -16,19 +16,16 @@ sbpf_arch = "v3"
 
 [[program]]
 name = "verifier"
-crate = "programs/verifier"
 artifact = "uscribe_verifier.so"
 id = "GGSyn1H7HAuw9cKs59rKsmaDyMxX6rY26WwX8ByQWL9o"
 
 [[program]]
 name = "single_val_consumer"
-crate = "programs/uscribes/single_val/consumer"
 artifact = "uscribe_single_val_consumer.so"
 id = "3GuVb3xKXzGaMq2vc2koewLkuQvaLGACe6kpxNoFoQ9p"
 
 [[program]]
 name = "single_val_router"
-crate = "programs/uscribes/single_val/router"
 artifact = "uscribe_single_val_router.so"
 id = "4rwYTjb2pjZdGYrsHseCXhBLGHr7MyPRxi6pgyqefkqi"
 
