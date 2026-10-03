@@ -37,7 +37,7 @@ struct Target {
 /// Every workspace member that builds a loadable program.
 ///
 /// A program under `programs/` is deployed. One anywhere else, which in
-/// practice means `tests/`, is built for the suite and never deployed.
+/// practice means `tests/`, is built for the test suite but never deployed.
 pub fn programs(repo: &Path) -> Result<Vec<Program>> {
     let out = Command::new("cargo")
         .args(["metadata", "--no-deps", "--format-version", "1"])

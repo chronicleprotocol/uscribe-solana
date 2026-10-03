@@ -12,6 +12,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 
 mod cmd;
+mod toolchain;
 
 #[derive(Parser)]
 #[command(author, version, about)]
