@@ -38,6 +38,8 @@ enum Command {
         #[arg(long, env = "RPC_URL", value_name = "URL")]
         rpc_url: String,
     },
+    /// Print the pinned versions, one `KEY=VALUE` per line.
+    Toolchain,
     /// Run the whole test suite against a fresh built.
     Test {
         /// Reuse what is in `target/deploy` already.
@@ -71,6 +73,7 @@ fn main() -> Result<()> {
         Command::Idl => cmd::idl::run(&repo()),
         Command::Verify { store_hashes } => cmd::verify::run(&repo(), store_hashes),
         Command::Status { rpc_url } => cmd::status::run(&repo(), &rpc_url),
+        Command::Toolchain => cmd::toolchain::run(&repo()),
         Command::Test {
             skip_build,
             forwarded,
