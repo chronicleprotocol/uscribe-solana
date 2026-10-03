@@ -43,13 +43,13 @@ pub fn load(repo: &Path) -> Result<Toolchain> {
         .get("toolchain")
         .context("no [toolchain] in verify/manifest.toml")?;
     Ok(Toolchain {
-        rust: field(table, "rust")?,
-        agave: field(table, "agave")?,
-        build_sbf: field(table, "build_sbf")?,
-        platform_tools: field(table, "platform_tools")?,
-        anchor: field(table, "anchor")?,
-        sbpf_arch: field(table, "sbpf_arch")?,
-        image: field(table, "image")?,
+        rust: toolchain_field(table, "rust")?,
+        agave: toolchain_field(table, "agave")?,
+        build_sbf: toolchain_field(table, "build_sbf")?,
+        platform_tools: toolchain_field(table, "platform_tools")?,
+        anchor: toolchain_field(table, "anchor")?,
+        sbpf_arch: toolchain_field(table, "sbpf_arch")?,
+        image: toolchain_field(table, "image")?,
     })
 }
 
@@ -62,12 +62,49 @@ impl Toolchain {
     /// * `Anchor.toml` pins another Anchor or Agave
     /// * `verify/Dockerfile` does not pin Rust and Agave exactly
     pub fn check_repo_setup(&self, repo: &Path) -> Result<()> {
-        let rust: toml::Value = std::fs::read_to_string(repo.join("rust-toolchain.toml"))?
+        self.check_rust_toolchain(repo)?;
+        self.check_anchor_toml(repo)?;
+        self.check_dockerfile(repo)
+    }
+
+    /// Fails unless this machine carries each of `tools` at the pinned
+    /// version.
+    pub fn check_machine_setup(&self, tools: &[Tool]) -> Result<()> {
+        for tool in tools {
+            match tool {
+                Tool::Rust => require_version(
+                    "rustc",
+                    &version_output("rustc", &["--version"])?,
+                    &self.rust,
+                )?,
+                Tool::Agave => require_version(
+                    "solana",
+                    &version_output("solana", &["--version"])?,
+                    &self.agave,
+                )?,
+                Tool::Sbf => {
+                    let sbf = version_output("cargo", &["build-sbf", "--version"])?;
+                    require_version("cargo build-sbf", &sbf, &self.build_sbf)?;
+                    require_version("platform-tools", &sbf, &self.platform_tools)?;
+                }
+                Tool::Anchor => require_version(
+                    "anchor",
+                    &version_output("anchor", &["--version"])?,
+                    &self.anchor,
+                )?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Fails unless `rust-toolchain.toml` names the pinned Rust.
+    fn check_rust_toolchain(&self, repo: &Path) -> Result<()> {
+        let doc: toml::Value = std::fs::read_to_string(repo.join("rust-toolchain.toml"))?
             .parse()
             .context("parsing rust-toolchain.toml")?;
-        let channel = rust
+        let channel = doc
             .get("toolchain")
-            .and_then(|v| v.get("channel"))
+            .and_then(|t| t.get("channel"))
             .and_then(toml::Value::as_str)
             .context("no toolchain.channel in rust-toolchain.toml")?;
         if channel != self.rust {
@@ -76,18 +113,22 @@ impl Toolchain {
                 self.rust
             );
         }
+        Ok(())
+    }
 
-        let anchor: toml::Value = std::fs::read_to_string(repo.join("Anchor.toml"))?
+    /// Fails unless `Anchor.toml` names the pinned Anchor and Agave.
+    fn check_anchor_toml(&self, repo: &Path) -> Result<()> {
+        let doc: toml::Value = std::fs::read_to_string(repo.join("Anchor.toml"))?
             .parse()
             .context("parsing Anchor.toml")?;
-        let declared = anchor
+        let table = doc
             .get("toolchain")
             .context("no [toolchain] in Anchor.toml")?;
         for (key, wanted) in [
             ("anchor_version", self.anchor.as_str()),
             ("solana_version", self.agave.as_str()),
         ] {
-            let found = declared
+            let found = table
                 .get(key)
                 .and_then(toml::Value::as_str)
                 .with_context(|| format!("no toolchain.{key} in Anchor.toml"))?;
@@ -95,7 +136,15 @@ impl Toolchain {
                 bail!("Anchor.toml {key} is {found}, expected {wanted}");
             }
         }
+        Ok(())
+    }
 
+    /// Fails unless `verify/Dockerfile` pins the Rust image by digest and the
+    /// Agave version as a literal.
+    ///
+    /// A repeatable build needs both exact, so a tag that moves cannot change
+    /// what a release was built from.
+    fn check_dockerfile(&self, repo: &Path) -> Result<()> {
         let dockerfile = std::fs::read_to_string(repo.join("verify/Dockerfile"))?;
         let rust_image = format!(
             "FROM --platform=linux/amd64 docker.io/library/rust:{}-slim-bookworm@sha256:",
@@ -116,33 +165,10 @@ impl Toolchain {
         }
         Ok(())
     }
-
-    /// Fails unless this machine carries each of `tools` at the pinned
-    /// version.
-    pub fn check_machine_setup(&self, tools: &[Tool]) -> Result<()> {
-        for tool in tools {
-            match tool {
-                Tool::Rust => {
-                    require_version("rustc", &output("rustc", &["--version"])?, &self.rust)?
-                }
-                Tool::Agave => {
-                    require_version("solana", &output("solana", &["--version"])?, &self.agave)?
-                }
-                Tool::Sbf => {
-                    let sbf = output("cargo", &["build-sbf", "--version"])?;
-                    require_version("cargo build-sbf", &sbf, &self.build_sbf)?;
-                    require_version("platform-tools", &sbf, &self.platform_tools)?;
-                }
-                Tool::Anchor => {
-                    require_version("anchor", &output("anchor", &["--version"])?, &self.anchor)?
-                }
-            }
-        }
-        Ok(())
-    }
 }
 
-fn field(table: &toml::Value, key: &str) -> Result<String> {
+/// A string field of the `[toolchain]` table.
+fn toolchain_field(table: &toml::Value, key: &str) -> Result<String> {
     table
         .get(key)
         .and_then(toml::Value::as_str)
@@ -150,7 +176,11 @@ fn field(table: &toml::Value, key: &str) -> Result<String> {
         .with_context(|| format!("no `toolchain.{key}` in verify/manifest.toml"))
 }
 
-fn output(program: &str, args: &[&str]) -> Result<String> {
+/// Runs `program` and gives back everything it printed.
+///
+/// Both streams come back joined, because a tool reports its version on
+/// whichever of the two it prefers.
+fn version_output(program: &str, args: &[&str]) -> Result<String> {
     let out = Command::new(program)
         .args(args)
         .output()
@@ -165,14 +195,17 @@ fn output(program: &str, args: &[&str]) -> Result<String> {
     ))
 }
 
-fn require_version(tool: &str, output: &str, expected: &str) -> Result<()> {
-    if output
+/// Fails unless `printed` carries `expected` as a whole word.
+///
+/// A leading `v` is ignored, because some tools print one.
+fn require_version(tool: &str, printed: &str, expected: &str) -> Result<()> {
+    if printed
         .split_whitespace()
         .any(|word| word.trim_start_matches('v') == expected)
     {
         Ok(())
     } else {
-        bail!("{tool} is `{}`, expected {expected}", output.trim())
+        bail!("{tool} is `{}`, expected {expected}", printed.trim())
     }
 }
 

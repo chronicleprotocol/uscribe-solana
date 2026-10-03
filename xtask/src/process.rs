@@ -1,4 +1,4 @@
-//! Running the commands xtask shells out to.
+//! Running the commands xtask shells out to, and announcing each one.
 
 use std::process::Command;
 
@@ -15,8 +15,14 @@ const INHERITED_CARGO_VARS: [&str; 6] = [
     "CARGO_MAKEFLAGS",
 ];
 
-/// Runs `cmd` to completion, with this process's cargo environment removed.
-pub fn run(cmd: &mut Command) -> Result<()> {
+/// Announces `step`, then runs `cmd` to completion with this process's cargo
+/// environment removed.
+///
+/// Every command xtask shells out to goes through here, so none of them runs
+/// unannounced. A probe that only reads a version calls [`Command::output`]
+/// itself and stays quiet.
+pub fn run(cmd: &mut Command, step: &str) -> Result<()> {
+    announce(step);
     for var in INHERITED_CARGO_VARS {
         cmd.env_remove(var);
     }
@@ -30,7 +36,6 @@ pub fn run(cmd: &mut Command) -> Result<()> {
     }
 }
 
-/// Announces what the command is about to do.
-pub fn step(msg: &str) {
-    println!(">> {msg}");
+fn announce(step: &str) {
+    println!(">> {step}");
 }

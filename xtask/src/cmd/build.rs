@@ -1,18 +1,26 @@
 //! `cargo xtask build`
 
 use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 
-use crate::process::{self, step};
+use crate::process;
 use crate::programs::{self, Program};
-use crate::toolchain::{self, Tool};
+use crate::toolchain::{self, Tool, Toolchain};
 
-/// The `e_flags` byte (ELF offset 48) that marks SBPF v3.
-const SBPF_V3: u8 = 0x03;
+/// The ELF `e_flags` value that marks SBPF v3.
+const SBPF_V3: u32 = 3;
 
+/// The `e_flags` field sits at this offset of an ELF64 header.
+const E_FLAGS_OFFSET: u64 = 48;
+
+/// Builds every program into `target/deploy`, then reports what it made.
+///
+/// Fails if:
+/// * The repository or this machine is not set up for the pinned toolchain
+/// * A program builds to anything but SBPF v3
 pub fn run(repo: &Path) -> Result<()> {
     let toolchain = toolchain::load(repo)?;
     toolchain.check_repo_setup(repo)?;
@@ -20,16 +28,11 @@ pub fn run(repo: &Path) -> Result<()> {
 
     let out = repo.join("target/deploy");
     std::fs::create_dir_all(&out)?;
-    let cargo_target = repo.join("target/sbf").join(format!(
-        "agave-{}-build-sbf-{}-platform-{}-{}",
-        toolchain.agave, toolchain.build_sbf, toolchain.platform_tools, toolchain.sbpf_arch
-    ));
 
     let programs = programs::all(repo)?;
     let mut sizes = Vec::with_capacity(programs.len());
     for program in &programs {
-        step(&format!("building {}", program.dir.display()));
-        build_one(repo, program, &out, &cargo_target, &toolchain.sbpf_arch)?;
+        build(repo, program, &out, &toolchain)?;
 
         let so = out.join(format!("{}.so", program.lib));
         let flags = e_flags(&so)?;
@@ -44,31 +47,41 @@ pub fn run(repo: &Path) -> Result<()> {
     Ok(())
 }
 
-fn build_one(
-    repo: &Path,
-    program: &Program,
-    out: &Path,
-    cargo_target: &Path,
-    arch: &str,
-) -> Result<()> {
+/// Builds one program into `out`.
+fn build(repo: &Path, program: &Program, out: &Path, toolchain: &Toolchain) -> Result<()> {
     process::run(
         Command::new("cargo")
             .current_dir(repo.join(&program.dir))
             .env("CARGO_BUILD_JOBS", "2")
-            .env("CARGO_TARGET_DIR", cargo_target)
-            .args(["build-sbf", "--arch", arch, "--sbf-out-dir"])
+            .env("CARGO_TARGET_DIR", sbf_target_dir(repo, toolchain))
+            .args(["build-sbf", "--arch", &toolchain.sbpf_arch, "--sbf-out-dir"])
             .arg(out),
+        &format!("building {}", program.dir.display()),
     )
 }
 
-fn e_flags(so: &Path) -> Result<u8> {
-    let mut file = std::fs::File::open(so).with_context(|| format!("opening {}", so.display()))?;
-    file.seek(SeekFrom::Start(48))?;
-    let mut byte = [0u8; 1];
-    file.read_exact(&mut byte)?;
-    Ok(byte[0])
+/// Where `cargo build-sbf` keeps its intermediates.
+///
+/// The pinned versions are in the path, so artifacts of one toolchain are
+/// never handed to another.
+fn sbf_target_dir(repo: &Path, toolchain: &Toolchain) -> PathBuf {
+    repo.join("target/sbf").join(format!(
+        "agave-{}-build-sbf-{}-platform-{}-{}",
+        toolchain.agave, toolchain.build_sbf, toolchain.platform_tools, toolchain.sbpf_arch
+    ))
 }
 
+/// The `e_flags` of an ELF64 file, which for a Solana program is its SBPF
+/// version.
+fn e_flags(so: &Path) -> Result<u32> {
+    let mut file = std::fs::File::open(so).with_context(|| format!("opening {}", so.display()))?;
+    file.seek(SeekFrom::Start(E_FLAGS_OFFSET))?;
+    let mut bytes = [0u8; 4];
+    file.read_exact(&mut bytes)?;
+    Ok(u32::from_le_bytes(bytes))
+}
+
+/// Prints what was built, one row per program.
 fn table(programs: &[Program], sizes: &[u64]) {
     let rows: Vec<[String; 4]> = programs
         .iter()
