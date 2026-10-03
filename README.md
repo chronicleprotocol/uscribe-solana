@@ -62,41 +62,22 @@ are [BUSL 1.1](LICENSE).
 
 ## Build
 
-The repository pins Rust, Agave, `cargo-build-sbf`, platform-tools, and Anchor in
-`manifest.toml`. Install those exact versions or otherwise xtask fails.
+The repository pins Rust, Agave, `cargo-build-sbf`, platform-tools, Anchor and
+`solana-verify` in `manifest.toml`. Install those exact versions or otherwise
+xtask fails.
 
 ```bash
 cargo xtask build          # per-program cargo build-sbf → target/deploy/*.so (SBPF v3)
 cargo check --workspace    # host-only typecheck, no Solana toolchain needed
 ```
 
+`build` is for local work. `verify` builds through `solana-verify` in a pinned
+container, so the bytes come out the same on every machine and the hash is
+worth publishing. `deploy` uploads what `verify` built.
+
 ## Test
 
 ```bash
-cargo xtask test           # program suite: LiteSVM + property tests (seconds)
-cargo test --workspace     # host-only crates: SDK parsers, digest/ABI properties
-cargo xtask e2e            # end-to-end on a throwaway validator it boots itself
-```
-
-The end-to-end test boots its own validator, tears it down after, and needs
-no mainnet. It uses an ephemeral wallet and an available RPC port.
-
-To additionally exercise Squads multisig creation by cloning its program and
-config from mainnet:
-
-```bash
-cargo xtask e2e --with-squads
-```
-
-## Deployment
-
-See [docs/Deployment.md](docs/Deployment.md).
-
-```bash
-cargo xtask deploy-multisig --members <K1>,<K2> --threshold 1 --time-lock 0
-cargo xtask init-verifier --bar 13 --validators 0x…,0x…
-cargo xtask init-consumer
-cargo xtask init-router
-cargo xtask set-owner --program verifier --new-owner <VAULT>
-cargo xtask status
+cargo xtask test           # program suite, LiteSVM + property tests (seconds)
+cargo test --workspace     # host-only crates, SDK parsers and digest/ABI properties
 ```
