@@ -6,7 +6,7 @@
 # program.
 
 [toolchain]
-rust = "1.97.1"
+rust = "1.95.0"
 agave = "4.1.1"
 build_sbf = "4.1.0"
 platform_tools = "1.54"

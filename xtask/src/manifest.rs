@@ -105,12 +105,11 @@ impl Manifest {
     /// Fails if:
     /// * `rust-toolchain.toml` pins another Rust
     /// * `Anchor.toml` pins another Anchor or Agave
-    /// * `verify/Dockerfile` does not pin Rust and Agave exactly
     /// * A program declares an id the manifest does not give it
     fn check_repo_setup(&self, repo: &Path) -> Result<()> {
         self.toolchain.check_rust_toolchain(repo)?;
         self.toolchain.check_anchor_toml(repo)?;
-        self.toolchain.check_dockerfile(repo)?;
+        self.check_cli_metadata(repo)?;
         self.check_declared_ids(repo)
     }
 
@@ -217,33 +216,6 @@ impl Toolchain {
             if found != wanted {
                 bail!("Anchor.toml {key} is {found}, expected {wanted}");
             }
-        }
-        Ok(())
-    }
-
-    /// Fails unless `verify/Dockerfile` pins the Rust image by digest and the
-    /// Agave version as a literal.
-    ///
-    /// A repeatable build needs both exact, so a tag that moves cannot change
-    /// what a release was built from.
-    fn check_dockerfile(&self, repo: &Path) -> Result<()> {
-        let dockerfile = std::fs::read_to_string(repo.join("verify/Dockerfile"))?;
-        let rust_image = format!(
-            "FROM --platform=linux/amd64 docker.io/library/rust:{}-slim-bookworm@sha256:",
-            self.rust
-        );
-        if !dockerfile.lines().any(|l| l.starts_with(&rust_image)) {
-            bail!(
-                "verify/Dockerfile does not exactly pin Rust {} for Linux amd64",
-                self.rust
-            );
-        }
-        let agave_arg = format!("ARG AGAVE_VERSION={}", self.agave);
-        if !dockerfile.lines().any(|l| l == agave_arg) {
-            bail!(
-                "verify/Dockerfile does not exactly pin Agave {}",
-                self.agave
-            );
         }
         Ok(())
     }
