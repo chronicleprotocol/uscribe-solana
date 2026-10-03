@@ -201,7 +201,7 @@ pub mod uscribe_single_val_router {
     ///
     /// An event occurs only when the data changes.
     ///
-    /// Permissionless, which is what lets a consumer rotate.
+    /// Callable by anyone.
     pub fn pull(ctx: Context<Pull>) -> Result<()> {
         let consumer = &ctx.accounts.consumer;
         let router = &mut ctx.accounts.router;

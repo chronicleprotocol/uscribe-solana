@@ -12,6 +12,14 @@ use uscribe_single_val_sdk as sdk;
 use uscribe_tests::setup::single_val as sv;
 use uscribe_tests::{ix, *};
 
+/// A chain serving [`sv::VAL`] through the router.
+fn env() -> Env {
+    let mut env = sv::wired();
+    sv::init_router(&mut env);
+    sv::send_poke(&mut env, sv::VAL, sv::AGE).unwrap();
+    env
+}
+
 /// Reads `key` with the SDK, as an integrator's program does.
 fn sdk_read(env: &Env, key: &Pubkey) -> Result<sdk::UScribeSingleValueData, sdk::ReadError> {
     let account = env.svm.get_account(key).expect("no such account");
@@ -27,14 +35,6 @@ fn sdk_read(env: &Env, key: &Pubkey) -> Result<sdk::UScribeSingleValueData, sdk:
         false,
     );
     sdk::read(&info)
-}
-
-/// A chain serving [`sv::VAL`] through the router.
-fn env() -> Env {
-    let mut env = sv::wired();
-    sv::init_router(&mut env);
-    sv::send_poke(&mut env, sv::VAL, sv::AGE).unwrap();
-    env
 }
 
 #[test]

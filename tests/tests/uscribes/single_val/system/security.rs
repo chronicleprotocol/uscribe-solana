@@ -11,6 +11,13 @@ use uscribe_tests::{ix, *};
 use uscribe_verifier::crypto::{chronicle_signed_message, SCHEME_ECDSA};
 use uscribe_verifier::PokeScratch;
 
+/// A chain serving the oracle, with the router on its consumer.
+fn env() -> Env {
+    let mut env = sv::wired();
+    sv::init_router(&mut env);
+    env
+}
+
 /// The arguments of a poke of `val` at `age`.
 fn args(val: u128, age: u64) -> PokeArgs {
     PokeArgs {
@@ -61,13 +68,6 @@ fn set_bar(env: &mut Env, bar: u8) {
     let owner = env.verifier_owner.insecure_clone();
     env.send(ix::verifier::set_bar(owner.pubkey(), bar), &[&owner])
         .unwrap();
-}
-
-/// A chain serving the oracle, with the router on its consumer.
-fn env() -> Env {
-    let mut env = sv::wired();
-    sv::init_router(&mut env);
-    env
 }
 
 //------------------------------------------------------------------------------

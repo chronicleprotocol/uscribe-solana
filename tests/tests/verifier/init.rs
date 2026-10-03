@@ -5,7 +5,11 @@ use solana_sdk::signature::Signer;
 use uscribe_tests::{ix, setup, *};
 use uscribe_verifier::VerifierConfig;
 
-/// Sends `init` under [`Env::verifier_owner`], paid for by the payer.
+/// An empty chain.
+fn env() -> Env {
+    Env::new()
+}
+
 fn send_init(env: &mut Env, bar: u8) -> TxResult {
     let ix = ix::verifier::init(env.verifier_owner.pubkey(), bar, env.payer.pubkey());
     env.send(ix, &[])
@@ -13,7 +17,7 @@ fn send_init(env: &mut Env, bar: u8) -> TxResult {
 
 #[test]
 fn init() {
-    let mut env = Env::new();
+    let mut env = env();
     send_init(&mut env, setup::BAR).unwrap();
 
     let cfg: VerifierConfig = env.load(&VerifierConfig::find_pda().0);
@@ -25,13 +29,13 @@ fn init() {
 
 #[test]
 fn init_fails_if_bar_is_zero() {
-    let mut env = Env::new();
+    let mut env = env();
     assert_err(send_init(&mut env, 0), "InvalidBar");
 }
 
 #[test]
 fn init_fails_if_payer_is_not_upgrade_authority() {
-    let mut env = Env::new();
+    let mut env = env();
     let ix = ix::verifier::init(
         env.verifier_owner.pubkey(),
         setup::BAR,
@@ -43,7 +47,7 @@ fn init_fails_if_payer_is_not_upgrade_authority() {
 
 #[test]
 fn init_fails_if_program_data_is_another_programs() {
-    let mut env = Env::new();
+    let mut env = env();
     let mut ix = ix::verifier::init(env.verifier_owner.pubkey(), setup::BAR, env.payer.pubkey());
     swap(
         &mut ix,
@@ -55,14 +59,14 @@ fn init_fails_if_program_data_is_another_programs() {
 
 #[test]
 fn init_fails_if_already_initialized() {
-    let mut env = Env::new();
+    let mut env = env();
     send_init(&mut env, setup::BAR).unwrap();
     assert_err(send_init(&mut env, setup::BAR), "already in use");
 }
 
 #[test]
 fn init_emits_owner_updated_and_bar_updated() {
-    let mut env = Env::new();
+    let mut env = env();
     let meta = send_init(&mut env, setup::BAR).unwrap();
 
     let owner: uscribe_verifier::OwnerUpdated = event_of(&meta);

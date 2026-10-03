@@ -18,6 +18,15 @@ use uscribe_verifier::crypto::{chronicle_signed_message, SCHEME_ECDSA};
 /// The nonce of the consumer a rotation moves to.
 const NEXT: u64 = sv::NONCE + 1;
 
+/// A chain serving [`sv::VAL`] from the consumer [`sv::wired`] made.
+fn env() -> (Env, Pubkey) {
+    let mut env = sv::wired();
+    sv::init_router(&mut env);
+    sv::send_poke(&mut env, sv::VAL, sv::AGE).unwrap();
+    let router = sv::router_pda(&env);
+    (env, router)
+}
+
 /// The accounts a consumer bound to `router` wants behind its own.
 fn router_metas(router: Pubkey) -> Vec<AccountMeta> {
     vec![
@@ -81,15 +90,6 @@ fn rotate(env: &mut Env, router: Pubkey, consumer: Pubkey) -> TxResult {
         owner.pubkey(),
     );
     env.send(ix, &[&owner])
-}
-
-/// A chain serving [`sv::VAL`] from the consumer [`sv::wired`] made.
-fn env() -> (Env, Pubkey) {
-    let mut env = sv::wired();
-    sv::init_router(&mut env);
-    sv::send_poke(&mut env, sv::VAL, sv::AGE).unwrap();
-    let router = sv::router_pda(&env);
-    (env, router)
 }
 
 //------------------------------------------------------------------------------

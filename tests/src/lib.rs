@@ -37,6 +37,13 @@
 //! No single instruction drives a `system/` test, so there a name states the
 //! claim and the actor it holds for, as in `relays_can_poke_in_parallel`.
 //!
+//! ## Fixtures
+//!
+//! A file names the chain its tests start from once, as `env` at the top. A
+//! section that needs another names it `env_<section>`, as its first item. A
+//! file testing initialization starts from a bare [`Env::new`], because there
+//! the arrangement is the subject.
+//!
 //! ## Harness
 //!
 //! [`Env`] loads the compiled programs, so run `cargo xtask build` first. It

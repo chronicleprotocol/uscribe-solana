@@ -17,9 +17,14 @@ use uscribe_single_val_consumer::{MAX_AGE_AHEAD, MAX_LEN_PROOF_URI};
 use uscribe_single_val_router as router;
 use uscribe_tests::{ix, setup, *};
 
+/// A default wired chain setup.
+fn env() -> Env {
+    setup::single_val::wired()
+}
+
 #[test]
 fn poke() {
-    let mut env = setup::single_val::wired();
+    let mut env = env();
     setup::single_val::send_poke(&mut env, setup::single_val::VAL, setup::single_val::AGE).unwrap();
 
     let child = setup::single_val::consumer(&env);
@@ -30,7 +35,7 @@ fn poke() {
 
 #[test]
 fn poke_sets_poke_age_and_poke_slot_from_chain() {
-    let mut env = setup::single_val::wired();
+    let mut env = env();
     let (timestamp, slot) = (AGE_INITIAL + 1_000, SLOT_INITIAL + 500);
     env.set_clock(timestamp, slot);
     setup::single_val::send_poke(&mut env, setup::single_val::VAL, setup::single_val::AGE).unwrap();
@@ -48,7 +53,7 @@ fn poke_sets_poke_age_and_poke_slot_from_chain() {
 
 #[test]
 fn poke_again_moves_value_forward() {
-    let mut env = setup::single_val::wired();
+    let mut env = env();
     setup::single_val::send_poke(&mut env, setup::single_val::VAL, setup::single_val::AGE).unwrap();
     setup::single_val::send_poke(
         &mut env,
@@ -62,10 +67,9 @@ fn poke_again_moves_value_forward() {
     assert_eq!(child.age, setup::single_val::AGE + 1);
 }
 
-/// A consumer must be pokeable even without its router pulling from it.
 #[test]
-fn poke_does_not_need_router_to_point_back() {
-    let mut env = setup::single_val::wired();
+fn poke_ok_if_router_links_to_no_consumer() {
+    let mut env = env();
     let before: router::Router = env.fetch(&setup::single_val::router_pda(&env));
     assert_eq!(
         before.consumer,
@@ -78,18 +82,15 @@ fn poke_does_not_need_router_to_point_back() {
     assert_eq!(
         setup::single_val::consumer(&env).val,
         setup::single_val::VAL,
-        "the consumer took the poke"
+        "the consumer received the poke"
     );
     let after: router::Router = env.fetch(&setup::single_val::router_pda(&env));
     assert_eq!(after.val, 0, "and the router still pulled nothing");
 }
 
-/// A router sits on one consumer at a time, so during a migration it is on
-/// somebody else. That must not stop this consumer taking its own pokes, and
-/// must not let it write over the router it is not on.
 #[test]
-fn poke_does_not_need_router_to_point_at_this_consumer() {
-    let mut env = setup::single_val::wired();
+fn poke_ok_if_router_links_to_other_consumer() {
+    let mut env = env();
     let payer = env.payer.pubkey();
     let router_pda = setup::single_val::router_pda(&env);
 
@@ -118,13 +119,13 @@ fn poke_does_not_need_router_to_point_at_this_consumer() {
     assert_eq!(after.consumer, other_pda, "the router stayed where it was");
     assert_eq!(
         after.val, 0,
-        "and pulled nothing from a consumer it is not on"
+        "and pulled nothing from a consumer it does not link to"
     );
 }
 
 #[test]
 fn poke_at_max_age_ahead() {
-    let mut env = setup::single_val::wired();
+    let mut env = env();
     let age = env.clock().unix_timestamp as u64 + MAX_AGE_AHEAD;
 
     setup::single_val::send_poke(&mut env, setup::single_val::VAL, age).unwrap();
@@ -133,7 +134,7 @@ fn poke_at_max_age_ahead() {
 
 #[test]
 fn poke_emits_poked() {
-    let mut env = setup::single_val::wired();
+    let mut env = env();
     let meta =
         setup::single_val::send_poke(&mut env, setup::single_val::VAL, setup::single_val::AGE)
             .unwrap();
@@ -150,7 +151,7 @@ fn poke_emits_poked() {
 
 #[test]
 fn poke_fails_if_wat_is_not_consumer_wat() {
-    let mut env = setup::single_val::wired();
+    let mut env = env();
     let other = PokeArgs {
         wat: setup::single_val::wat(setup::single_val::OTHER_NAME),
         ..setup::single_val::poke_args(setup::single_val::VAL, setup::single_val::AGE)
@@ -165,7 +166,7 @@ fn poke_fails_if_wat_is_not_consumer_wat() {
 
 #[test]
 fn poke_fails_if_age_does_not_move_forward() {
-    let mut env = setup::single_val::wired();
+    let mut env = env();
     setup::single_val::send_poke(&mut env, setup::single_val::VAL, setup::single_val::AGE).unwrap();
 
     assert_err(
@@ -180,7 +181,7 @@ fn poke_fails_if_age_does_not_move_forward() {
 
 #[test]
 fn poke_fails_if_age_is_too_far_ahead() {
-    let mut env = setup::single_val::wired();
+    let mut env = env();
     let age = env.clock().unix_timestamp as u64 + MAX_AGE_AHEAD + 1;
 
     assert_err(
@@ -191,7 +192,7 @@ fn poke_fails_if_age_is_too_far_ahead() {
 
 #[test]
 fn poke_fails_if_payload_is_malformed() {
-    let mut env = setup::single_val::wired();
+    let mut env = env();
     let short = PokeArgs {
         payload: vec![0u8; 63],
         ..setup::single_val::poke_args(setup::single_val::VAL, setup::single_val::AGE)
@@ -206,7 +207,7 @@ fn poke_fails_if_payload_is_malformed() {
 
 #[test]
 fn poke_fails_if_proof_uri_is_too_long() {
-    let mut env = setup::single_val::wired();
+    let mut env = env();
     let long = PokeArgs {
         proof_uri: "u".repeat(MAX_LEN_PROOF_URI + 1),
         ..setup::single_val::poke_args(setup::single_val::VAL, setup::single_val::AGE)
@@ -221,7 +222,7 @@ fn poke_fails_if_proof_uri_is_too_long() {
 
 #[test]
 fn poke_fails_if_router_accounts_are_missing() {
-    let mut env = setup::single_val::wired();
+    let mut env = env();
 
     assert_err(
         setup::single_val::send_poke_with(
@@ -240,7 +241,7 @@ fn poke_fails_if_router_accounts_are_missing() {
 
 #[test]
 fn poke_fails_if_router_program_is_wrong() {
-    let mut env = setup::single_val::wired();
+    let mut env = env();
     let mut extra = setup::single_val::router_metas(&env);
     extra[0] = AccountMeta::new_readonly(consumer::ID, false);
 
@@ -256,7 +257,7 @@ fn poke_fails_if_router_program_is_wrong() {
 
 #[test]
 fn poke_fails_if_router_is_wrong() {
-    let mut env = setup::single_val::wired();
+    let mut env = env();
     let payer = env.payer.pubkey();
     env.send(
         ix::single_val::router::create(

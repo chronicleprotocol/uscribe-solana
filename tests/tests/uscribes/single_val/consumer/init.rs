@@ -6,15 +6,11 @@ use uscribe_single_val_router as router;
 use uscribe_tests::{ix, setup, *};
 use uscribe_verifier::VerifierConfig;
 
-/// A chain with the verifier running, which the factory binds to.
+/// A chain with only the verifier running.
 fn env() -> Env {
-    let mut env = Env::new();
-    let init = ix::verifier::init(env.verifier_owner.pubkey(), setup::BAR, env.payer.pubkey());
-    env.send(init, &[]).unwrap();
-    env
+    setup::verifier(&[])
 }
 
-/// Sends `init_factory`, paid for by the payer.
 fn send_init_factory(env: &mut Env) -> TxResult {
     let ix = ix::single_val::consumer::init_factory(env.payer.pubkey());
     env.send(ix, &[])

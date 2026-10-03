@@ -25,7 +25,7 @@ const WAT: [u8; 32] = [0xab; 32];
 const PAYLOAD: &[u8] = b"payload";
 const PROOF_URI: &str = "ipfs://proof";
 
-/// A chain with the verifier running and [`LIFTED`] in the registry.
+/// A chain with only the verifier running.
 fn env() -> Env {
     setup::verifier(&LIFTED)
 }

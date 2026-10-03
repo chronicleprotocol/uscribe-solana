@@ -8,6 +8,11 @@ use anchor_lang::AnchorDeserialize;
 use uscribe_single_val_consumer as consumer;
 use uscribe_tests::{ix, setup, *};
 
+/// A default wired chain setup.
+fn env() -> Env {
+    setup::single_val::wired()
+}
+
 /// The consumer every test here reads.
 fn target(env: &Env) -> solana_sdk::pubkey::Pubkey {
     setup::single_val::consumer_pda(env)
@@ -15,7 +20,7 @@ fn target(env: &Env) -> solana_sdk::pubkey::Pubkey {
 
 #[test]
 fn read() {
-    let mut env = setup::single_val::wired();
+    let mut env = env();
     setup::single_val::send_poke(&mut env, setup::single_val::VAL, setup::single_val::AGE).unwrap();
 
     let meta = env
@@ -30,7 +35,7 @@ fn read() {
 
 #[test]
 fn read_fails_if_no_value() {
-    let mut env = setup::single_val::wired();
+    let mut env = env();
 
     assert_err(
         env.send(ix::single_val::consumer::read(target(&env)), &[]),
@@ -40,7 +45,7 @@ fn read_fails_if_no_value() {
 
 #[test]
 fn wat() {
-    let mut env = setup::single_val::wired();
+    let mut env = env();
 
     let meta = env
         .send(ix::single_val::consumer::wat(target(&env)), &[])
@@ -53,7 +58,7 @@ fn wat() {
 
 #[test]
 fn name() {
-    let mut env = setup::single_val::wired();
+    let mut env = env();
 
     let meta = env
         .send(ix::single_val::consumer::name(target(&env)), &[])

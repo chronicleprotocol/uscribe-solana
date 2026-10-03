@@ -17,6 +17,13 @@ use uscribe_tests::{ix, *};
 use uscribe_verifier::crypto::{chronicle_signed_message, SCHEME_ECDSA};
 use uscribe_verifier::PokeScratch;
 
+/// A chain with the oracle wired and the router on its consumer.
+fn env() -> Env {
+    let mut env = sv::wired();
+    sv::init_router(&mut env);
+    env
+}
+
 /// The arguments of a poke of `val` at `age` for the oracle `name`.
 fn args_for(name: &str, val: u128, age: u64) -> PokeArgs {
     PokeArgs {
@@ -70,13 +77,6 @@ fn close(env: &mut Env, relay: &Keypair, wat: [u8; 32]) -> TxResult {
 /// `relay`'s scratch for `wat`.
 fn scratch(env: &Env, relay: &Keypair, wat: [u8; 32]) -> PokeScratch {
     env.fetch(&PokeScratch::find_pda(&relay.pubkey(), &wat).0)
-}
-
-/// A chain with the oracle wired and the router on its consumer.
-fn env() -> Env {
-    let mut env = sv::wired();
-    sv::init_router(&mut env);
-    env
 }
 
 /// The two relays of these tests. Neither has a role beyond paying.

@@ -39,8 +39,7 @@ const VAL_PAD_END: usize = 48;
 
 /// Instructs the router to pull from the consumer.
 ///
-/// NO-OP on the router's side unless the router links to this consumer, which
-/// is what lets a router rotate to a new consumer.
+/// NO-OP on the router's side unless the router links to this consumer.
 ///
 /// Fails if:
 /// * The router refuses the pull

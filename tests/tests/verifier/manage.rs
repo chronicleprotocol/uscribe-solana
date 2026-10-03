@@ -7,12 +7,9 @@ use uscribe_tests::{ix, setup, *};
 use uscribe_verifier as verifier;
 use uscribe_verifier::VerifierConfig;
 
-/// A chain with the verifier running under [`Env::verifier_owner`].
+/// A chain with only the verifier running.
 fn env() -> Env {
-    let mut env = Env::new();
-    let init = ix::verifier::init(env.verifier_owner.pubkey(), setup::BAR, env.payer.pubkey());
-    env.send(init, &[]).unwrap();
-    env
+    setup::verifier(&[])
 }
 
 /// The current config.
