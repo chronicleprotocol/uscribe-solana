@@ -147,9 +147,52 @@ impl Manifest {
     /// * A program declares an id the manifest does not give it
     fn check_repo_setup(&self, repo: &Path) -> Result<()> {
         self.toolchain.check_rust_toolchain(repo)?;
-        self.toolchain.check_anchor_toml(repo)?;
+        self.check_anchor_toml(repo)?;
         self.check_cli_metadata(repo)?;
         self.check_declared_ids()
+    }
+
+    /// Fails unless `Anchor.toml` names the pinned versions and gives each
+    /// program the manifest's id.
+    fn check_anchor_toml(&self, repo: &Path) -> Result<()> {
+        let doc: toml::Value = std::fs::read_to_string(repo.join("Anchor.toml"))?
+            .parse()
+            .context("parsing Anchor.toml")?;
+
+        let table = doc
+            .get("toolchain")
+            .context("no [toolchain] in Anchor.toml")?;
+        for (key, wanted) in [
+            ("anchor_version", self.toolchain.anchor.as_str()),
+            ("solana_version", self.toolchain.agave.as_str()),
+        ] {
+            let found = table
+                .get(key)
+                .and_then(toml::Value::as_str)
+                .with_context(|| format!("no toolchain.{key} in Anchor.toml"))?;
+            if found != wanted {
+                bail!("Anchor.toml {key} is {found}, expected {wanted}");
+            }
+        }
+
+        let declared = doc
+            .get("programs")
+            .and_then(|p| p.get("localnet"))
+            .context("no [programs.localnet] in Anchor.toml")?;
+        for entry in &self.programs {
+            let found = declared
+                .get(entry.lib())
+                .and_then(toml::Value::as_str)
+                .with_context(|| format!("no programs.localnet.{} in Anchor.toml", entry.lib()))?;
+            if found != entry.id {
+                bail!(
+                    "Anchor.toml gives {} the id {found}, manifest.toml gives it {}",
+                    entry.lib(),
+                    entry.id
+                );
+            }
+        }
+        Ok(())
     }
 
     /// Fails unless `[workspace.metadata.cli]` names the pinned Agave.
@@ -252,29 +295,6 @@ impl Toolchain {
                 "rust-toolchain.toml pins {channel}, manifest.toml pins {}",
                 self.rust
             );
-        }
-        Ok(())
-    }
-
-    /// Fails unless `Anchor.toml` names the pinned Anchor and Agave.
-    fn check_anchor_toml(&self, repo: &Path) -> Result<()> {
-        let doc: toml::Value = std::fs::read_to_string(repo.join("Anchor.toml"))?
-            .parse()
-            .context("parsing Anchor.toml")?;
-        let table = doc
-            .get("toolchain")
-            .context("no [toolchain] in Anchor.toml")?;
-        for (key, wanted) in [
-            ("anchor_version", self.anchor.as_str()),
-            ("solana_version", self.agave.as_str()),
-        ] {
-            let found = table
-                .get(key)
-                .and_then(toml::Value::as_str)
-                .with_context(|| format!("no toolchain.{key} in Anchor.toml"))?;
-            if found != wanted {
-                bail!("Anchor.toml {key} is {found}, expected {wanted}");
-            }
         }
         Ok(())
     }
