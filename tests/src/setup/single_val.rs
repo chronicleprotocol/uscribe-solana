@@ -38,8 +38,8 @@ pub const AGE: u64 = AGE_INITIAL as u64;
 /// A chain with the verifier running, [`LIFTED`] in the registry, both
 /// factories started, and one router and consumer made.
 ///
-/// The router holds no consumer, so a test that wants it on one calls
-/// [`init_router`] itself.
+/// The router links to no consumer yet, if required call [`init_router`]
+/// afterwards.
 pub fn wired() -> Env {
     let mut env = super::verifier(&LIFTED);
     let payer = env.payer.pubkey();
@@ -66,6 +66,21 @@ pub fn wired() -> Env {
     env
 }
 
+/// Gives the router its consumer, which is the arrangement a live oracle has.
+///
+/// This is the creator's one free call. Moving a router that already holds a
+/// consumer is `set_consumer`, and only the owner may do it.
+pub fn init_router(env: &mut Env) {
+    let payer = env.payer.pubkey();
+    let ix = ix::single_val::router::init_router(
+        router_pda(env),
+        consumer::ID,
+        consumer_pda(env),
+        payer,
+    );
+    env.send(ix, &[]).unwrap();
+}
+
 /// The consumer identifier of `name`.
 pub fn wat(name: &str) -> [u8; 32] {
     keccak::hash(name.as_bytes()).to_bytes()
@@ -89,21 +104,6 @@ pub fn consumer(env: &Env) -> consumer::Consumer {
 /// The router [`wired`] made.
 pub fn router(env: &Env) -> router::Router {
     env.fetch(&router_pda(env))
-}
-
-/// Gives the router its consumer, which is the arrangement a live oracle has.
-///
-/// This is the creator's one free call. Moving a router that already holds a
-/// consumer is `set_consumer`, and only the owner may do it.
-pub fn init_router(env: &mut Env) {
-    let payer = env.payer.pubkey();
-    let ix = ix::single_val::router::init_router(
-        router_pda(env),
-        consumer::ID,
-        consumer_pda(env),
-        payer,
-    );
-    env.send(ix, &[]).unwrap();
 }
 
 /// The accounts the single_val consumer wants behind its own.

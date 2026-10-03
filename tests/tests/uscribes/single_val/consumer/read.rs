@@ -6,29 +6,30 @@
 
 use anchor_lang::AnchorDeserialize;
 use uscribe_single_val_consumer as consumer;
-use uscribe_tests::{ix, setup, *};
+use uscribe_tests::setup::single_val as sv;
+use uscribe_tests::{ix, *};
 
 /// A default wired chain setup.
 fn env() -> Env {
-    setup::single_val::wired()
+    sv::wired()
 }
 
 /// The consumer every test here reads.
 fn target(env: &Env) -> solana_sdk::pubkey::Pubkey {
-    setup::single_val::consumer_pda(env)
+    sv::consumer_pda(env)
 }
 
 #[test]
 fn read() {
     let mut env = env();
-    setup::single_val::send_poke(&mut env, setup::single_val::VAL, setup::single_val::AGE).unwrap();
+    sv::send_poke(&mut env, sv::VAL, sv::AGE).unwrap();
 
     let meta = env
         .send(ix::single_val::consumer::read(target(&env)), &[])
         .unwrap();
     let data = consumer::UScribeSingleValueData::try_from_slice(&meta.return_data.data).unwrap();
-    assert_eq!(data.val, setup::single_val::VAL);
-    assert_eq!(data.age, setup::single_val::AGE);
+    assert_eq!(data.val, sv::VAL);
+    assert_eq!(data.age, sv::AGE);
     assert_eq!(data.poke_age, AGE_INITIAL as u64);
     assert_eq!(data.poke_slot, SLOT_INITIAL);
 }
@@ -50,10 +51,7 @@ fn wat() {
     let meta = env
         .send(ix::single_val::consumer::wat(target(&env)), &[])
         .unwrap();
-    assert_eq!(
-        meta.return_data.data,
-        setup::single_val::wat(setup::single_val::NAME)
-    );
+    assert_eq!(meta.return_data.data, sv::wat(sv::NAME));
 }
 
 #[test]
@@ -64,5 +62,5 @@ fn name() {
         .send(ix::single_val::consumer::name(target(&env)), &[])
         .unwrap();
     let decoded = String::try_from_slice(&meta.return_data.data).unwrap();
-    assert_eq!(decoded, setup::single_val::NAME);
+    assert_eq!(decoded, sv::NAME);
 }
