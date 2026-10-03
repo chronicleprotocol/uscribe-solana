@@ -12,6 +12,8 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 
 mod cmd;
+mod process;
+mod programs;
 mod toolchain;
 
 #[derive(Parser)]

@@ -1,97 +1,89 @@
 //! `cargo xtask build`
 
-use std::path::{Path, PathBuf};
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
 use std::process::Command;
 
 use anyhow::{bail, Context, Result};
-use serde::Deserialize;
 
-/// A program this repository builds.
-pub struct Program {
-    /// The directory holding its manifest, relative to the repository root.
-    pub dir: PathBuf,
-    /// The `[lib]` name, which is also the `.so` stem.
-    pub lib: String,
-    /// Whether it is deployed, or only loaded by the test suite.
-    pub deployed: bool,
-}
+use crate::process::{self, step};
+use crate::programs::{self, Program};
+use crate::toolchain::{self, Tool};
 
-#[derive(Deserialize)]
-struct Metadata {
-    packages: Vec<Package>,
-    workspace_root: PathBuf,
-}
-
-#[derive(Deserialize)]
-struct Package {
-    manifest_path: PathBuf,
-    targets: Vec<Target>,
-}
-
-#[derive(Deserialize)]
-struct Target {
-    name: String,
-    crate_types: Vec<String>,
-}
-
-/// Every workspace member that builds a loadable program.
-///
-/// A program under `programs/` is deployed. One anywhere else, which in
-/// practice means `tests/`, is built for the test suite but never deployed.
-pub fn programs(repo: &Path) -> Result<Vec<Program>> {
-    let out = Command::new("cargo")
-        .args(["metadata", "--no-deps", "--format-version", "1"])
-        .current_dir(repo)
-        .output()
-        .context("running cargo metadata")?;
-    if !out.status.success() {
-        bail!(
-            "cargo metadata failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
-    let metadata: Metadata =
-        serde_json::from_slice(&out.stdout).context("parsing cargo metadata")?;
-
-    let mut found: Vec<Program> = metadata
-        .packages
-        .iter()
-        .filter_map(|package| {
-            let target = package
-                .targets
-                .iter()
-                .find(|t| t.crate_types.iter().any(|c| c == "cdylib"))?;
-            let dir = package
-                .manifest_path
-                .parent()?
-                .strip_prefix(&metadata.workspace_root)
-                .ok()?
-                .to_path_buf();
-            Some(Program {
-                deployed: dir.starts_with("programs"),
-                lib: target.name.replace('-', "_"),
-                dir,
-            })
-        })
-        .collect();
-
-    found.sort_by(|a, b| (!a.deployed, &a.dir).cmp(&(!b.deployed, &b.dir)));
-    Ok(found)
-}
+/// The `e_flags` byte (ELF offset 48) that marks SBPF v3.
+const SBPF_V3: u8 = 0x03;
 
 pub fn run(repo: &Path) -> Result<()> {
-    let rows: Vec<[String; 3]> = programs(repo)?
+    let toolchain = toolchain::load(repo)?;
+    toolchain.check_repo_setup(repo)?;
+    toolchain.check_machine_setup(&[Tool::Rust, Tool::Agave, Tool::Sbf])?;
+
+    let out = repo.join("target/deploy");
+    std::fs::create_dir_all(&out)?;
+    let cargo_target = repo.join("target/sbf").join(format!(
+        "agave-{}-build-sbf-{}-platform-{}-{}",
+        toolchain.agave, toolchain.build_sbf, toolchain.platform_tools, toolchain.sbpf_arch
+    ));
+
+    let programs = programs::all(repo)?;
+    let mut sizes = Vec::with_capacity(programs.len());
+    for program in &programs {
+        step(&format!("building {}", program.dir.display()));
+        build_one(repo, program, &out, &cargo_target, &toolchain.sbpf_arch)?;
+
+        let so = out.join(format!("{}.so", program.lib));
+        let flags = e_flags(&so)?;
+        if flags != SBPF_V3 {
+            bail!("{} is SBPF v{flags}, expected v{SBPF_V3}", so.display());
+        }
+        sizes.push(std::fs::metadata(&so)?.len());
+    }
+
+    println!();
+    table(&programs, &sizes);
+    Ok(())
+}
+
+fn build_one(
+    repo: &Path,
+    program: &Program,
+    out: &Path,
+    cargo_target: &Path,
+    arch: &str,
+) -> Result<()> {
+    process::run(
+        Command::new("cargo")
+            .current_dir(repo.join(&program.dir))
+            .env("CARGO_BUILD_JOBS", "2")
+            .env("CARGO_TARGET_DIR", cargo_target)
+            .args(["build-sbf", "--arch", arch, "--sbf-out-dir"])
+            .arg(out),
+    )
+}
+
+fn e_flags(so: &Path) -> Result<u8> {
+    let mut file = std::fs::File::open(so).with_context(|| format!("opening {}", so.display()))?;
+    file.seek(SeekFrom::Start(48))?;
+    let mut byte = [0u8; 1];
+    file.read_exact(&mut byte)?;
+    Ok(byte[0])
+}
+
+fn table(programs: &[Program], sizes: &[u64]) {
+    let rows: Vec<[String; 4]> = programs
         .iter()
-        .map(|p| {
+        .zip(sizes)
+        .map(|(p, size)| {
             [
                 p.dir.display().to_string(),
                 p.lib.clone(),
-                if p.deployed { "deployed" } else { "test only" }.to_string(),
+                if p.deployed { "deployment" } else { "test" }.to_string(),
+                size.to_string(),
             ]
         })
         .collect();
 
-    let head = ["program", "lib", "kind"];
+    let head = ["program", "lib", "kind", "bytes"];
     let width = |i: usize| {
         rows.iter()
             .map(|row| row[i].len())
@@ -99,12 +91,23 @@ pub fn run(repo: &Path) -> Result<()> {
             .max()
             .unwrap_or_default()
     };
-    let (a, b, c) = (width(0), width(1), width(2));
+    let (a, b, c, d) = (width(0), width(1), width(2), width(3));
 
-    println!("  {:<a$}  {:<b$}  {}", head[0], head[1], head[2]);
-    println!("  {}  {}  {}", "-".repeat(a), "-".repeat(b), "-".repeat(c));
+    println!(
+        "  {:<a$}  {:<b$}  {:<c$}  {:>d$}",
+        head[0], head[1], head[2], head[3]
+    );
+    println!(
+        "  {}  {}  {}  {}",
+        "-".repeat(a),
+        "-".repeat(b),
+        "-".repeat(c),
+        "-".repeat(d)
+    );
     for row in &rows {
-        println!("  {:<a$}  {:<b$}  {}", row[0], row[1], row[2]);
+        println!(
+            "  {:<a$}  {:<b$}  {:<c$}  {:>d$}",
+            row[0], row[1], row[2], row[3]
+        );
     }
-    Ok(())
 }
