@@ -1,9 +1,9 @@
 # The toolchain, and the id of each program.
 #
-# `cargo xtask verify` builds each program in its image and prints the SHA-256
-# of the ELF, trailing zeroes removed. Hashes of repository programs live on
-# the release, not here. `--against <rpc-url>` compares with a deployed
-# program.
+# `cargo xtask verify` builds each program with `solana-verify` and prints the
+# SHA-256 of the ELF, trailing zeroes removed. The build image is picked by
+# `workspace.metadata.cli` in the root Cargo.toml. Hashes live on the release,
+# not here.
 
 [toolchain]
 rust = "1.95.0"
@@ -11,8 +11,8 @@ agave = "4.1.1"
 build_sbf = "4.1.0"
 platform_tools = "1.54"
 anchor = "1.1.2"
+solana_verify = "0.5.2"
 sbpf_arch = "v3"
-image = "uscribe-solana-verify:4.1.1"
 
 [[program]]
 name = "verifier"

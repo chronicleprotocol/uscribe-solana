@@ -16,6 +16,7 @@ pub enum Tool {
     Agave,
     Sbf,
     Anchor,
+    SolanaVerify,
 }
 
 /// What `verify/manifest.toml` holds.
@@ -38,6 +39,13 @@ pub struct Entry {
     pub id: String,
 }
 
+impl Entry {
+    /// The `[lib]` name, which `solana-verify` asks for.
+    pub fn lib(&self) -> &str {
+        self.artifact.strip_suffix(".so").unwrap_or(&self.artifact)
+    }
+}
+
 /// The versions every build is pinned to.
 #[derive(Debug)]
 pub struct Toolchain {
@@ -46,8 +54,8 @@ pub struct Toolchain {
     pub build_sbf: String,
     pub platform_tools: String,
     pub anchor: String,
+    pub solana_verify: String,
     pub sbpf_arch: String,
-    pub image: String,
 }
 
 /// Everything `verify/manifest.toml` holds, once the repository agrees with
@@ -71,8 +79,8 @@ pub fn load(repo: &Path) -> Result<Manifest> {
         build_sbf: toolchain_field(table, "build_sbf")?,
         platform_tools: toolchain_field(table, "platform_tools")?,
         anchor: toolchain_field(table, "anchor")?,
+        solana_verify: toolchain_field(table, "solana_verify")?,
         sbpf_arch: toolchain_field(table, "sbpf_arch")?,
-        image: toolchain_field(table, "image")?,
     };
 
     let entries = doc
@@ -191,6 +199,11 @@ impl Toolchain {
                     "anchor",
                     &version_output("anchor", &["--version"])?,
                     &self.anchor,
+                )?,
+                Tool::SolanaVerify => require_version(
+                    "solana-verify",
+                    &version_output("solana-verify", &["--version"])?,
+                    &self.solana_verify,
                 )?,
             }
         }

@@ -122,7 +122,7 @@ impl Program {
 }
 
 /// Where `build` writes the artifacts it makes.
-fn artifacts_dir(repo: &Path) -> PathBuf {
+pub fn artifacts_dir(repo: &Path) -> PathBuf {
     repo.join("target/deploy")
 }
 

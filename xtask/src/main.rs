@@ -36,6 +36,12 @@ enum Command {
         #[arg(last = true)]
         forwarded: Vec<String>,
     },
+    /// Build each onchain program repeatably and print its hash.
+    Verify {
+        /// Store program hashes in file.
+        #[arg(long, value_name = "PATH")]
+        store_hashes: Option<PathBuf>,
+    },
 }
 
 /// The repository root, which is the workspace this crate sits in.
@@ -51,6 +57,7 @@ fn main() -> Result<()> {
         Command::Build => cmd::build::run(&repo()),
         Command::Clean => cmd::clean::run(&repo()),
         Command::Idl => cmd::idl::run(&repo()),
+        Command::Verify { store_hashes } => cmd::verify::run(&repo(), store_hashes),
         Command::Test {
             skip_build,
             forwarded,
