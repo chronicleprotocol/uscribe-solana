@@ -41,8 +41,8 @@ enum Command {
     /// Show a cluster's current deployment and configuration status.
     Status {
         /// The cluster to ask.
-        #[arg(long, env = "RPC_URL", value_name = "URL")]
-        rpc_url: String,
+        #[arg(long, short = 'u', value_name = "URL")]
+        url: String,
     },
     /// Print the pinned versions, one `KEY=VALUE` per line.
     Toolchain,
@@ -74,7 +74,7 @@ fn main() -> Result<()> {
         Command::BuildVerifiable { store_hashes } => {
             cmd::build_verifiable::run(&repo(), store_hashes)
         }
-        Command::Status { rpc_url } => cmd::status::run(&repo(), &rpc_url),
+        Command::Status { url } => cmd::status::run(&repo(), &url),
         Command::Toolchain => cmd::toolchain::run(&repo()),
         Command::Test {
             skip_build,

@@ -27,8 +27,8 @@ pub enum Target {
 #[derive(clap::Args)]
 pub struct DeployArgs {
     /// The cluster to deploy to.
-    #[arg(long, env = "RPC_URL", value_name = "URL")]
-    rpc_url: String,
+    #[arg(long, short = 'u', value_name = "URL")]
+    url: String,
     /// The deploy wallet.
     #[arg(long, value_name = "PATH")]
     keypair: PathBuf,
@@ -75,10 +75,10 @@ fn deploy(repo: &Path, args: &DeployArgs, names: &[&str]) -> Result<()> {
                 .arg("--program-id")
                 .arg(&program_keypair)
                 .arg("--url")
-                .arg(&args.rpc_url)
+                .arg(&args.url)
                 .arg("--keypair")
                 .arg(&args.keypair),
-            &format!("deploying {} to {}", entry.name, args.rpc_url),
+            &format!("deploying {} to {}", entry.name, args.url),
         )?;
         println!("{} {} {hash}", entry.name, entry.id);
     }

@@ -21,14 +21,14 @@ const W: usize = 20;
 /// Prints a cluster's current deployment and configuration status.
 ///
 /// Arguments:
-/// * `rpc_url` - The cluster to ask
+/// * `url` - The cluster to ask
 ///
 /// Fails if:
 /// * The repository is not set up for the pinned toolchain
 /// * The cluster cannot be reached
-pub fn run(repo: &Path, rpc_url: &str) -> Result<()> {
+pub fn run(repo: &Path, url: &str) -> Result<()> {
     let manifest = manifest::load(repo)?;
-    let rpc = RpcClient::new(rpc_url.to_string());
+    let rpc = RpcClient::new(url.to_string());
 
     let mut programs = Vec::new();
     for entry in &manifest.programs {
