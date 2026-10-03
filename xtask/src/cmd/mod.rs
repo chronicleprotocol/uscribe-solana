@@ -2,4 +2,5 @@
 
 pub mod build;
 pub mod clean;
+pub mod idl;
 pub mod test;

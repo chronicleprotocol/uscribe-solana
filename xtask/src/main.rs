@@ -25,6 +25,8 @@ enum Command {
     Build,
     /// Remove what `build` wrote, keeping the rest of `target`.
     Clean,
+    /// Build the IDL for each onchain program.
+    Idl,
     /// Run the whole test suite against a fresh built.
     Test {
         /// Reuse what is in `target/deploy` already.
@@ -48,6 +50,7 @@ fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Build => cmd::build::run(&repo()),
         Command::Clean => cmd::clean::run(&repo()),
+        Command::Idl => cmd::idl::run(&repo()),
         Command::Test {
             skip_build,
             forwarded,

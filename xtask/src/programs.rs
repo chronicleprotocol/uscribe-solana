@@ -95,6 +95,26 @@ impl Program {
         Ok(())
     }
 
+    /// Builds the program's IDL into [`idl_dir`].
+    ///
+    /// The IDL is what lets non-Rust clients build instructions, and what lets
+    /// an explorer decode a transaction rather than show raw bytes. Building it
+    /// also type checks the `idl-build` feature.
+    ///
+    /// Fails if:
+    /// * Anchor cannot build an IDL for the program
+    pub fn build_idl(&self, repo: &Path) -> Result<()> {
+        let out = idl_dir(repo);
+        std::fs::create_dir_all(&out)?;
+        process::run(
+            Command::new("anchor")
+                .current_dir(repo)
+                .args(["idl", "build", "-p", &self.lib, "-o"])
+                .arg(out.join(format!("{}.json", self.lib))),
+            &format!("building IDL of {}", self.lib),
+        )
+    }
+
     /// The artifact `build` writes.
     pub fn artifact(&self, repo: &Path) -> PathBuf {
         artifacts_dir(repo).join(format!("{}.so", self.lib))
@@ -104,6 +124,11 @@ impl Program {
 /// Where `build` writes the artifacts it makes.
 fn artifacts_dir(repo: &Path) -> PathBuf {
     repo.join("target/deploy")
+}
+
+/// Where `idl` writes the IDLs it makes.
+fn idl_dir(repo: &Path) -> PathBuf {
+    repo.join("target/idl")
 }
 
 /// The ELF `e_flags` value that marks SBPF v3.
