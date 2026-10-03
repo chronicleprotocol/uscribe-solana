@@ -58,7 +58,7 @@ fn deploy(repo: &Path, args: &DeployArgs, names: &[&str]) -> Result<()> {
         .toolchain
         .check_machine_setup(&[Tool::Rust, Tool::Agave, Tool::SolanaVerify])?;
 
-    // Every keypair is checked before the first upload, so a target cannot go
+    // Every keypair is checked before the first deploy, so a target cannot go
     // up by halves.
     let mut planned = Vec::new();
     for entry in select(&manifest, names)? {
