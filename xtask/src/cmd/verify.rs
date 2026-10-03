@@ -15,7 +15,7 @@ pub fn run(repo: &Path, store_hashes: Option<PathBuf>) -> Result<()> {
     let manifest = manifest::load(repo)?;
     manifest
         .toolchain
-        .check_machine_setup(&[Tool::Rust, Tool::Agave, Tool::SolanaVerify])?;
+        .check_machine_setup(&[Tool::Rust, Tool::SolanaVerify])?;
 
     let mut lines = Vec::new();
     for entry in &manifest.programs {

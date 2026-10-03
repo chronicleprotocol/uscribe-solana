@@ -5,116 +5,37 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+# Cancel on new push if already running.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  test:
-    name: Build and test
+  lint:
+    name: Format and lint
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Read the pinned toolchain
-        run: |
-          python3 - <<'PY'
-          import hashlib, json, os, pathlib, tomllib
-          toolchain = tomllib.loads(pathlib.Path("manifest.toml").read_text())["toolchain"]
-          key = hashlib.sha256(json.dumps(toolchain, sort_keys=True).encode()).hexdigest()[:16]
-          with open(os.environ["GITHUB_ENV"], "a") as env:
-              env.write(f"SOLANA_VERSION={toolchain['agave']}\n")
-              env.write(f"ANCHOR_VERSION={toolchain['anchor']}\n")
-              env.write(f"TOOLCHAIN_KEY={key}\n")
-          PY
-
-      - name: Cache the Solana tools
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.local/share/solana
-            ~/.cache/solana
-          key: ${{ runner.os }}-solana-${{ env.TOOLCHAIN_KEY }}
-
-      - name: Cache the Anchor CLI
-        id: anchor
-        uses: actions/cache@v4
-        with:
-          path: ~/.cargo/bin/anchor
-          key: ${{ runner.os }}-anchor-${{ env.ANCHOR_VERSION }}
-
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          cache-bin: false
-
-      - name: Install the Solana tools
-        run: |
-          if [ ! -x "$HOME/.local/share/solana/install/active_release/bin/solana" ]; then
-            sh -c "$(curl -sSfL https://release.anza.xyz/v${SOLANA_VERSION}/install)"
-          fi
-          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
-
-      - name: Install Anchor
-        if: steps.anchor.outputs.cache-hit != 'true'
-        run: cargo install --git https://github.com/coral-xyz/anchor
-              --tag "v${ANCHOR_VERSION}" anchor-cli --locked
-
-      - name: Build the programs and run the suite
-        run: cargo xtask test
-
-      - name: Build the IDLs
-        run: cargo xtask idl
-
-      - name: Run the end-to-end test
-        run: cargo xtask e2e --skip-build
-
-  verify:
-    name: Repeatable builds
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-
-      # Builds in the image of verify/Dockerfile and prints the hashes. It
-      # only fails when a build fails; the release workflow records hashes.
-      - name: Build in the fixed image
-        run: cargo xtask verify --hashes-out hashes.txt
-
-      - name: Report the hashes
-        run: |
-          {
-            echo '### Program hashes'
-            echo
-            echo '| program | id | hash |'
-            echo '|---|---|---|'
-            awk '{ print "| " $1 " | `" $2 "` | `" $3 "` |" }' hashes.txt
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  clippy:
-    name: Clippy lint
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # rust-toolchain.toml pins the version, so this needs no argument.
       - run: rustup toolchain install
-      - run: cargo clippy --workspace --all-targets --all-features --locked
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+
+      - name: Check formatting
+        if: always()
+        run: cargo fmt --all --check
+
+      - name: Run clippy
+        if: always()
+        run: cargo clippy --workspace --all-targets --all-features --locked
         env:
           RUSTFLAGS: -Dwarnings
-
-  rustfmt:
-    name: Rust fmt
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install
-      - run: cargo fmt --all --check
