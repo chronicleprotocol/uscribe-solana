@@ -4,8 +4,8 @@ use std::path::Path;
 
 use anyhow::Result;
 
+use crate::manifest::{self, Tool};
 use crate::programs::{self, Program};
-use crate::toolchain::{self, Tool};
 
 /// Builds every program, then reports what it made.
 ///
@@ -13,13 +13,14 @@ use crate::toolchain::{self, Tool};
 /// * The repository or this machine is not set up for the pinned toolchain
 /// * A program fails to build
 pub fn run(repo: &Path) -> Result<()> {
-    let toolchain = toolchain::load(repo)?;
-    toolchain.check_repo_setup(repo)?;
-    toolchain.check_machine_setup(&[Tool::Rust, Tool::Agave, Tool::Sbf])?;
+    let manifest = manifest::load(repo)?;
+    manifest
+        .toolchain
+        .check_machine_setup(&[Tool::Rust, Tool::Agave, Tool::Sbf])?;
 
     let mut built = Vec::new();
     for program in programs::all(repo)? {
-        program.build(repo, &toolchain)?;
+        program.build(repo, &manifest.toolchain)?;
         let size = std::fs::metadata(program.artifact(repo))?.len();
         built.push((program, size));
     }

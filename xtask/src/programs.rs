@@ -7,8 +7,8 @@ use std::process::Command;
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 
+use crate::manifest::Toolchain;
 use crate::process;
-use crate::toolchain::Toolchain;
 
 /// A program this repository builds.
 pub struct Program {

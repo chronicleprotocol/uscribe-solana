@@ -8,9 +8,9 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 
 mod cmd;
+mod manifest;
 mod process;
 mod programs;
-mod toolchain;
 
 #[derive(Parser)]
 #[command(author, version, about)]

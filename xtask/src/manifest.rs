@@ -1,7 +1,8 @@
-//! The toolchain pinned in `verify/manifest.toml`.
+//! `verify/manifest.toml`, which pins the toolchain and names what we ship.
 //!
-//! Four files declare versions, and a repeatable build needs them to agree.
-//! [`Toolchain::check_repo_setup`] is what holds them together.
+//! Several files repeat these versions and ids, and a repeatable build needs
+//! every one of them to agree. [`Manifest::check_repo_setup`] is what holds
+//! them together.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -17,6 +18,26 @@ pub enum Tool {
     Anchor,
 }
 
+/// What `verify/manifest.toml` holds.
+#[derive(Debug)]
+pub struct Manifest {
+    pub toolchain: Toolchain,
+    pub programs: Vec<Entry>,
+}
+
+/// A program this repository ships.
+#[derive(Debug)]
+pub struct Entry {
+    /// Its short name, as the manifest writes it.
+    pub name: String,
+    /// The directory holding its manifest, relative to the repository root.
+    pub dir: PathBuf,
+    /// The `.so` a build writes.
+    pub artifact: String,
+    /// The address it is deployed at.
+    pub id: String,
+}
+
 /// The versions every build is pinned to.
 #[derive(Debug)]
 pub struct Toolchain {
@@ -29,12 +50,14 @@ pub struct Toolchain {
     pub image: String,
 }
 
-/// The toolchain pinned in `verify/manifest.toml`.
+/// Everything `verify/manifest.toml` holds, once the repository agrees with
+/// it.
 ///
 /// Fails if:
 /// * The manifest is missing or unreadable
-/// * It has no `[toolchain]`, or a field of it is missing
-pub fn load(repo: &Path) -> Result<Toolchain> {
+/// * A `[toolchain]` or `[[program]]` field is missing
+/// * Any file in the repository repeats a version or an id differently
+pub fn load(repo: &Path) -> Result<Manifest> {
     let path = repo.join("verify/manifest.toml");
     let raw =
         std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
@@ -42,7 +65,7 @@ pub fn load(repo: &Path) -> Result<Toolchain> {
     let table = doc
         .get("toolchain")
         .context("no [toolchain] in verify/manifest.toml")?;
-    Ok(Toolchain {
+    let toolchain = Toolchain {
         rust: toolchain_field(table, "rust")?,
         agave: toolchain_field(table, "agave")?,
         build_sbf: toolchain_field(table, "build_sbf")?,
@@ -50,23 +73,71 @@ pub fn load(repo: &Path) -> Result<Toolchain> {
         anchor: toolchain_field(table, "anchor")?,
         sbpf_arch: toolchain_field(table, "sbpf_arch")?,
         image: toolchain_field(table, "image")?,
-    })
+    };
+
+    let entries = doc
+        .get("program")
+        .and_then(toml::Value::as_array)
+        .context("no [[program]] in verify/manifest.toml")?;
+    let programs = entries
+        .iter()
+        .map(|entry| {
+            Ok(Entry {
+                name: entry_field(entry, "name")?,
+                dir: PathBuf::from(entry_field(entry, "crate")?),
+                artifact: entry_field(entry, "artifact")?,
+                id: entry_field(entry, "id")?,
+            })
+        })
+        .collect::<Result<_>>()?;
+
+    let manifest = Manifest {
+        toolchain,
+        programs,
+    };
+    manifest.check_repo_setup(repo)?;
+    Ok(manifest)
 }
 
-impl Toolchain {
-    /// Fails unless every file in the repository that pins a version pins
-    /// the same one.
+impl Manifest {
+    /// Fails unless every file in the repository agree on same version and id.
     ///
     /// Fails if:
     /// * `rust-toolchain.toml` pins another Rust
     /// * `Anchor.toml` pins another Anchor or Agave
     /// * `verify/Dockerfile` does not pin Rust and Agave exactly
-    pub fn check_repo_setup(&self, repo: &Path) -> Result<()> {
-        self.check_rust_toolchain(repo)?;
-        self.check_anchor_toml(repo)?;
-        self.check_dockerfile(repo)
+    /// * A program declares an id the manifest does not give it
+    fn check_repo_setup(&self, repo: &Path) -> Result<()> {
+        self.toolchain.check_rust_toolchain(repo)?;
+        self.toolchain.check_anchor_toml(repo)?;
+        self.toolchain.check_dockerfile(repo)?;
+        self.check_declared_ids(repo)
     }
 
+    /// Fails unless each program declares the manifest's id.
+    ///
+    /// The manifest is what `verify` and `deploy` read, so a program that
+    /// declares something else would be verified under a different address.
+    fn check_declared_ids(&self, repo: &Path) -> Result<()> {
+        for entry in &self.programs {
+            let source = repo.join(&entry.dir).join("src/lib.rs");
+            let text = std::fs::read_to_string(&source)
+                .with_context(|| format!("reading {}", source.display()))?;
+            let declared = declared_id(&text)
+                .with_context(|| format!("no declare_id! in {}", source.display()))?;
+            if declared != entry.id {
+                bail!(
+                    "{} declares {declared}, verify/manifest.toml gives it {}",
+                    entry.name,
+                    entry.id
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Toolchain {
     /// Where `cargo build-sbf` keeps its intermediates.
     ///
     /// The pinned versions are in the path, so artifacts of one toolchain are
@@ -178,6 +249,22 @@ impl Toolchain {
     }
 }
 
+/// The address a `declare_id!` names.
+fn declared_id(source: &str) -> Option<&str> {
+    let (_, rest) = source.split_once("declare_id!(\"")?;
+    let (id, _) = rest.split_once('"')?;
+    Some(id)
+}
+
+/// A string field of a `[[program]]` entry.
+fn entry_field(entry: &toml::Value, key: &str) -> Result<String> {
+    entry
+        .get(key)
+        .and_then(toml::Value::as_str)
+        .map(str::to_owned)
+        .with_context(|| format!("no `{key}` on a [[program]] in verify/manifest.toml"))
+}
+
 /// A string field of the `[toolchain]` table.
 fn toolchain_field(table: &toml::Value, key: &str) -> Result<String> {
     table
@@ -237,6 +324,12 @@ mod tests {
     #[test]
     fn repo_setup_agrees() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        load(repo).unwrap().check_repo_setup(repo).unwrap();
+        load(repo).unwrap();
+    }
+
+    #[test]
+    fn declared_id_reads_the_macro() {
+        assert_eq!(declared_id("declare_id!(\"abc\");"), Some("abc"));
+        assert_eq!(declared_id("nothing here"), None);
     }
 }
