@@ -77,15 +77,14 @@ jobs:
         if: steps.solana-verify.outputs.cache-hit != 'true'
         run: cargo install solana-verify --version "${SOLANA_VERIFY}" --locked
 
-      - name: Build each program repeatably
-        run: cargo xtask verify --store-hashes target/deploy/HASHES.txt
-
       - name: Build IDLs
         run: cargo xtask idl
 
+      - name: Build each program repeatably
+        run: cargo xtask verify --store-hashes HASHES.txt
+
       - name: Checksum artifacts
-        working-directory: target/deploy
-        run: sha256sum *.so > SHA256SUMS
+        run: (cd target/deploy && sha256sum *.so) > SHA256SUMS
 
       - name: Write release notes
         run: |
@@ -94,7 +93,7 @@ jobs:
             echo
             echo '| program | id | hash |'
             echo '|---|---|---|'
-            awk 'NF { print "| " $1 " | `" $2 "` | `" $3 "` |" }' target/deploy/HASHES.txt
+            awk 'NF { print "| " $1 " | `" $2 "` | `" $3 "` |" }' HASHES.txt
             echo
             echo "Built from \`${GITHUB_SHA}\` with solana-verify ${SOLANA_VERIFY}, which"
             echo "compiles in a container pinned by digest. Run \`cargo xtask verify\` at"
@@ -112,6 +111,6 @@ jobs:
           fi
           gh release upload "$GITHUB_REF_NAME" --clobber \
             target/deploy/*.so \
-            target/deploy/HASHES.txt \
-            target/deploy/SHA256SUMS \
+            HASHES.txt \
+            SHA256SUMS \
             target/idl/*.json
