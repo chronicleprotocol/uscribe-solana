@@ -86,7 +86,7 @@ fn rotate(env: &mut Env, router: Pubkey, consumer: Pubkey) -> TxResult {
 /// A chain serving [`sv::VAL`] from the consumer [`sv::wired`] made.
 fn env() -> (Env, Pubkey) {
     let mut env = sv::wired();
-    sv::join(&mut env);
+    sv::init_router(&mut env);
     sv::send_poke(&mut env, sv::VAL, sv::AGE).unwrap();
     let router = sv::router_pda(&env);
     (env, router)

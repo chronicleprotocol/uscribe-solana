@@ -1,8 +1,8 @@
 //! The chain a test runs against.
 //!
-//! [`Env`] holds the installed programs and the actors, and sends. What to
-//! send comes from [`crate::ix`], and a multi-step arrangement is the test
-//! file's own fixture.
+//! [`Env`] holds the installed programs, the actors, and chain configuration.
+//! It allows to send instructions, load accounts, and install additional
+//! programs.
 
 use anchor_lang::prelude::{Clock, Pubkey};
 use anchor_lang::AnchorDeserialize;
@@ -177,7 +177,7 @@ impl Env {
         res
     }
 
-    /// Installs a test-only program at `program_id`, under `authority`.
+    /// Installs a program at `program_id`, under `authority`.
     pub fn install(&mut self, program_id: Pubkey, name: &str, authority: Pubkey) {
         install_upgradeable(&mut self.svm, program_id, &so_bytes(name), authority);
     }
@@ -188,12 +188,18 @@ impl Env {
     }
 
     /// Returns the Anchor account at `key`, read past its discriminator.
+    ///
+    /// This reads Borsh, so it takes an `#[account]` type. A `zero_copy` one
+    /// carries no Borsh and needs [`Env::load`].
     pub fn fetch<T: AnchorDeserialize>(&self, key: &Pubkey) -> T {
         T::deserialize(&mut &self.account_data(key)[8..]).unwrap()
     }
 
     /// Returns the `zero_copy` Anchor account at `key`, read past its
     /// discriminator.
+    ///
+    /// `VerifierConfig` is the only one of these, its validator array being
+    /// too large to read off the stack. Everything else takes [`Env::fetch`].
     pub fn load<T: bytemuck::AnyBitPattern>(&self, key: &Pubkey) -> T {
         *bytemuck::from_bytes(&self.account_data(key)[8..])
     }

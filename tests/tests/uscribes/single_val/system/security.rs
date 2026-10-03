@@ -63,10 +63,10 @@ fn set_bar(env: &mut Env, bar: u8) {
         .unwrap();
 }
 
-/// A chain serving the oracle, with its router joined.
+/// A chain serving the oracle, with the router on its consumer.
 fn env() -> Env {
     let mut env = sv::wired();
-    sv::join(&mut env);
+    sv::init_router(&mut env);
     env
 }
 
@@ -75,7 +75,7 @@ fn env() -> Env {
 #[test]
 fn rogue_verifier_cannot_poke_consumer() {
     let mut env = sv::wired();
-    sv::join(&mut env);
+    sv::init_router(&mut env);
     env.install(rogue_verifier::ID, "rogue_verifier", env.payer.pubkey());
 
     let args = PokeArgs {
@@ -164,7 +164,7 @@ fn consumer_bar_update_does_not_invalidate_poke_scratches() {
     accumulate(&mut env, &relay, &args, &sv::LIFTED[..1]).unwrap();
     assert_err(finalize(&mut env, &relay, args.clone()), "BarNotReached");
 
-    set_bar(&mut env, BAR - 1);
+    set_bar(&mut env, setup::BAR - 1);
 
     // The same scratch, untouched, now carries the poke through.
     assert_eq!(scratch(&env, &relay).signer_count(), 1, "no new signature");

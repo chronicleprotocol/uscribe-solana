@@ -51,19 +51,6 @@ pub mod verifier {
 
     use crate::env::program_data_address;
 
-    /// The shared shape of every instruction only the owner can call.
-    fn owner_gated(authority: Pubkey, data: Vec<u8>) -> Instruction {
-        Instruction {
-            program_id: program::ID,
-            accounts: program::accounts::OwnerOnly {
-                config: VerifierConfig::find_pda().0,
-                authority,
-            }
-            .to_account_metas(None),
-            data,
-        }
-    }
-
     pub fn init(owner: Pubkey, bar: u8, payer: Pubkey) -> Instruction {
         Instruction {
             program_id: program::ID,
@@ -99,6 +86,18 @@ pub mod verifier {
 
     pub fn drop(authority: Pubkey, ids: Vec<u8>) -> Instruction {
         owner_gated(authority, program::instruction::Drop { ids }.data())
+    }
+
+    fn owner_gated(authority: Pubkey, data: Vec<u8>) -> Instruction {
+        Instruction {
+            program_id: program::ID,
+            accounts: program::accounts::OwnerOnly {
+                config: VerifierConfig::find_pda().0,
+                authority,
+            }
+            .to_account_metas(None),
+            data,
+        }
     }
 
     //--------------------------------------------------------------------------
@@ -269,7 +268,6 @@ pub mod single_val {
             read_only(consumer, program::instruction::Read {}.data())
         }
 
-        /// The shared shape of every instruction that only reads.
         fn read_only(consumer: Pubkey, data: Vec<u8>) -> Instruction {
             Instruction {
                 program_id: program::ID,

@@ -338,7 +338,7 @@ fn second_consumer(env: &mut Env) -> Pubkey {
 #[test]
 fn set_consumer() {
     let mut env = setup::single_val::wired();
-    setup::single_val::join(&mut env);
+    setup::single_val::init_router(&mut env);
     let next = second_consumer(&mut env);
 
     let authority = env.router_owner.insecure_clone();
@@ -350,7 +350,7 @@ fn set_consumer() {
 #[test]
 fn set_consumer_is_owner_gated() {
     let mut env = setup::single_val::wired();
-    setup::single_val::join(&mut env);
+    setup::single_val::init_router(&mut env);
 
     let outsider = env.outsider.insecure_clone();
     let target = setup::single_val::consumer_pda(&env);
@@ -360,7 +360,7 @@ fn set_consumer_is_owner_gated() {
 #[test]
 fn set_consumer_emits_consumer_updated() {
     let mut env = setup::single_val::wired();
-    setup::single_val::join(&mut env);
+    setup::single_val::init_router(&mut env);
     let next = second_consumer(&mut env);
 
     let authority = env.router_owner.insecure_clone();
@@ -376,7 +376,7 @@ fn set_consumer_emits_consumer_updated() {
 #[test]
 fn set_consumer_emits_nothing_if_consumer_is_unchanged() {
     let mut env = setup::single_val::wired();
-    setup::single_val::join(&mut env);
+    setup::single_val::init_router(&mut env);
 
     let authority = env.router_owner.insecure_clone();
     let target = setup::single_val::consumer_pda(&env);

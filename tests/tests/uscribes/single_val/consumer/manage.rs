@@ -6,7 +6,7 @@ use solana_sdk::signature::Signer;
 use uscribe_single_val_consumer as consumer;
 use uscribe_single_val_consumer::MAX_LEN_NAME;
 use uscribe_single_val_router as router;
-use uscribe_tests::{ix, *};
+use uscribe_tests::{ix, setup, *};
 use uscribe_verifier::VerifierConfig;
 
 const NAME: &str = "ETH/USD";
@@ -17,7 +17,7 @@ fn env() -> Env {
     let mut env = Env::new();
     let payer = env.payer.pubkey();
 
-    let verifier_init = ix::verifier::init(env.verifier_owner.pubkey(), BAR, payer);
+    let verifier_init = ix::verifier::init(env.verifier_owner.pubkey(), setup::BAR, payer);
     env.send(verifier_init, &[]).unwrap();
 
     let consumer_init = ix::single_val::consumer::init_factory(payer);

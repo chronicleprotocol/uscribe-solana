@@ -72,10 +72,10 @@ fn scratch(env: &Env, relay: &Keypair, wat: [u8; 32]) -> PokeScratch {
     env.fetch(&PokeScratch::find_pda(&relay.pubkey(), &wat).0)
 }
 
-/// A chain with the oracle wired and its router joined.
+/// A chain with the oracle wired and the router on its consumer.
 fn env() -> Env {
     let mut env = sv::wired();
-    sv::join(&mut env);
+    sv::init_router(&mut env);
     env
 }
 

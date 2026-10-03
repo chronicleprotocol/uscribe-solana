@@ -10,7 +10,10 @@ pub mod single_val;
 
 use solana_sdk::signature::Signer;
 
-use crate::{ix, validator, Env, BAR};
+use crate::{ix, validator, Env};
+
+/// The signature threshold [`verifier`] starts a chain with.
+pub const BAR: u8 = 2;
 
 /// A chain with the verifier running and `lifted` in its registry.
 ///

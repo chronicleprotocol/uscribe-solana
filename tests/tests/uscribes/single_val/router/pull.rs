@@ -21,7 +21,7 @@ const SPARE: u64 = setup::single_val::NONCE + 1;
 /// That second router is the one `pull` exists for.
 fn env() -> (Env, Pubkey) {
     let mut env = setup::single_val::wired();
-    setup::single_val::join(&mut env);
+    setup::single_val::init_router(&mut env);
 
     let payer = env.payer.pubkey();
     env.send(

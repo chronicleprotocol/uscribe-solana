@@ -59,9 +59,6 @@ pub use validator::{colliding_validator, validator, Validator};
 /// What a sent transaction gives back, its metadata either way.
 pub type TxResult = Result<TransactionMetadata, FailedTransactionMetadata>;
 
-/// The default signature threshold every test starts the verifier with.
-pub const BAR: u8 = 2;
-
 //------------------------------------------------------------------------------
 // Assertions
 

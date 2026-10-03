@@ -3,13 +3,13 @@
 use solana_sdk::signature::Signer;
 use uscribe_single_val_consumer as consumer;
 use uscribe_single_val_router as router;
-use uscribe_tests::{ix, *};
+use uscribe_tests::{ix, setup, *};
 use uscribe_verifier::VerifierConfig;
 
 /// A chain with the verifier running, which the factory binds to.
 fn env() -> Env {
     let mut env = Env::new();
-    let init = ix::verifier::init(env.verifier_owner.pubkey(), BAR, env.payer.pubkey());
+    let init = ix::verifier::init(env.verifier_owner.pubkey(), setup::BAR, env.payer.pubkey());
     env.send(init, &[]).unwrap();
     env
 }

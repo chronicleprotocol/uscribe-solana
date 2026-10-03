@@ -10,7 +10,7 @@ use uscribe_tests::{ix, setup, *};
 #[test]
 fn read() {
     let mut env = setup::single_val::wired();
-    setup::single_val::join(&mut env);
+    setup::single_val::init_router(&mut env);
     setup::single_val::send_poke(&mut env, setup::single_val::VAL, setup::single_val::AGE).unwrap();
 
     let ix = ix::single_val::router::read(setup::single_val::router_pda(&env));
@@ -26,7 +26,7 @@ fn read() {
 #[test]
 fn read_fails_if_no_value() {
     let mut env = setup::single_val::wired();
-    setup::single_val::join(&mut env);
+    setup::single_val::init_router(&mut env);
 
     let ix = ix::single_val::router::read(setup::single_val::router_pda(&env));
     assert_err(env.send(ix, &[]), "NoValue");

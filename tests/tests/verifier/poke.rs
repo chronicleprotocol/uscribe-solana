@@ -14,7 +14,7 @@ use uscribe_verifier as verifier;
 use uscribe_verifier::crypto::{chronicle_signed_message, Signature, SCHEME_ECDSA};
 use uscribe_verifier::PokeScratch;
 
-/// The validators the fixture lifts. `BAR` of them must sign.
+/// The validators the fixture lifts. [`setup::BAR`] of them must sign.
 const LIFTED: [u8; 3] = [0x01, 0x02, 0x03];
 
 /// A validator the fixture leaves out of the registry.
@@ -272,7 +272,7 @@ fn poke_accumulate_emits_poke_accumulated() {
 
 #[test]
 fn poke_verify() {
-    let mut env = opened(BAR as usize);
+    let mut env = opened(setup::BAR as usize);
     let meta = send_verify(&mut env).unwrap();
 
     assert_eq!(meta.return_data.data, digest(), "the verified digest");
@@ -280,14 +280,14 @@ fn poke_verify() {
 
 #[test]
 fn poke_verify_fails_if_bar_is_not_reached() {
-    let mut env = opened(BAR as usize - 1);
+    let mut env = opened(setup::BAR as usize - 1);
 
     assert_err(send_verify(&mut env), "BarNotReached");
 }
 
 #[test]
 fn poke_verify_fails_if_scratch_is_stale() {
-    let mut env = opened(BAR as usize);
+    let mut env = opened(setup::BAR as usize);
     move_registry(&mut env);
 
     assert_err(send_verify(&mut env), "StaleScratch");
@@ -295,7 +295,7 @@ fn poke_verify_fails_if_scratch_is_stale() {
 
 #[test]
 fn poke_verify_needs_no_signer() {
-    let mut env = opened(BAR as usize);
+    let mut env = opened(setup::BAR as usize);
 
     let ix = ix::verifier::poke_verify(env.payer.pubkey(), WAT);
     assert!(ix.accounts.iter().all(|meta| !meta.is_signer));
@@ -307,14 +307,14 @@ fn poke_verify_needs_no_signer() {
 
 #[test]
 fn poke_finalize_fails_if_bar_is_not_reached() {
-    let mut env = opened(BAR as usize - 1);
+    let mut env = opened(setup::BAR as usize - 1);
 
     assert_err(send_finalize(&mut env, args()), "BarNotReached");
 }
 
 #[test]
 fn poke_finalize_fails_if_scratch_is_stale() {
-    let mut env = opened(BAR as usize);
+    let mut env = opened(setup::BAR as usize);
     move_registry(&mut env);
 
     assert_err(send_finalize(&mut env, args()), "StaleScratch");
@@ -322,7 +322,7 @@ fn poke_finalize_fails_if_scratch_is_stale() {
 
 #[test]
 fn poke_finalize_fails_if_wat_is_not_scratch_wat() {
-    let mut env = opened(BAR as usize);
+    let mut env = opened(setup::BAR as usize);
 
     let other = PokeArgs {
         wat: [0xcd; 32],
@@ -347,7 +347,7 @@ fn poke_finalize_fails_if_wat_is_not_scratch_wat() {
 
 #[test]
 fn poke_finalize_fails_if_payload_does_not_match_digest() {
-    let mut env = opened(BAR as usize);
+    let mut env = opened(setup::BAR as usize);
 
     let other = PokeArgs {
         payload: b"other payload".to_vec(),
@@ -358,7 +358,7 @@ fn poke_finalize_fails_if_payload_does_not_match_digest() {
 
 #[test]
 fn poke_finalize_fails_if_poke_signer_is_wrong() {
-    let mut env = opened(BAR as usize);
+    let mut env = opened(setup::BAR as usize);
 
     let (signer, _bump) = args().find_signer(&verifier::ID);
     let mut ix = ix::verifier::poke_finalize(
@@ -374,7 +374,7 @@ fn poke_finalize_fails_if_poke_signer_is_wrong() {
 
 #[test]
 fn poke_finalize_is_payer_gated() {
-    let mut env = opened(BAR as usize);
+    let mut env = opened(setup::BAR as usize);
     let outsider = env.outsider.insecure_clone();
 
     let mut ix = ix::verifier::poke_finalize(

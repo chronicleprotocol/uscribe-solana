@@ -3,14 +3,14 @@
 
 use anchor_lang::prelude::Pubkey;
 use solana_sdk::signature::{Keypair, Signer};
-use uscribe_tests::{ix, *};
+use uscribe_tests::{ix, setup, *};
 use uscribe_verifier as verifier;
 use uscribe_verifier::VerifierConfig;
 
 /// A chain with the verifier running under [`Env::verifier_owner`].
 fn env() -> Env {
     let mut env = Env::new();
-    let init = ix::verifier::init(env.verifier_owner.pubkey(), BAR, env.payer.pubkey());
+    let init = ix::verifier::init(env.verifier_owner.pubkey(), setup::BAR, env.payer.pubkey());
     env.send(init, &[]).unwrap();
     env
 }
@@ -94,16 +94,19 @@ fn send_set_bar(env: &mut Env, authority: &Keypair, bar: u8) -> TxResult {
 fn set_bar() {
     let mut env = env();
     let authority = env.verifier_owner.insecure_clone();
-    send_set_bar(&mut env, &authority, BAR + 1).unwrap();
+    send_set_bar(&mut env, &authority, setup::BAR + 1).unwrap();
 
-    assert_eq!(config(&env).bar, BAR + 1);
+    assert_eq!(config(&env).bar, setup::BAR + 1);
 }
 
 #[test]
 fn set_bar_is_owner_gated() {
     let mut env = env();
     let outsider = env.outsider.insecure_clone();
-    assert_err(send_set_bar(&mut env, &outsider, BAR + 1), "NotOwner");
+    assert_err(
+        send_set_bar(&mut env, &outsider, setup::BAR + 1),
+        "NotOwner",
+    );
 }
 
 #[test]
@@ -111,27 +114,27 @@ fn set_bar_fails_if_bar_is_zero() {
     let mut env = env();
     let authority = env.verifier_owner.insecure_clone();
     assert_err(send_set_bar(&mut env, &authority, 0), "InvalidBar");
-    assert_eq!(config(&env).bar, BAR);
+    assert_eq!(config(&env).bar, setup::BAR);
 }
 
 #[test]
 fn set_bar_emits_bar_updated() {
     let mut env = env();
     let authority = env.verifier_owner.insecure_clone();
-    let meta = send_set_bar(&mut env, &authority, BAR + 1).unwrap();
+    let meta = send_set_bar(&mut env, &authority, setup::BAR + 1).unwrap();
 
     let ev: verifier::BarUpdated = event_of(&meta);
-    assert_eq!((ev.old_bar, ev.new_bar), (BAR, BAR + 1));
+    assert_eq!((ev.old_bar, ev.new_bar), (setup::BAR, setup::BAR + 1));
 }
 
 #[test]
 fn set_bar_emits_nothing_if_bar_is_unchanged() {
     let mut env = env();
     let authority = env.verifier_owner.insecure_clone();
-    let meta = send_set_bar(&mut env, &authority, BAR).unwrap();
+    let meta = send_set_bar(&mut env, &authority, setup::BAR).unwrap();
 
     assert!(events_of::<verifier::BarUpdated>(&meta).is_empty());
-    assert_eq!(config(&env).bar, BAR);
+    assert_eq!(config(&env).bar, setup::BAR);
 }
 
 //------------------------------------------------------------------------------

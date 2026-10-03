@@ -21,7 +21,7 @@ pub const OTHER_NAME: &str = "BTC/USD";
 /// The creator's salt for the router and consumer [`wired`] makes.
 pub const NONCE: u64 = 7;
 
-/// The validators the pokes here sign with. `BAR` of them is enough.
+/// The validators the pokes here sign with. [`super::BAR`] of them is enough.
 pub const LIFTED: [u8; 2] = [0x01, 0x02];
 
 pub const PROOF_URI: &str = "ipfs://proof";
@@ -35,25 +35,31 @@ pub const AGE: u64 = AGE_INITIAL as u64;
 /// A chain with the verifier running, [`LIFTED`] in the registry, both
 /// factories started, and one router and consumer made.
 ///
-/// The router holds no consumer, so a test that wants the two joined calls
-/// `init_router` itself.
+/// The router holds no consumer, so a test that wants it on one calls
+/// [`init_router`] itself.
 pub fn wired() -> Env {
     let mut env = super::verifier(&LIFTED);
     let payer = env.payer.pubkey();
 
     env.send(ix::single_val::consumer::init_factory(payer), &[])
         .unwrap();
+    env.send(
+        ix::single_val::router::init_factory(env.router_owner.pubkey(), payer),
+        &[],
+    )
+    .unwrap();
 
-    let init = ix::single_val::router::init_factory(env.router_owner.pubkey(), payer);
-    env.send(init, &[]).unwrap();
     env.send(
         ix::single_val::router::create(payer, payer, NAME, NONCE),
         &[],
     )
     .unwrap();
+    env.send(
+        ix::single_val::consumer::create(payer, payer, router_pda(&env), NAME, NONCE),
+        &[],
+    )
+    .unwrap();
 
-    let create = ix::single_val::consumer::create(payer, payer, router_pda(&env), NAME, NONCE);
-    env.send(create, &[]).unwrap();
     env
 }
 
@@ -82,8 +88,11 @@ pub fn router(env: &Env) -> router::Router {
     env.fetch(&router_pda(env))
 }
 
-/// Joins the router to the consumer, which is the live arrangement.
-pub fn join(env: &mut Env) {
+/// Gives the router its consumer, which is the arrangement a live oracle has.
+///
+/// This is the creator's one free call. Moving a router that already holds a
+/// consumer is `set_consumer`, and only the owner may do it.
+pub fn init_router(env: &mut Env) {
     let payer = env.payer.pubkey();
     let ix = ix::single_val::router::init_router(
         router_pda(env),

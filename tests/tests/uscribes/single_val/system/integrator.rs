@@ -32,7 +32,7 @@ fn sdk_read(env: &Env, key: &Pubkey) -> Result<sdk::UScribeSingleValueData, sdk:
 /// A chain serving [`sv::VAL`] through the router.
 fn env() -> Env {
     let mut env = sv::wired();
-    sv::join(&mut env);
+    sv::init_router(&mut env);
     sv::send_poke(&mut env, sv::VAL, sv::AGE).unwrap();
     env
 }
@@ -85,7 +85,7 @@ fn router_and_consumer_agree_on_data() {
 #[test]
 fn integrators_cannot_read_router_never_poked() {
     let mut env = sv::wired();
-    sv::join(&mut env);
+    sv::init_router(&mut env);
     let router = sv::router_pda(&env);
 
     assert_eq!(sdk_read(&env, &router), Err(sdk::ReadError::NoValue));
