@@ -63,7 +63,7 @@ are [BUSL 1.1](LICENSE).
 ## Build
 
 The repository pins Rust, Agave, `cargo-build-sbf`, platform-tools, and Anchor in
-`verify/manifest.toml`. Install those exact versions or otherwise xtask fails.
+`manifest.toml`. Install those exact versions or otherwise xtask fails.
 
 ```bash
 cargo xtask build          # per-program cargo build-sbf → target/deploy/*.so (SBPF v3)

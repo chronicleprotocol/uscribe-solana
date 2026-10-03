@@ -20,7 +20,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import hashlib, json, os, pathlib, tomllib
-          toolchain = tomllib.loads(pathlib.Path("verify/manifest.toml").read_text())["toolchain"]
+          toolchain = tomllib.loads(pathlib.Path("manifest.toml").read_text())["toolchain"]
           key = hashlib.sha256(json.dumps(toolchain, sort_keys=True).encode()).hexdigest()[:16]
           with open(os.environ["GITHUB_ENV"], "a") as env:
               env.write(f"SOLANA_VERSION={toolchain['agave']}\n")

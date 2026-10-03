@@ -228,7 +228,6 @@ upgrade. Anyone with Docker can repeat the build and get the same numbers.
 
 The repository records no hash of its own programs. The release does.
 
-See [verify/README.md](../verify/README.md).
 
 ## Local rehearsal
 

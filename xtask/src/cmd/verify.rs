@@ -17,7 +17,6 @@ use crate::programs;
 /// else's. `solana-verify` builds in an image pinned by digest, which makes
 /// the bytes the same everywhere and the hash worth publishing.
 ///
-///
 /// Fails if:
 /// * The repository or this machine is not set up for the pinned toolchain
 /// * A program fails to build

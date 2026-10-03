@@ -1,4 +1,4 @@
-//! `verify/manifest.toml`, which pins the toolchain and names what we ship.
+//! `manifest.toml`, which pins the toolchain and names what we ship.
 //!
 //! Several files repeat these versions and ids, and a repeatable build needs
 //! every one of them to agree. [`Manifest::check_repo_setup`] is what holds
@@ -19,7 +19,7 @@ pub enum Tool {
     SolanaVerify,
 }
 
-/// What `verify/manifest.toml` holds.
+/// What `manifest.toml` holds.
 #[derive(Debug)]
 pub struct Manifest {
     pub toolchain: Toolchain,
@@ -58,7 +58,7 @@ pub struct Toolchain {
     pub sbpf_arch: String,
 }
 
-/// Everything `verify/manifest.toml` holds, once the repository agrees with
+/// Everything `manifest.toml` holds, once the repository agrees with
 /// it.
 ///
 /// Fails if:
@@ -66,13 +66,13 @@ pub struct Toolchain {
 /// * A `[toolchain]` or `[[program]]` field is missing
 /// * Any file in the repository repeats a version or an id differently
 pub fn load(repo: &Path) -> Result<Manifest> {
-    let path = repo.join("verify/manifest.toml");
+    let path = repo.join("manifest.toml");
     let raw =
         std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
-    let doc: toml::Value = raw.parse().context("parsing verify/manifest.toml")?;
+    let doc: toml::Value = raw.parse().context("parsing manifest.toml")?;
     let table = doc
         .get("toolchain")
-        .context("no [toolchain] in verify/manifest.toml")?;
+        .context("no [toolchain] in manifest.toml")?;
     let toolchain = Toolchain {
         rust: toolchain_field(table, "rust")?,
         agave: toolchain_field(table, "agave")?,
@@ -86,7 +86,7 @@ pub fn load(repo: &Path) -> Result<Manifest> {
     let entries = doc
         .get("program")
         .and_then(toml::Value::as_array)
-        .context("no [[program]] in verify/manifest.toml")?;
+        .context("no [[program]] in manifest.toml")?;
     let programs = entries
         .iter()
         .map(|entry| {
@@ -136,7 +136,7 @@ impl Manifest {
             .context("no workspace.metadata.cli.solana in Cargo.toml")?;
         if declared != self.toolchain.agave {
             bail!(
-                "Cargo.toml names Solana {declared}, verify/manifest.toml pins {}",
+                "Cargo.toml names Solana {declared}, manifest.toml pins {}",
                 self.toolchain.agave
             );
         }
@@ -153,7 +153,7 @@ impl Manifest {
                 .with_context(|| format!("no declare_id! in {}", source.display()))?;
             if declared != entry.id {
                 bail!(
-                    "{} declares {declared}, verify/manifest.toml gives it {}",
+                    "{} declares {declared}, manifest.toml gives it {}",
                     entry.name,
                     entry.id
                 );
@@ -222,7 +222,7 @@ impl Toolchain {
             .context("no toolchain.channel in rust-toolchain.toml")?;
         if channel != self.rust {
             bail!(
-                "rust-toolchain.toml pins {channel}, verify/manifest.toml pins {}",
+                "rust-toolchain.toml pins {channel}, manifest.toml pins {}",
                 self.rust
             );
         }
@@ -266,7 +266,7 @@ fn entry_field(entry: &toml::Value, key: &str) -> Result<String> {
         .get(key)
         .and_then(toml::Value::as_str)
         .map(str::to_owned)
-        .with_context(|| format!("no `{key}` on a [[program]] in verify/manifest.toml"))
+        .with_context(|| format!("no `{key}` on a [[program]] in manifest.toml"))
 }
 
 /// A string field of the `[toolchain]` table.
@@ -275,7 +275,7 @@ fn toolchain_field(table: &toml::Value, key: &str) -> Result<String> {
         .get(key)
         .and_then(toml::Value::as_str)
         .map(str::to_owned)
-        .with_context(|| format!("no `toolchain.{key}` in verify/manifest.toml"))
+        .with_context(|| format!("no `toolchain.{key}` in manifest.toml"))
 }
 
 /// Runs `program` and gives back everything it printed.
