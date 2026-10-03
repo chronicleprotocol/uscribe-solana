@@ -54,11 +54,10 @@ Updating multiple `consumers` for the same `router` reduces risks during
 The SDK reads the `router` account directly. It makes no CPI, and it needs no
 account but the `router`.
 
-See [sdk/single_val/Integration.md](sdk/single_val/Integration.md) for docs on SDK usage.
+See [sdk/single_val/README.md](sdk/single_val/README.md) for docs on SDK usage.
 
 The SDK is [MIT](sdk/single_val/LICENSE), so a program that reads a Chronicle
-`uScribe` oracle carries no licence obligation from it. The programs in this repo
-are [BUSL 1.1](LICENSE).
+`uScribe` oracle carries no licence obligation from it.
 
 ## Build
 
