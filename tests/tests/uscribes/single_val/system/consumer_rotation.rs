@@ -16,12 +16,11 @@ use uscribe_tests::{ix, *};
 use uscribe_verifier::crypto::{chronicle_signed_message, SCHEME_ECDSA};
 
 /// A default wired chain setup with router linked to consumer and poked.
-fn env() -> (Env, Pubkey) {
+fn env() -> Env {
     let mut env = sv::wired();
     sv::init_router(&mut env);
     sv::send_poke(&mut env, sv::VAL, sv::AGE).unwrap();
-    let router = sv::router_pda(&env);
-    (env, router)
+    env
 }
 
 /// The accounts a consumer linked to `router` wants behind its own.
@@ -77,7 +76,7 @@ fn make_consumer(env: &mut Env, router: Pubkey, name: &str, nonce: u64) -> Pubke
     consumer::Consumer::find_pda(&payer, nonce).0
 }
 
-/// Moves `router` onto `consumer`, as the owner does.
+/// Links `router` to `consumer`.
 fn rotate(env: &mut Env, router: Pubkey, consumer: Pubkey) -> TxResult {
     let owner = env.router_owner.insecure_clone();
     let ix = ix::single_val::router::set_consumer(
@@ -93,7 +92,8 @@ fn rotate(env: &mut Env, router: Pubkey, consumer: Pubkey) -> TxResult {
 
 #[test]
 fn owner_can_rotate_consumer() {
-    let (mut env, router) = env();
+    let mut env = env();
+    let router = sv::router_pda(&env);
     let next = make_consumer(&mut env, router, sv::OTHER_NAME, sv::NEXT_FREE_NONCE);
     poke(
         &mut env,
@@ -115,7 +115,8 @@ fn owner_can_rotate_consumer() {
 
 #[test]
 fn owner_can_rotate_back() {
-    let (mut env, router) = env();
+    let mut env = env();
+    let router = sv::router_pda(&env);
     let first = sv::consumer_pda(&env);
     let next = make_consumer(&mut env, router, sv::OTHER_NAME, sv::NEXT_FREE_NONCE);
     poke(
@@ -139,7 +140,8 @@ fn owner_can_rotate_back() {
 
 #[test]
 fn new_consumer_can_be_poked_before_rotation() {
-    let (mut env, router) = env();
+    let mut env = env();
+    let router = sv::router_pda(&env);
     let next = make_consumer(&mut env, router, sv::OTHER_NAME, sv::NEXT_FREE_NONCE);
 
     poke(
@@ -163,7 +165,8 @@ fn new_consumer_can_be_poked_before_rotation() {
 
 #[test]
 fn old_consumer_can_be_poked_after_rotation() {
-    let (mut env, router) = env();
+    let mut env = env();
+    let router = sv::router_pda(&env);
     let first = sv::consumer_pda(&env);
     let next = make_consumer(&mut env, router, sv::OTHER_NAME, sv::NEXT_FREE_NONCE);
     poke(
@@ -189,7 +192,8 @@ fn old_consumer_can_be_poked_after_rotation() {
 
 #[test]
 fn readers_see_no_gap_during_rotation() {
-    let (mut env, router) = env();
+    let mut env = env();
+    let router = sv::router_pda(&env);
     let read = |env: &mut Env| env.send(ix::single_val::router::read(router), &[]);
     read(&mut env).unwrap();
 
@@ -219,7 +223,8 @@ fn readers_see_no_gap_during_rotation() {
 /// older message walks the router's `age` backwards.
 #[test]
 fn rotation_to_staler_consumer_possible() {
-    let (mut env, router) = env();
+    let mut env = env();
+    let router = sv::router_pda(&env);
     let first = sv::consumer_pda(&env);
     poke(&mut env, first, router, sv::NAME, sv::VAL, sv::AGE + 5).unwrap();
 
@@ -237,7 +242,8 @@ fn rotation_to_staler_consumer_possible() {
 /// reach it, and only a `pull` moves it on.
 #[test]
 fn rotation_to_consumer_not_using_router_possible() {
-    let (mut env, router) = env();
+    let mut env = env();
+    let router = sv::router_pda(&env);
     let payer = env.payer.pubkey();
 
     // A consumer that uses a router of its own.

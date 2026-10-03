@@ -171,7 +171,7 @@ fn relays_can_serve_many_oracles() {
 }
 
 #[test]
-fn relays_can_recover_after_registry_change() {
+fn relays_can_recover_after_verifier_config_update() {
     let mut env = env();
     let (relay, _) = relays(&env);
     let args = args_for(sv::NAME, sv::VAL, sv::AGE);
