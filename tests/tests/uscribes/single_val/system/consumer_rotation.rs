@@ -15,9 +15,6 @@ use uscribe_tests::setup::single_val as sv;
 use uscribe_tests::{ix, *};
 use uscribe_verifier::crypto::{chronicle_signed_message, SCHEME_ECDSA};
 
-/// The nonce of the consumer a rotation moves to.
-const NEXT: u64 = sv::NONCE + 1;
-
 /// A chain serving [`sv::VAL`] from the consumer [`sv::wired`] made.
 fn env() -> (Env, Pubkey) {
     let mut env = sv::wired();
@@ -97,7 +94,7 @@ fn rotate(env: &mut Env, router: Pubkey, consumer: Pubkey) -> TxResult {
 #[test]
 fn operators_can_rotate_consumer() {
     let (mut env, router) = env();
-    let next = make_consumer(&mut env, router, sv::OTHER_NAME, NEXT);
+    let next = make_consumer(&mut env, router, sv::OTHER_NAME, sv::NEXT_FREE_NONCE);
     poke(
         &mut env,
         next,
@@ -119,7 +116,7 @@ fn operators_can_rotate_consumer() {
 #[test]
 fn operators_can_poke_new_consumer_before_rotating() {
     let (mut env, router) = env();
-    let next = make_consumer(&mut env, router, sv::OTHER_NAME, NEXT);
+    let next = make_consumer(&mut env, router, sv::OTHER_NAME, sv::NEXT_FREE_NONCE);
 
     poke(
         &mut env,
@@ -144,7 +141,7 @@ fn operators_can_poke_new_consumer_before_rotating() {
 fn operators_can_rotate_back() {
     let (mut env, router) = env();
     let first = sv::consumer_pda(&env);
-    let next = make_consumer(&mut env, router, sv::OTHER_NAME, NEXT);
+    let next = make_consumer(&mut env, router, sv::OTHER_NAME, sv::NEXT_FREE_NONCE);
     poke(
         &mut env,
         next,
@@ -170,7 +167,7 @@ fn readers_see_no_gap_during_rotation() {
     let read = |env: &mut Env| env.send(ix::single_val::router::read(router), &[]);
     read(&mut env).unwrap();
 
-    let next = make_consumer(&mut env, router, sv::OTHER_NAME, NEXT);
+    let next = make_consumer(&mut env, router, sv::OTHER_NAME, sv::NEXT_FREE_NONCE);
     poke(
         &mut env,
         next,
@@ -190,7 +187,7 @@ fn readers_see_no_gap_during_rotation() {
 fn old_consumer_can_be_poked_after_rotation() {
     let (mut env, router) = env();
     let first = sv::consumer_pda(&env);
-    let next = make_consumer(&mut env, router, sv::OTHER_NAME, NEXT);
+    let next = make_consumer(&mut env, router, sv::OTHER_NAME, sv::NEXT_FREE_NONCE);
     poke(
         &mut env,
         next,
@@ -226,7 +223,7 @@ fn rotation_to_staler_consumer_possible() {
     let first = sv::consumer_pda(&env);
     poke(&mut env, first, router, sv::NAME, sv::VAL, sv::AGE + 5).unwrap();
 
-    let next = make_consumer(&mut env, router, sv::OTHER_NAME, NEXT);
+    let next = make_consumer(&mut env, router, sv::OTHER_NAME, sv::NEXT_FREE_NONCE);
     poke(&mut env, next, router, sv::OTHER_NAME, sv::VAL * 2, sv::AGE).unwrap();
     rotate(&mut env, router, next).unwrap();
 
@@ -245,12 +242,12 @@ fn rotation_to_consumer_not_using_router_possible() {
 
     // A consumer that uses a router of its own.
     env.send(
-        ix::single_val::router::create(payer, payer, sv::OTHER_NAME, NEXT),
+        ix::single_val::router::create(payer, payer, sv::OTHER_NAME, sv::NEXT_FREE_NONCE),
         &[],
     )
     .unwrap();
-    let elsewhere = router::Router::find_pda(&payer, NEXT).0;
-    let next = make_consumer(&mut env, elsewhere, sv::OTHER_NAME, NEXT);
+    let elsewhere = router::Router::find_pda(&payer, sv::NEXT_FREE_NONCE).0;
+    let next = make_consumer(&mut env, elsewhere, sv::OTHER_NAME, sv::NEXT_FREE_NONCE);
     poke(
         &mut env,
         next,

@@ -154,9 +154,9 @@ fn relays_can_serve_many_oracles() {
     let payer = env.payer.pubkey();
     let ours_pda = sv::consumer_pda(&env);
     let router = sv::router_pda(&env);
-    let create = ix::single_val::consumer::create(payer, payer, router, other, sv::NONCE + 1);
+    let create = ix::single_val::consumer::create(payer, payer, router, other, sv::NEXT_FREE_NONCE);
     env.send(create, &[]).unwrap();
-    let other_pda = consumer::Consumer::find_pda(&payer, sv::NONCE + 1).0;
+    let other_pda = consumer::Consumer::find_pda(&payer, sv::NEXT_FREE_NONCE).0;
 
     let ours = args_for(sv::NAME, sv::VAL, sv::AGE);
     let theirs = args_for(other, sv::VAL * 3, sv::AGE);

@@ -6,7 +6,7 @@
 use anchor_lang::AnchorDeserialize;
 use uscribe_single_val_router as router;
 use uscribe_tests::setup::single_val as sv;
-use uscribe_tests::{ix, setup, *};
+use uscribe_tests::{ix, *};
 
 /// A default wired chain setup with router linked to consumer.
 fn env() -> Env {

@@ -7,7 +7,7 @@ use uscribe_single_val_consumer as consumer;
 use uscribe_single_val_router as router;
 use uscribe_single_val_router::MAX_LEN_NAME;
 use uscribe_tests::setup::single_val as sv;
-use uscribe_tests::{ix, setup, *};
+use uscribe_tests::{ix, *};
 
 /// A default wired chain setup.
 fn env() -> Env {
@@ -86,9 +86,6 @@ fn set_owner_emits_nothing_if_owner_is_unchanged() {
 //------------------------------------------------------------------------------
 // create
 
-/// A nonce no fixture has taken.
-const FREE_NONCE: u64 = sv::NONCE + 1;
-
 fn send_create(env: &mut Env, name: &str, nonce: u64) -> TxResult {
     let payer = env.payer.pubkey();
     env.send(
@@ -100,16 +97,20 @@ fn send_create(env: &mut Env, name: &str, nonce: u64) -> TxResult {
 #[test]
 fn create() {
     let mut env = env();
-    send_create(&mut env, sv::OTHER_NAME, FREE_NONCE).unwrap();
+    send_create(&mut env, sv::OTHER_NAME, sv::NEXT_FREE_NONCE).unwrap();
 
     let creator = env.payer.pubkey();
-    let made: router::Router = env.fetch(&router::Router::find_pda(&creator, FREE_NONCE).0);
+    let made: router::Router =
+        env.fetch(&router::Router::find_pda(&creator, sv::NEXT_FREE_NONCE).0);
     assert_eq!(made.wat, sv::wat(sv::OTHER_NAME));
     assert_eq!(made.name, sv::OTHER_NAME);
     assert_eq!(made.decimals, router::Router::DECIMALS);
     assert_eq!(made.creator, creator);
-    assert_eq!(made.nonce, FREE_NONCE);
-    assert_eq!(made.bump, router::Router::find_pda(&creator, FREE_NONCE).1);
+    assert_eq!(made.nonce, sv::NEXT_FREE_NONCE);
+    assert_eq!(
+        made.bump,
+        router::Router::find_pda(&creator, sv::NEXT_FREE_NONCE).1
+    );
 
     // A fresh router holds nobody and nothing, so `pull` does nothing yet.
     assert_eq!(made.consumer, Pubkey::default());
@@ -122,20 +123,21 @@ fn create() {
 fn create_name_at_max_len() {
     let mut env = env();
     let name = "n".repeat(MAX_LEN_NAME);
-    send_create(&mut env, &name, FREE_NONCE).unwrap();
+    send_create(&mut env, &name, sv::NEXT_FREE_NONCE).unwrap();
 
-    let pda = router::Router::find_pda(&env.payer.pubkey(), FREE_NONCE).0;
+    let pda = router::Router::find_pda(&env.payer.pubkey(), sv::NEXT_FREE_NONCE).0;
     assert_eq!(env.fetch::<router::Router>(&pda).name, name);
 }
 
 #[test]
 fn create_many_for_one_name() {
     let mut env = env();
-    send_create(&mut env, sv::NAME, FREE_NONCE).unwrap();
+    send_create(&mut env, sv::NAME, sv::NEXT_FREE_NONCE).unwrap();
 
     let creator = env.payer.pubkey();
     let first: router::Router = env.fetch(&sv::router_pda(&env));
-    let second: router::Router = env.fetch(&router::Router::find_pda(&creator, FREE_NONCE).0);
+    let second: router::Router =
+        env.fetch(&router::Router::find_pda(&creator, sv::NEXT_FREE_NONCE).0);
     assert_eq!(first.wat, second.wat, "one oracle");
     assert_ne!(first.nonce, second.nonce, "two routers");
 }
@@ -145,7 +147,8 @@ fn create_fails_if_creator_does_not_sign() {
     let mut env = env();
     let creator = env.outsider.pubkey();
 
-    let mut ix = ix::single_val::router::create(creator, env.payer.pubkey(), sv::NAME, FREE_NONCE);
+    let mut ix =
+        ix::single_val::router::create(creator, env.payer.pubkey(), sv::NAME, sv::NEXT_FREE_NONCE);
     unsign(&mut ix, creator);
     assert_err(env.send(ix, &[]), "AccountNotSigner");
 }
@@ -154,7 +157,7 @@ fn create_fails_if_creator_does_not_sign() {
 fn create_fails_if_name_is_empty() {
     let mut env = env();
 
-    assert_err(send_create(&mut env, "", FREE_NONCE), "BadName");
+    assert_err(send_create(&mut env, "", sv::NEXT_FREE_NONCE), "BadName");
 }
 
 #[test]
@@ -162,7 +165,7 @@ fn create_fails_if_name_is_too_long() {
     let mut env = env();
     let name = "n".repeat(MAX_LEN_NAME + 1);
 
-    assert_err(send_create(&mut env, &name, FREE_NONCE), "BadName");
+    assert_err(send_create(&mut env, &name, sv::NEXT_FREE_NONCE), "BadName");
 }
 
 #[test]
@@ -175,15 +178,18 @@ fn create_fails_if_nonce_is_taken() {
 #[test]
 fn create_emits_created() {
     let mut env = env();
-    let meta = send_create(&mut env, sv::OTHER_NAME, FREE_NONCE).unwrap();
+    let meta = send_create(&mut env, sv::OTHER_NAME, sv::NEXT_FREE_NONCE).unwrap();
 
     let creator = env.payer.pubkey();
     let ev: router::Created = event_of(&meta);
     assert_eq!(ev.wat, sv::wat(sv::OTHER_NAME));
     assert_eq!(ev.name, sv::OTHER_NAME);
-    assert_eq!(ev.router, router::Router::find_pda(&creator, FREE_NONCE).0);
+    assert_eq!(
+        ev.router,
+        router::Router::find_pda(&creator, sv::NEXT_FREE_NONCE).0
+    );
     assert_eq!(ev.creator, creator);
-    assert_eq!(ev.nonce, FREE_NONCE);
+    assert_eq!(ev.nonce, sv::NEXT_FREE_NONCE);
 }
 
 //------------------------------------------------------------------------------
@@ -320,10 +326,10 @@ fn second_consumer(env: &mut Env) -> Pubkey {
         payer,
         sv::router_pda(env),
         sv::OTHER_NAME,
-        FREE_NONCE,
+        sv::NEXT_FREE_NONCE,
     );
     env.send(create, &[]).unwrap();
-    consumer::Consumer::find_pda(&payer, FREE_NONCE).0
+    consumer::Consumer::find_pda(&payer, sv::NEXT_FREE_NONCE).0
 }
 
 #[test]

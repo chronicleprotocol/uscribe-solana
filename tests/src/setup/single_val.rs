@@ -21,6 +21,9 @@ pub const OTHER_NAME: &str = "BTC/USD";
 /// The creator's salt for the router and consumer [`wired`] makes.
 pub const NONCE: u64 = 7;
 
+/// The next unused nonce.
+pub const NEXT_FREE_NONCE: u64 = NONCE + 1;
+
 /// The validators the pokes here sign with. [`super::BAR`] of them is enough.
 pub const LIFTED: [u8; 2] = [0x01, 0x02];
 

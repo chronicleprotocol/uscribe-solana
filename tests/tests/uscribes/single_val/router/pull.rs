@@ -11,10 +11,7 @@ use solana_sdk_ids::system_program;
 use uscribe_single_val_consumer as consumer;
 use uscribe_single_val_router as router;
 use uscribe_tests::setup::single_val as sv;
-use uscribe_tests::{ix, setup, *};
-
-/// The nonce of the second router, which no fixture takes.
-const SPARE: u64 = sv::NONCE + 1;
+use uscribe_tests::{ix, *};
 
 /// A default wired chain setup with router linked to consumer and poked, and
 /// a second router linked to same consumer but not poked.
@@ -24,11 +21,11 @@ fn env() -> (Env, Pubkey) {
 
     let payer = env.payer.pubkey();
     env.send(
-        ix::single_val::router::create(payer, payer, sv::NAME, SPARE),
+        ix::single_val::router::create(payer, payer, sv::NAME, sv::NEXT_FREE_NONCE),
         &[],
     )
     .unwrap();
-    let spare = router::Router::find_pda(&payer, SPARE).0;
+    let spare = router::Router::find_pda(&payer, sv::NEXT_FREE_NONCE).0;
 
     let owner = env.router_owner.insecure_clone();
     let target = sv::consumer_pda(&env);
@@ -133,10 +130,15 @@ fn pull_does_nothing_if_account_is_not_router_consumer() {
     send_pull(&mut env, spare).unwrap();
 
     let payer = env.payer.pubkey();
-    let create =
-        ix::single_val::consumer::create(payer, payer, sv::router_pda(&env), sv::OTHER_NAME, SPARE);
+    let create = ix::single_val::consumer::create(
+        payer,
+        payer,
+        sv::router_pda(&env),
+        sv::OTHER_NAME,
+        sv::NEXT_FREE_NONCE,
+    );
     env.send(create, &[]).unwrap();
-    let other = consumer::Consumer::find_pda(&payer, SPARE).0;
+    let other = consumer::Consumer::find_pda(&payer, sv::NEXT_FREE_NONCE).0;
 
     env.send(ix::single_val::router::pull(spare, other), &[])
         .unwrap();

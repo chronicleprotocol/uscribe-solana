@@ -100,10 +100,10 @@ fn poke_ok_if_router_links_to_other_consumer() {
         payer,
         router_pda,
         setup::single_val::OTHER_NAME,
-        setup::single_val::NONCE + 1,
+        setup::single_val::NEXT_FREE_NONCE,
     );
     env.send(other, &[]).unwrap();
-    let other_pda = consumer::Consumer::find_pda(&payer, setup::single_val::NONCE + 1).0;
+    let other_pda = consumer::Consumer::find_pda(&payer, setup::single_val::NEXT_FREE_NONCE).0;
     let init = ix::single_val::router::init_router(router_pda, consumer::ID, other_pda, payer);
     env.send(init, &[]).unwrap();
     assert_eq!(env.fetch::<router::Router>(&router_pda).consumer, other_pda);
@@ -264,7 +264,7 @@ fn poke_fails_if_router_is_wrong() {
             payer,
             payer,
             setup::single_val::NAME,
-            setup::single_val::NONCE + 1,
+            setup::single_val::NEXT_FREE_NONCE,
         ),
         &[],
     )
@@ -272,7 +272,7 @@ fn poke_fails_if_router_is_wrong() {
 
     let mut extra = setup::single_val::router_metas(&env);
     extra[1] = AccountMeta::new(
-        router::Router::find_pda(&payer, setup::single_val::NONCE + 1).0,
+        router::Router::find_pda(&payer, setup::single_val::NEXT_FREE_NONCE).0,
         false,
     );
 
