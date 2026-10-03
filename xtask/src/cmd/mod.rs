@@ -3,5 +3,6 @@
 pub mod build;
 pub mod clean;
 pub mod idl;
+pub mod status;
 pub mod test;
 pub mod verify;

@@ -27,6 +27,12 @@ enum Command {
     Clean,
     /// Build the IDL for each onchain program.
     Idl,
+    /// Show a cluster's current deployment and configuration status.
+    Status {
+        /// The cluster to ask.
+        #[arg(long, env = "RPC_URL", value_name = "URL")]
+        rpc_url: String,
+    },
     /// Run the whole test suite against a fresh built.
     Test {
         /// Reuse what is in `target/deploy` already.
@@ -58,6 +64,7 @@ fn main() -> Result<()> {
         Command::Clean => cmd::clean::run(&repo()),
         Command::Idl => cmd::idl::run(&repo()),
         Command::Verify { store_hashes } => cmd::verify::run(&repo(), store_hashes),
+        Command::Status { rpc_url } => cmd::status::run(&repo(), &rpc_url),
         Command::Test {
             skip_build,
             forwarded,
