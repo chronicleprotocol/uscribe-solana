@@ -119,7 +119,7 @@ impl Manifest {
         self.toolchain.check_rust_toolchain(repo)?;
         self.toolchain.check_anchor_toml(repo)?;
         self.check_cli_metadata(repo)?;
-        self.check_declared_ids(repo)
+        self.check_declared_ids()
     }
 
     /// Fails unless `[workspace.metadata.cli]` names the pinned Agave.
@@ -144,13 +144,10 @@ impl Manifest {
     }
 
     /// Fails unless each program declares the manifest's id.
-    fn check_declared_ids(&self, repo: &Path) -> Result<()> {
+    fn check_declared_ids(&self) -> Result<()> {
         for entry in &self.programs {
-            let source = repo.join(&entry.dir).join("src/lib.rs");
-            let text = std::fs::read_to_string(&source)
-                .with_context(|| format!("reading {}", source.display()))?;
-            let declared = declared_id(&text)
-                .with_context(|| format!("no declare_id! in {}", source.display()))?;
+            let declared = declared_id(&entry.name)
+                .with_context(|| format!("xtask knows no program named {}", entry.name))?;
             if declared != entry.id {
                 bail!(
                     "{} declares {declared}, manifest.toml gives it {}",
@@ -253,11 +250,15 @@ impl Toolchain {
     }
 }
 
-/// The address a `declare_id!` names.
-fn declared_id(source: &str) -> Option<&str> {
-    let (_, rest) = source.split_once("declare_id!(\"")?;
-    let (id, _) = rest.split_once('"')?;
-    Some(id)
+/// The id a program declares, by the name the manifest gives it.
+fn declared_id(name: &str) -> Option<String> {
+    let id = match name {
+        "verifier" => uscribe_verifier::ID,
+        "single_val_consumer" => uscribe_single_val_consumer::ID,
+        "single_val_router" => uscribe_single_val_router::ID,
+        _ => return None,
+    };
+    Some(id.to_string())
 }
 
 /// A string field of a `[[program]]` entry.
@@ -332,8 +333,8 @@ mod tests {
     }
 
     #[test]
-    fn declared_id_reads_the_macro() {
-        assert_eq!(declared_id("declare_id!(\"abc\");"), Some("abc"));
-        assert_eq!(declared_id("nothing here"), None);
+    fn declared_id_knows_every_program() {
+        assert!(declared_id("verifier").is_some());
+        assert_eq!(declared_id("not a program"), None);
     }
 }
