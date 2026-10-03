@@ -51,7 +51,7 @@ pub mod verifier {
 
     use crate::env::program_data_address;
 
-    pub fn init(owner: Pubkey, bar: u8, payer: Pubkey) -> Instruction {
+    pub fn init(owner: Pubkey, payer: Pubkey) -> Instruction {
         Instruction {
             program_id: program::ID,
             accounts: program::accounts::Init {
@@ -62,7 +62,7 @@ pub mod verifier {
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
-            data: program::instruction::Init { owner, bar }.data(),
+            data: program::instruction::Init { owner }.data(),
         }
     }
 

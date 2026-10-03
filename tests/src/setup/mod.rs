@@ -22,8 +22,11 @@ pub fn verifier(lifted: &[u8]) -> Env {
     let mut env = Env::new();
     let owner = env.verifier_owner.insecure_clone();
 
-    let init = ix::verifier::init(owner.pubkey(), BAR, env.payer.pubkey());
+    let init = ix::verifier::init(owner.pubkey(), env.payer.pubkey());
     env.send(init, &[]).unwrap();
+
+    env.send(ix::verifier::set_bar(owner.pubkey(), BAR), &[&owner])
+        .unwrap();
 
     let addrs = lifted.iter().map(|&id| validator(id).addr).collect();
     env.send(ix::verifier::lift(owner.pubkey(), addrs), &[&owner])

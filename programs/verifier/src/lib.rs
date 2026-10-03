@@ -46,18 +46,18 @@ declare_id!("GGSyn1H7HAuw9cKs59rKsmaDyMxX6rY26WwX8ByQWL9o");
 pub mod verifier {
     use super::*;
 
-    /// Starts the config with an owner and a signature threshold.
+    /// Starts the config with an owner.
+    ///
+    /// `bar` is set to 255 to ensure poking is not possible.
     ///
     /// Arguments:
     /// * `owner` - Controls the validator set and `bar`.
-    /// * `bar` - The number of different validators a message needs.
     ///
     /// Only callable by the program upgrade authority.
-    pub fn init(ctx: Context<Init>, owner: Pubkey, bar: u8) -> Result<()> {
-        require!(bar != 0, VerifierError::InvalidBar);
+    pub fn init(ctx: Context<Init>, owner: Pubkey) -> Result<()> {
         let mut cfg = ctx.accounts.config.load_init()?;
         cfg.owner = owner;
-        cfg.bar = bar;
+        cfg.bar = u8::MAX;
         cfg.bump = ctx.bumps.config;
         emit!(OwnerUpdated {
             old_owner: Pubkey::default(),
@@ -65,7 +65,7 @@ pub mod verifier {
         });
         emit!(BarUpdated {
             old_bar: 0,
-            new_bar: bar
+            new_bar: u8::MAX
         });
         Ok(())
     }
