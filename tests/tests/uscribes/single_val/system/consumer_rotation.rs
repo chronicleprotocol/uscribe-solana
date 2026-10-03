@@ -215,9 +215,6 @@ fn readers_see_no_gap_during_rotation() {
 
 //------------------------------------------------------------------------------
 // Operational hazards
-//
-// Both are accepted behaviour. They are here so the behaviour is clearly
-// defined.
 
 /// Nothing compares ages across a rotation, so moving to a consumer holding an
 /// older message walks the router's `age` backwards.

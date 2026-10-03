@@ -145,7 +145,7 @@ fn consumer_rejects_offboarded_validator_signatures() {
 }
 
 //------------------------------------------------------------------------------
-// Operational hazard
+// Operational hazards
 
 /// `set_bar` does not bump the registry revision, so it leaves every open
 /// scratch standing. A scratch is checked against `bar` when it is finalized,
