@@ -1,4 +1,4 @@
-//! The programs this repository builds.
+//! Finding the programs in the workspace.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -12,8 +12,8 @@ pub struct Program {
     pub dir: PathBuf,
     /// The `[lib]` name, which is also the `.so` stem.
     pub lib: String,
-    /// Whether it is deployed, or only loaded by the test suite.
-    pub deployed: bool,
+    /// Whether it goes onchain, or is only built for the test suite.
+    pub onchain: bool,
 }
 
 #[derive(Deserialize)]
@@ -36,8 +36,8 @@ struct Target {
 
 /// Every workspace member that builds a loadable program.
 ///
-/// A program under `programs/` is deployed. One anywhere else, which in
-/// practice means `tests/`, is built for the test suite but never deployed.
+/// A program under `programs/` goes onchain. One anywhere else, which in
+/// practice means `tests/`, is built for the test suite alone.
 pub fn all(repo: &Path) -> Result<Vec<Program>> {
     let out = Command::new("cargo")
         .args(["metadata", "--no-deps", "--format-version", "1"])
@@ -68,13 +68,13 @@ pub fn all(repo: &Path) -> Result<Vec<Program>> {
                 .ok()?
                 .to_path_buf();
             Some(Program {
-                deployed: dir.starts_with("programs"),
-                lib: target.name.replace('-', "_"),
+                onchain: dir.starts_with("programs"),
+                lib: target.name.clone(),
                 dir,
             })
         })
         .collect();
 
-    found.sort_by(|a, b| (!a.deployed, &a.dir).cmp(&(!b.deployed, &b.dir)));
+    found.sort_by(|a, b| (!a.onchain, &a.dir).cmp(&(!b.onchain, &b.dir)));
     Ok(found)
 }

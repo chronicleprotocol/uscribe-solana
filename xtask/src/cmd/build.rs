@@ -1,6 +1,6 @@
 //! `cargo xtask build`
 
-use std::io::{Read, Seek, SeekFrom};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -14,7 +14,7 @@ use crate::toolchain::{self, Tool, Toolchain};
 const SBPF_V3: u32 = 3;
 
 /// The `e_flags` field sits at this offset of an ELF64 header.
-const E_FLAGS_OFFSET: u64 = 48;
+const E_FLAGS_OFFSET: usize = 48;
 
 /// Builds every program into `target/deploy`, then reports what it made.
 ///
@@ -29,21 +29,21 @@ pub fn run(repo: &Path) -> Result<()> {
     let out = repo.join("target/deploy");
     std::fs::create_dir_all(&out)?;
 
-    let programs = programs::all(repo)?;
-    let mut sizes = Vec::with_capacity(programs.len());
-    for program in &programs {
-        build(repo, program, &out, &toolchain)?;
+    let mut built = Vec::new();
+    for program in programs::all(repo)? {
+        build(repo, &program, &out, &toolchain)?;
 
         let so = out.join(format!("{}.so", program.lib));
         let flags = e_flags(&so)?;
         if flags != SBPF_V3 {
             bail!("{} is SBPF v{flags}, expected v{SBPF_V3}", so.display());
         }
-        sizes.push(std::fs::metadata(&so)?.len());
+        let size = std::fs::metadata(&so)?.len();
+        built.push((program, size));
     }
 
     println!();
-    table(&programs, &sizes);
+    table(&built);
     Ok(())
 }
 
@@ -73,24 +73,33 @@ fn sbf_target_dir(repo: &Path, toolchain: &Toolchain) -> PathBuf {
 
 /// The `e_flags` of an ELF64 file, which for a Solana program is its SBPF
 /// version.
+///
+/// Fails if:
+/// * The file does not open or is shorter than its own header
+/// * It is not an ELF64, which `e_ident` reports as class 2
 fn e_flags(so: &Path) -> Result<u32> {
     let mut file = std::fs::File::open(so).with_context(|| format!("opening {}", so.display()))?;
-    file.seek(SeekFrom::Start(E_FLAGS_OFFSET))?;
-    let mut bytes = [0u8; 4];
-    file.read_exact(&mut bytes)?;
-    Ok(u32::from_le_bytes(bytes))
+    let mut header = [0u8; E_FLAGS_OFFSET + 4];
+    file.read_exact(&mut header)
+        .with_context(|| format!("reading the header of {}", so.display()))?;
+
+    if !header.starts_with(b"\x7fELF") || header[4] != 2 {
+        bail!("{} is not an ELF64 file", so.display());
+    }
+    Ok(u32::from_le_bytes(
+        header[E_FLAGS_OFFSET..].try_into().unwrap(),
+    ))
 }
 
 /// Prints what was built, one row per program.
-fn table(programs: &[Program], sizes: &[u64]) {
-    let rows: Vec<[String; 4]> = programs
+fn table(built: &[(Program, u64)]) {
+    let rows: Vec<[String; 4]> = built
         .iter()
-        .zip(sizes)
         .map(|(p, size)| {
             [
                 p.dir.display().to_string(),
                 p.lib.clone(),
-                if p.deployed { "deployment" } else { "test" }.to_string(),
+                if p.onchain { "onchain" } else { "test" }.to_string(),
                 size.to_string(),
             ]
         })
