@@ -80,13 +80,13 @@ pub fn run(repo: &Path, rpc_url: &str) -> Result<()> {
         None => println!("  not initialized"),
     }
 
-    println!("\nconsumer factory:");
+    println!("\nsingle_val consumer factory:");
     match account(&rpc, &consumer::Factory::find_pda().0)? {
         Some(_) => println!("  initialized"),
         None => println!("  not initialized"),
     }
 
-    println!("\nrouter factory:");
+    println!("\n single_val router factory:");
     match account(&rpc, &router::Factory::find_pda().0)? {
         Some(data) => {
             let factory = router::Factory::deserialize(&mut &data[8..])?;
