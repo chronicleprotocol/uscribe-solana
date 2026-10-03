@@ -2,6 +2,7 @@
 
 pub mod build;
 pub mod clean;
+pub mod deploy;
 pub mod idl;
 pub mod status;
 pub mod test;

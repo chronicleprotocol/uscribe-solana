@@ -25,6 +25,11 @@ enum Command {
     Build,
     /// Remove what `build` wrote, keeping the rest of `target`.
     Clean,
+    /// Deploy programs to a cluster.
+    Deploy {
+        #[command(subcommand)]
+        target: cmd::deploy::Target,
+    },
     /// Build the IDL for each onchain program.
     Idl,
     /// Show a cluster's current deployment and configuration status.
@@ -62,6 +67,7 @@ fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Build => cmd::build::run(&repo()),
         Command::Clean => cmd::clean::run(&repo()),
+        Command::Deploy { target } => cmd::deploy::run(&repo(), &target),
         Command::Idl => cmd::idl::run(&repo()),
         Command::Verify { store_hashes } => cmd::verify::run(&repo(), store_hashes),
         Command::Status { rpc_url } => cmd::status::run(&repo(), &rpc_url),

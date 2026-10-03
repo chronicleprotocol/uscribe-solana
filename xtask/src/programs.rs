@@ -6,9 +6,8 @@ use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 
-use crate::manifest::{Entry, Toolchain};
+use crate::manifest::Toolchain;
 use crate::process;
 
 /// A program this repository builds.
