@@ -1,4 +1,7 @@
 //! Running the commands xtask shells out to, and announcing each one.
+//!
+//! Progress goes to stderr and a command's result goes to stdout, so a result
+//! can be redirected on its own.
 
 use std::process::Command;
 
@@ -38,5 +41,5 @@ pub fn run(cmd: &mut Command, doing: &str) -> Result<()> {
 
 /// Announces a step that runs no command of its own.
 pub fn step(doing: &str) {
-    println!(">> {doing}");
+    eprintln!(">> {doing}");
 }
