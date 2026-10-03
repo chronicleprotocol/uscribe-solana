@@ -105,6 +105,7 @@ impl Manifest {
     /// Fails if:
     /// * `rust-toolchain.toml` pins another Rust
     /// * `Anchor.toml` pins another Anchor or Agave
+    /// * `Cargo.toml` names another Solana for `solana-verify`
     /// * A program declares an id the manifest does not give it
     fn check_repo_setup(&self, repo: &Path) -> Result<()> {
         self.toolchain.check_rust_toolchain(repo)?;
@@ -113,10 +114,28 @@ impl Manifest {
         self.check_declared_ids(repo)
     }
 
+    /// Fails unless `[workspace.metadata.cli]` names the pinned Agave.
+    fn check_cli_metadata(&self, repo: &Path) -> Result<()> {
+        let doc: toml::Value = std::fs::read_to_string(repo.join("Cargo.toml"))?
+            .parse()
+            .context("parsing Cargo.toml")?;
+        let declared = doc
+            .get("workspace")
+            .and_then(|w| w.get("metadata"))
+            .and_then(|m| m.get("cli"))
+            .and_then(|c| c.get("solana"))
+            .and_then(toml::Value::as_str)
+            .context("no workspace.metadata.cli.solana in Cargo.toml")?;
+        if declared != self.toolchain.agave {
+            bail!(
+                "Cargo.toml names Solana {declared}, verify/manifest.toml pins {}",
+                self.toolchain.agave
+            );
+        }
+        Ok(())
+    }
+
     /// Fails unless each program declares the manifest's id.
-    ///
-    /// The manifest is what `verify` and `deploy` read, so a program that
-    /// declares something else would be verified under a different address.
     fn check_declared_ids(&self, repo: &Path) -> Result<()> {
         for entry in &self.programs {
             let source = repo.join(&entry.dir).join("src/lib.rs");
