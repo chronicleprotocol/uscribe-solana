@@ -1,4 +1,4 @@
-//! `cargo xtask verify`
+//! `cargo xtask build-verifiable`
 
 use std::path::{Path, PathBuf};
 
@@ -19,7 +19,7 @@ pub fn run(repo: &Path, store_hashes: Option<PathBuf>) -> Result<()> {
 
     let mut lines = Vec::new();
     for entry in &manifest.programs {
-        let hash = entry.verify_build(repo, &manifest.toolchain)?;
+        let hash = entry.build_verifiable(repo, &manifest.toolchain)?;
         let line = format!("{} {} {hash}", entry.name, entry.id);
         println!("{line}");
         lines.push(line);

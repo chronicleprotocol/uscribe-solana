@@ -81,7 +81,7 @@ jobs:
         run: cargo xtask idl
 
       - name: Build each program repeatably
-        run: cargo xtask verify --store-hashes HASHES.txt
+        run: cargo xtask build-verifiable --store-hashes HASHES.txt
 
       - name: Checksum artifacts
         run: (cd target/deploy && sha256sum *.so) > SHA256SUMS
@@ -96,7 +96,7 @@ jobs:
             awk 'NF { print "| " $1 " | `" $2 "` | `" $3 "` |" }' HASHES.txt
             echo
             echo "Built from \`${GITHUB_SHA}\` with solana-verify ${SOLANA_VERIFY}, which"
-            echo "compiles in a container pinned by digest. Run \`cargo xtask verify\` at"
+            echo "compiles in a container pinned by digest. Run \`cargo xtask build-verifiable\` at"
             echo "this tag to reproduce the table."
           } > notes.md
           cat notes.md >> "$GITHUB_STEP_SUMMARY"

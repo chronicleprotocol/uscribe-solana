@@ -127,7 +127,7 @@ jobs:
         run: cargo install solana-verify --version "${SOLANA_VERIFY}" --locked
 
       - name: Build each program repeatably
-        run: cargo xtask verify --store-hashes hashes.txt
+        run: cargo xtask build-verifiable --store-hashes hashes.txt
 
       - name: Report program hashes
         run: |

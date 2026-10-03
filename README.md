@@ -66,13 +66,11 @@ The repository pins Rust, Agave, `cargo-build-sbf`, platform-tools, Anchor and
 xtask fails.
 
 ```bash
-cargo xtask build          # per-program cargo build-sbf → target/deploy/*.so (SBPF v3)
-cargo check --workspace    # host-only typecheck, no Solana toolchain needed
+cargo xtask build              # per-program cargo build-sbf → target/deploy/*.so (SBPF v3)
+cargo xtask build-verifiable   # repeatable build in a pinned container, prints the hashes
+cargo xtask idl                # per-program IDL → target/idl/*.json
+cargo check --workspace        # host-only typecheck, no Solana toolchain needed
 ```
-
-`build` is for local work. `verify` builds through `solana-verify` in a pinned
-container, so the bytes come out the same on every machine and the hash is
-worth publishing. `deploy` uploads what `verify` built.
 
 ## Test
 

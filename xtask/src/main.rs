@@ -23,6 +23,12 @@ struct Cli {
 enum Command {
     /// Build the programs' SBPF artifacts into `target/deploy`.
     Build,
+    /// Build the programs' SBPF artifacts into `target/deploy` in a reproducible way.
+    BuildVerifiable {
+        /// Store program hashes in file.
+        #[arg(long, value_name = "PATH")]
+        store_hashes: Option<PathBuf>,
+    },
     /// Remove what `build` wrote, keeping the rest of `target`.
     Clean,
     /// Deploy programs to a cluster.
@@ -49,12 +55,6 @@ enum Command {
         #[arg(last = true)]
         forwarded: Vec<String>,
     },
-    /// Build each onchain program repeatably and print its hash.
-    Verify {
-        /// Store program hashes in file.
-        #[arg(long, value_name = "PATH")]
-        store_hashes: Option<PathBuf>,
-    },
 }
 
 /// The repository root, which is the workspace this crate sits in.
@@ -71,7 +71,9 @@ fn main() -> Result<()> {
         Command::Clean => cmd::clean::run(&repo()),
         Command::Deploy { target } => cmd::deploy::run(&repo(), &target),
         Command::Idl => cmd::idl::run(&repo()),
-        Command::Verify { store_hashes } => cmd::verify::run(&repo(), store_hashes),
+        Command::BuildVerifiable { store_hashes } => {
+            cmd::build_verifiable::run(&repo(), store_hashes)
+        }
         Command::Status { rpc_url } => cmd::status::run(&repo(), &rpc_url),
         Command::Toolchain => cmd::toolchain::run(&repo()),
         Command::Test {

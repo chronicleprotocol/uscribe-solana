@@ -57,7 +57,7 @@ impl Entry {
     /// Fails if:
     /// * The build fails
     /// * The artifact it wrote does not read back
-    pub fn verify_build(&self, repo: &Path, toolchain: &Toolchain) -> Result<String> {
+    pub fn build_verifiable(&self, repo: &Path, toolchain: &Toolchain) -> Result<String> {
         process::run(
             Command::new("solana-verify").current_dir(repo).args([
                 "build",
@@ -66,7 +66,7 @@ impl Entry {
                 "--arch",
                 &toolchain.sbpf_arch,
             ]),
-            &format!("verifying {}", self.name),
+            &format!("verifiable build of {}", self.name),
         )?;
 
         let artifact = programs::artifacts_dir(repo).join(&self.artifact);

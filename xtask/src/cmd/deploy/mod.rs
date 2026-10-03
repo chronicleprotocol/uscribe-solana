@@ -45,7 +45,7 @@ pub fn run(repo: &Path, target: &Target) -> Result<()> {
 /// Deploys each of `names` after having verified their builds.
 ///
 /// A program built on a developer's machine carries that machine's paths, so
-/// building through [`Entry::verify_build`] is what makes the uploaded bytes
+/// building through [`Entry::build_verifiable`] is what makes the uploaded bytes
 /// the ones an explorer can check.
 ///
 /// Fails if:
@@ -66,7 +66,7 @@ fn deploy(repo: &Path, args: &DeployArgs, names: &[&str]) -> Result<()> {
     }
 
     for (entry, program_keypair) in planned {
-        let hash = entry.verify_build(repo, &manifest.toolchain)?;
+        let hash = entry.build_verifiable(repo, &manifest.toolchain)?;
         process::run(
             Command::new("solana")
                 .current_dir(repo)
