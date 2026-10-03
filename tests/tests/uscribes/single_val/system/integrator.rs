@@ -12,7 +12,7 @@ use uscribe_single_val_sdk as sdk;
 use uscribe_tests::setup::single_val as sv;
 use uscribe_tests::{ix, *};
 
-/// A chain serving [`sv::VAL`] through the router.
+/// A default wired chain setup with router linked to consumer and poked.
 fn env() -> Env {
     let mut env = sv::wired();
     sv::init_router(&mut env);

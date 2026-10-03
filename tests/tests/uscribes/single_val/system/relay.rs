@@ -1,10 +1,8 @@
 //! What a relay does.
 //!
-//! A poke takes more signatures than one transaction holds, so a relay works
+//! A poke takes more signatures than one may transaction hold, so a relay works
 //! in steps against a scratch of its own. Nothing stops two relays racing the
-//! same poke, or one relay serving many oracles. These drive the steps apart
-//! so a test can stop between them, run two relays side by side, or move the
-//! chain underneath one.
+//! same poke, or one relay serving many oracles.
 
 use anchor_lang::prelude::Pubkey;
 use consumer_interface::PokeArgs;

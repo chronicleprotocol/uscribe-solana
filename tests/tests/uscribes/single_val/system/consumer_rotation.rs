@@ -15,7 +15,7 @@ use uscribe_tests::setup::single_val as sv;
 use uscribe_tests::{ix, *};
 use uscribe_verifier::crypto::{chronicle_signed_message, SCHEME_ECDSA};
 
-/// A chain serving [`sv::VAL`] from the consumer [`sv::wired`] made.
+/// A default wired chain setup with router linked to consumer and poked.
 fn env() -> (Env, Pubkey) {
     let mut env = sv::wired();
     sv::init_router(&mut env);
@@ -92,7 +92,7 @@ fn rotate(env: &mut Env, router: Pubkey, consumer: Pubkey) -> TxResult {
 //------------------------------------------------------------------------------
 
 #[test]
-fn operators_can_rotate_consumer() {
+fn owner_can_rotate_consumer() {
     let (mut env, router) = env();
     let next = make_consumer(&mut env, router, sv::OTHER_NAME, sv::NEXT_FREE_NONCE);
     poke(
@@ -114,31 +114,7 @@ fn operators_can_rotate_consumer() {
 }
 
 #[test]
-fn operators_can_poke_new_consumer_before_rotating() {
-    let (mut env, router) = env();
-    let next = make_consumer(&mut env, router, sv::OTHER_NAME, sv::NEXT_FREE_NONCE);
-
-    poke(
-        &mut env,
-        next,
-        router,
-        sv::OTHER_NAME,
-        sv::VAL * 2,
-        sv::AGE + 1,
-    )
-    .unwrap();
-
-    assert_eq!(
-        env.fetch::<consumer::Consumer>(&next).val,
-        sv::VAL * 2,
-        "the replacement is ready"
-    );
-    let served: router::Router = env.fetch(&router);
-    assert_eq!(served.val, sv::VAL, "and the live one is undisturbed");
-}
-
-#[test]
-fn operators_can_rotate_back() {
+fn owner_can_rotate_back() {
     let (mut env, router) = env();
     let first = sv::consumer_pda(&env);
     let next = make_consumer(&mut env, router, sv::OTHER_NAME, sv::NEXT_FREE_NONCE);
@@ -162,12 +138,10 @@ fn operators_can_rotate_back() {
 }
 
 #[test]
-fn readers_see_no_gap_during_rotation() {
+fn new_consumer_can_be_poked_before_rotation() {
     let (mut env, router) = env();
-    let read = |env: &mut Env| env.send(ix::single_val::router::read(router), &[]);
-    read(&mut env).unwrap();
-
     let next = make_consumer(&mut env, router, sv::OTHER_NAME, sv::NEXT_FREE_NONCE);
+
     poke(
         &mut env,
         next,
@@ -177,10 +151,14 @@ fn readers_see_no_gap_during_rotation() {
         sv::AGE + 1,
     )
     .unwrap();
-    read(&mut env).unwrap();
 
-    rotate(&mut env, router, next).unwrap();
-    read(&mut env).unwrap();
+    assert_eq!(
+        env.fetch::<consumer::Consumer>(&next).val,
+        sv::VAL * 2,
+        "the replacement is ready"
+    );
+    let served: router::Router = env.fetch(&router);
+    assert_eq!(served.val, sv::VAL, "and the live one is undisturbed");
 }
 
 #[test]
@@ -207,6 +185,28 @@ fn old_consumer_can_be_poked_after_rotation() {
         sv::VAL * 2,
         "the router stays on the one it was moved to"
     );
+}
+
+#[test]
+fn readers_see_no_gap_during_rotation() {
+    let (mut env, router) = env();
+    let read = |env: &mut Env| env.send(ix::single_val::router::read(router), &[]);
+    read(&mut env).unwrap();
+
+    let next = make_consumer(&mut env, router, sv::OTHER_NAME, sv::NEXT_FREE_NONCE);
+    poke(
+        &mut env,
+        next,
+        router,
+        sv::OTHER_NAME,
+        sv::VAL * 2,
+        sv::AGE + 1,
+    )
+    .unwrap();
+    read(&mut env).unwrap();
+
+    rotate(&mut env, router, next).unwrap();
+    read(&mut env).unwrap();
 }
 
 //------------------------------------------------------------------------------
