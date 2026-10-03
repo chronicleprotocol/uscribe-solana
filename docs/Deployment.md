@@ -203,12 +203,12 @@ can make the first two.
 1. `create` on the router factory. It makes a router at
    `["router", creator, nonce]`. The creator must sign.
 2. `create` on the consumer factory. It makes a consumer at
-   `["consumer", creator, nonce]`, bound to that router. The creator must
+   `["consumer", creator, nonce]`, linked to that router. The creator must
    sign.
-3. `init_consumer` on the router. It points the router at the consumer.
+3. `init_router` on the router. It links the router to the consumer.
 
 > Step 3 works **one time only**, and **only the router creator** can do it.
-> A repoint after that is `set_consumer`, which is the owner's.
+> A relink after that is `set_consumer`, which is the owner's.
 
 A client then reads the router account alone. It needs no other account.
 

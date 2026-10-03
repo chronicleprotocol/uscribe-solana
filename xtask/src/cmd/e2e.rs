@@ -164,7 +164,7 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     let fresh: uscribe_single_val_router::Router = rpc.fetch(&router)?;
     check!(
         fresh.consumer == Pubkey::default(),
-        "a fresh router points at nothing until set_consumer"
+        "a fresh router is linked to nothing until set_consumer"
     );
 
     for (nonce, (name, child)) in [
@@ -206,7 +206,7 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
         "the consumer is bound to its router at creation"
     );
 
-    // The first pointing is the creator's, and needs no role.
+    // The first link is the creator's, and needs no role.
     let init_ix = |creator: &Keypair| Instruction {
         program_id: programs.router,
         accounts: uscribe_single_val_router::accounts::InitRouter {
@@ -220,18 +220,18 @@ pub fn run(rpc: &Rpc, deployer: &Keypair, args: Args) -> Result<()> {
     };
     check!(
         rpc.send(&[init_ix(&owner)], &owner, &[]).is_err(),
-        "only the router's creator can point it the first time"
+        "only the router's creator can link it the first time"
     );
     rpc.send(&[init_ix(&anyone)], &anyone, &[])?;
     check!(
         rpc.send(&[init_ix(&anyone)], &anyone, &[]).is_err(),
-        "the first pointing is once only; a repoint is set_consumer"
+        "the first link is once only; a relink is set_consumer"
     );
 
     let router_account: uscribe_single_val_router::Router = rpc.fetch(&router)?;
     check!(
         router_account.consumer_program == programs.consumer && router_account.consumer == consumer,
-        "the router points to {}",
+        "the router is linked to {}",
         args.consumer_name
     );
     check!(

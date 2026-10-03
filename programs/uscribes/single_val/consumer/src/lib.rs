@@ -159,7 +159,7 @@ pub mod uscribe_single_val_consumer {
     // Consumer Management
 
     /// Makes a consumer at `["consumer", creator, nonce]`, where
-    /// `wat = keccak256(name)`, bound to `router` for life.
+    /// `wat = keccak256(name)`, linked to `router` for life.
     ///
     /// Fails if:
     /// * The name is empty
@@ -394,7 +394,7 @@ pub struct Consumer {
     pub router_program: Pubkey,
     /// The creator of the PDA.
     pub creator: Pubkey,
-    /// Bound at `create` and never changed. Each poke tells this router to
+    /// Linked at `create` and never changed. Each poke tells this router to
     /// pull.
     pub router: Pubkey,
     /// The creator's nonce for the PDA.
@@ -511,7 +511,7 @@ pub struct Create<'info> {
     /// Must sign. Without this, any key could mint into another key's
     /// address space.
     pub creator: Signer<'info>,
-    /// The router this consumer tells to pull, bound for life.
+    /// The router this consumer tells to pull, linked for life.
     /// CHECK: `owner` pins it to the factory's router program.
     #[account(owner = factory.router_program)]
     pub router: UncheckedAccount<'info>,
@@ -552,7 +552,7 @@ pub struct Read<'info> {
 //------------------------------------------------------------------------------
 // Events & Errors
 
-/// A consumer was made, bound to its verifier and router for life.
+/// A consumer was made, linked to its verifier and router for life.
 #[event]
 pub struct Created {
     /// The oracle identifier.
@@ -627,7 +627,7 @@ pub enum ConsumerError {
     /// The call carries a program the factory did not bind.
     #[msg("wrong router program")]
     NotRouter,
-    /// The call carries a router this consumer is not bound to.
+    /// The call carries a router this consumer is not linked to.
     #[msg("wrong router")]
     WrongRouter,
     /// The call carries no router accounts.

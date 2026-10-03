@@ -17,7 +17,7 @@ use uscribe_tests::{ix, *};
 use uscribe_verifier::crypto::{chronicle_signed_message, SCHEME_ECDSA};
 use uscribe_verifier::PokeScratch;
 
-/// A chain with the oracle wired and the router on its consumer.
+/// A chain with the oracle wired and the router linked to its consumer.
 fn env() -> Env {
     let mut env = sv::wired();
     sv::init_router(&mut env);

@@ -15,7 +15,7 @@ fn env() -> Env {
     sv::wired()
 }
 
-/// The router every consumer below binds to.
+/// The router every consumer below links to.
 fn router(env: &Env) -> Pubkey {
     sv::router_pda(env)
 }

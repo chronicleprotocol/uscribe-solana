@@ -22,15 +22,16 @@ const PREFIX_END: usize = 80;
 ///
 /// Router implementation for single_val payloads.
 ///
-/// The router holds the consumer it pulls from, and a copy of that consumer's
-/// value. Readers only need the router's account to integrate uScribe oracles.
+/// The router is linked to a consumer it pulls from, and holds a copy of that
+/// consumer's value. Readers only need the router's account to integrate uScribe
+/// oracles.
 ///
 /// Note that a router does not have to hold the same `wat` as the consumer it
 /// pulls from.
 ///
 /// ## Roles
 ///
-/// - `owner` - sets a live router's consumer.
+/// - `owner` - links a live router to another consumer.
 ///
 /// ---
 ///
@@ -85,8 +86,8 @@ pub mod uscribe_single_val_router {
     /// Makes a router at `["router", creator, nonce]`. A creator can make many
     /// routers for the same `wat`.
     ///
-    /// The router starts with no consumer, and `pull` does nothing until
-    /// `init_router` sets one.
+    /// The router starts linked to no consumer, and `pull` does nothing until
+    /// `init_router` links router to its first consumer.
     ///
     /// Fails if:
     /// * The name is empty
@@ -126,10 +127,10 @@ pub mod uscribe_single_val_router {
         Ok(())
     }
 
-    /// Sets a fresh router's consumer and pulls from it.
+    /// Links a fresh router to a consumer and pulls from it.
     ///
     /// Fails if:
-    /// * The router has a consumer already
+    /// * The router is linked already
     /// * `consumer_program` is not executable
     /// * `consumer_program` does not own `consumer`
     /// * `pull_from_consumer` refuses
@@ -154,7 +155,7 @@ pub mod uscribe_single_val_router {
         pull_from_consumer(router, &ctx.accounts.consumer)
     }
 
-    /// Sets a live router's consumer and pulls from it.
+    /// Links a live router to another consumer and pulls from it.
     ///
     /// Fails if:
     /// * `consumer_program` is not executable
@@ -188,13 +189,13 @@ pub mod uscribe_single_val_router {
     // Pull
 
     /// Copies the consumer's value into the router, if the account given is
-    /// the router's consumer.
+    /// the consumer it is linked to.
     ///
     /// The router reads the consumer account. The single_val ABI puts the
     /// value and its timestamps at known offsets, so no CPI is necessary.
     ///
-    /// It does nothing, rather than failing, while the router has no consumer
-    /// or the account given is not it.
+    /// It does nothing, rather than failing, while the router is linked to
+    /// nothing, or the account given is not what it is linked to.
     ///
     /// Fails if:
     /// * `pull_from_consumer` refuses
@@ -214,7 +215,7 @@ pub mod uscribe_single_val_router {
         }
 
         // This must not fail, so that a consumer can call `pull` on a router
-        // that has not moved to it yet.
+        // that is not linked to it yet.
         if consumer.key() != router.consumer {
             return Ok(());
         }
@@ -296,7 +297,7 @@ fn pull_from_consumer(router: &mut Account<Router>, consumer: &AccountInfo) -> R
 #[account]
 #[derive(InitSpace)]
 pub struct Factory {
-    /// Sets a live router's consumer, and hands the role on.
+    /// Links a live router to another consumer, and hands the role on.
     pub owner: Pubkey,
     /// PDA bump seed.
     pub bump: u8,
@@ -312,7 +313,7 @@ impl Factory {
     }
 }
 
-/// A pointer to a consumer, and a copy of its value. A client reads this one
+/// A link to a consumer, and a copy of its value. A client reads this one
 /// account.
 #[account]
 #[derive(InitSpace)]
@@ -328,11 +329,11 @@ pub struct Router {
     pub poke_age: u64,
     /// The copied slot of the consumer's poke. Zero means "no value".
     pub poke_slot: u64,
-    /// The program that owns the active consumer. The default pubkey until
-    /// the consumer is set.
+    /// The program that owns the linked consumer. The default pubkey until
+    /// the router is linked.
     pub consumer_program: Pubkey,
-    /// The active consumer account. The default pubkey until the consumer is
-    /// set. Until then, `pull` does nothing.
+    /// The linked consumer account. The default pubkey until the router is
+    /// linked. Until then, `pull` does nothing.
     pub consumer: Pubkey,
     /// The creator of the PDA.
     pub creator: Pubkey,
@@ -409,7 +410,7 @@ pub struct SetOwner<'info> {
     /// The factory this call changes.
     #[account(mut, seeds = [Factory::SEED], bump = factory.bump)]
     pub factory: Account<'info, Factory>,
-    /// Must be the owner of the moment.
+    /// Must be the current owner.
     #[account(constraint = authority.key() == factory.owner @ RouterError::NotOwner)]
     pub authority: Signer<'info>,
 }
@@ -441,7 +442,7 @@ pub struct Create<'info> {
     pub system_program: Program<'info, System>,
 }
 
-/// The first consumer, set by the router's creator.
+/// The first link, made by the router's creator.
 #[derive(Accounts)]
 pub struct InitRouter<'info> {
     /// The router this call gives a consumer.
@@ -610,7 +611,7 @@ pub enum RouterError {
     #[msg("bad name")]
     BadName,
     /// The router has a consumer already.
-    #[msg("consumer already set")]
+    #[msg("already linked")]
     AlreadyInitialized,
     /// The signer is not the router's creator.
     #[msg("not creator")]

@@ -1,6 +1,6 @@
 //! `router.pull`
 //!
-//! A consumer is bound to one router for life and its pokes keep that router
+//! A consumer is linked to one router for life and its pokes keep that router
 //! current. An owner may point further routers at the same consumer, and
 //! nothing pokes those. `pull` is permissionless so that anyone can bring one
 //! of them up to date.
@@ -35,7 +35,7 @@ fn env() -> (Env, Pubkey) {
     )
     .unwrap();
 
-    // The poke reaches the bound router only, so the spare falls behind.
+    // The poke reaches the linked router only, so the spare falls behind.
     sv::send_poke(&mut env, sv::VAL, sv::AGE).unwrap();
     (env, spare)
 }

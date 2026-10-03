@@ -1,8 +1,8 @@
-//! Replacing the consumer behind a live router.
+//! Rotating a live router's consumer.
 //!
-//! A router serves one consumer at a time. Replacing that consumer is how an
-//! oracle is upgraded, and readers must not notice. The owner makes the move,
-//! behind a timelock in production, so everything else is prepared first.
+//! A router is linked to one consumer at a time. Replacing that consumer is how
+//! an oracle is upgraded, and readers must not notice. Only the owner must be
+//! able to initiate the rotation, behind a timelock in production.
 
 use anchor_lang::prelude::Pubkey;
 use consumer_interface::PokeArgs;
@@ -24,7 +24,7 @@ fn env() -> (Env, Pubkey) {
     (env, router)
 }
 
-/// The accounts a consumer bound to `router` wants behind its own.
+/// The accounts a consumer linked to `router` wants behind its own.
 fn router_metas(router: Pubkey) -> Vec<AccountMeta> {
     vec![
         AccountMeta::new_readonly(uscribe_single_val_router::ID, false),
@@ -32,7 +32,7 @@ fn router_metas(router: Pubkey) -> Vec<AccountMeta> {
     ]
 }
 
-/// Pokes `consumer`, which carries the oracle `name` and is bound to `router`.
+/// Pokes `consumer`, which carries the oracle `name` and is linked to `router`.
 fn poke(
     env: &mut Env,
     consumer: Pubkey,
@@ -69,7 +69,7 @@ fn poke(
     env.send(finalize, &[&relay])
 }
 
-/// Makes a consumer for `name` under `nonce`, bound to `router`.
+/// Makes a consumer for `name` under `nonce`, linked to `router`.
 fn make_consumer(env: &mut Env, router: Pubkey, name: &str, nonce: u64) -> Pubkey {
     let payer = env.payer.pubkey();
     let create = ix::single_val::consumer::create(payer, payer, router, name, nonce);
@@ -232,8 +232,8 @@ fn rotation_to_staler_consumer_possible() {
     assert!(served.age < sv::AGE + 5);
 }
 
-/// A consumer binds its router at `create` for life. Rotating a router onto a
-/// consumer bound elsewhere succeeds, but that consumer's pokes then never
+/// A consumer links its router at `create` for life. Linking a router to a
+/// consumer linked elsewhere succeeds, but that consumer's pokes then never
 /// reach it, and only a `pull` moves it on.
 #[test]
 fn rotation_to_consumer_not_using_router_possible() {

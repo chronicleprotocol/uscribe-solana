@@ -66,10 +66,10 @@ pub fn wired() -> Env {
     env
 }
 
-/// Gives the router its consumer, which is the arrangement a live oracle has.
+/// Links the router to its consumer, which is the arrangement a live oracle has.
 ///
-/// This is the creator's one free call. Moving a router that already holds a
-/// consumer is `set_consumer`, and only the owner may do it.
+/// This is the creator's one free call. Relinking a router that is already
+/// linked is `set_consumer`, and only the owner may do it.
 pub fn init_router(env: &mut Env) {
     let payer = env.payer.pubkey();
     let ix = ix::single_val::router::init_router(
