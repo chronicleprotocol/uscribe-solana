@@ -1,11 +1,6 @@
 //! Scripts for building, testing and deploying the uscribe-solana programs.
 //!
 //! Invoked through the alias in `.cargo/config.toml`.
-//!
-//! ```text
-//! cargo xtask build            # SBPF v3 -> target/deploy
-//! cargo xtask clean            # remove what build wrote
-//! ```
 
 use std::path::PathBuf;
 
@@ -30,6 +25,15 @@ enum Command {
     Build,
     /// Remove what `build` wrote, keeping the rest of `target`.
     Clean,
+    /// Run the whole test suite against a fresh built.
+    Test {
+        /// Reuse what is in `target/deploy` already.
+        #[arg(long)]
+        skip_build: bool,
+        /// Handed to the test harness, after a `--`.
+        #[arg(last = true)]
+        forwarded: Vec<String>,
+    },
 }
 
 /// The repository root, which is the workspace this crate sits in.
@@ -44,5 +48,9 @@ fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Build => cmd::build::run(&repo()),
         Command::Clean => cmd::clean::run(&repo()),
+        Command::Test {
+            skip_build,
+            forwarded,
+        } => cmd::test::run(&repo(), skip_build, &forwarded),
     }
 }
