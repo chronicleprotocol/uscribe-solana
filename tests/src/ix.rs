@@ -219,7 +219,6 @@ pub mod single_val {
                     payer,
                     program: program::ID,
                     program_data: program_data_address(&program::ID),
-                    verifier_program_data: program_data_address(&uscribe_verifier::ID),
                     system_program: system_program::ID,
                 }
                 .to_account_metas(None),

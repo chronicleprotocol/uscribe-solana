@@ -7329,7 +7329,6 @@ dependencies = [
  "consumer-interface",
  "proptest",
  "solana-program",
- "solana-sdk-ids",
 ]
 
 [[package]]

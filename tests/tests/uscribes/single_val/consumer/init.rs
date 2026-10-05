@@ -73,15 +73,20 @@ fn init_factory_fails_if_program_data_is_another_programs() {
 }
 
 #[test]
-fn init_factory_fails_if_verifier_program_data_is_another_programs() {
+fn init_factory_succeeds_if_verifier_has_another_upgrade_authority() {
     let mut env = env();
-    let mut ix = ix::single_val::consumer::init_factory(env.payer.pubkey());
-    swap(
-        &mut ix,
-        program_data_address(&uscribe_verifier::ID),
-        program_data_address(&router::ID),
+    env.install(
+        uscribe_verifier::ID,
+        "uscribe_verifier",
+        env.outsider.pubkey(),
     );
-    assert_err(env.send(ix, &[]), "ConstraintSeeds");
+
+    send_init_factory(&mut env).unwrap();
+
+    let factory: consumer::Factory = env.fetch(&consumer::Factory::find_pda().0);
+    assert_eq!(factory.verifier_program, uscribe_verifier::ID);
+    assert_eq!(factory.verifier_config, VerifierConfig::find_pda().0);
+    assert_eq!(factory.router_program, router::ID);
 }
 
 #[test]

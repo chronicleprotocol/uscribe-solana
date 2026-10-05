@@ -6,7 +6,6 @@ use anchor_lang::prelude::*;
 use anchor_lang::AccountsExit;
 use solana_program::keccak;
 use solana_program::program::set_return_data;
-use solana_sdk_ids::bpf_loader_upgradeable;
 
 use anchor_lang::solana_program::instruction::{AccountMeta, Instruction};
 use anchor_lang::solana_program::program::invoke;
@@ -143,7 +142,6 @@ pub mod uscribe_single_val_consumer {
     /// * The factory exists already
     /// * `verifier_program` or `router_program` is not executable
     /// * `verifier_program` does not own `verifier_config`
-    /// * This program and the verifier do not share one upgrade authority
     ///
     /// Only callable by the program upgrade authority.
     pub fn init_factory(ctx: Context<InitFactory>) -> Result<()> {
@@ -452,8 +450,7 @@ pub struct InitFactory<'info> {
     pub factory: Account<'info, Factory>,
 
     /// The verifier program this factory binds to.
-    /// CHECK: must be executable, must own `verifier_config`, and must have
-    /// the `ProgramData` account below.
+    /// CHECK: must be executable, and must own `verifier_config`.
     #[account(executable)]
     pub verifier_program: UncheckedAccount<'info>,
     /// The verifier config PDA.
@@ -477,17 +474,6 @@ pub struct InitFactory<'info> {
     /// Holds the upgrade authority the constraint compares.
     #[account(constraint = program_data.upgrade_authority_address == Some(payer.key()) @ ConsumerError::NotUpgradeAuthority)]
     pub program_data: Account<'info, ProgramData>,
-    /// The verifier's ProgramData. This consumer and the verifier must share
-    /// one upgrade authority.
-    #[account(
-        seeds = [verifier_program.key().as_ref()],
-        bump,
-        seeds::program = bpf_loader_upgradeable::ID,
-        constraint = program_data.upgrade_authority_address
-            == verifier_program_data.upgrade_authority_address
-            @ ConsumerError::UpgradeAuthorityMismatch,
-    )]
-    pub verifier_program_data: Account<'info, ProgramData>,
     /// Funds the new account.
     pub system_program: Program<'info, System>,
 }
@@ -618,9 +604,6 @@ pub enum ConsumerError {
     /// The signer is not this program's upgrade authority.
     #[msg("not upgrade authority")]
     NotUpgradeAuthority,
-    /// This program and the verifier do not share one upgrade authority.
-    #[msg("upgrade authority mismatch")]
-    UpgradeAuthorityMismatch,
     /// The proof URI runs over [`MAX_LEN_PROOF_URI`] bytes.
     #[msg("proof uri too long")]
     ProofUriTooLong,
@@ -696,12 +679,11 @@ mod tests {
             (ConsumerError::BadName, 6004),
             (ConsumerError::NoValue, 6005),
             (ConsumerError::NotUpgradeAuthority, 6006),
-            (ConsumerError::UpgradeAuthorityMismatch, 6007),
-            (ConsumerError::ProofUriTooLong, 6008),
-            (ConsumerError::NotRouter, 6009),
-            (ConsumerError::WrongRouter, 6010),
-            (ConsumerError::RouterMissing, 6011),
-            (ConsumerError::FutureMessage, 6012),
+            (ConsumerError::ProofUriTooLong, 6007),
+            (ConsumerError::NotRouter, 6008),
+            (ConsumerError::WrongRouter, 6009),
+            (ConsumerError::RouterMissing, 6010),
+            (ConsumerError::FutureMessage, 6011),
         ] {
             assert_eq!(u32::from(err), code, "{err:?}");
         }
