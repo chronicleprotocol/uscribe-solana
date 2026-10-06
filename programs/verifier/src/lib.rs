@@ -506,10 +506,14 @@ pub struct Init<'info> {
 #[derive(Accounts)]
 pub struct AuthorityOnly<'info> {
     /// The config this call changes.
-    #[account(mut, seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
+    #[account(
+        mut,
+        seeds = [VerifierConfig::SEED],
+        bump = config.load()?.bump,
+        has_one = authority @ VerifierError::NotAuthority
+    )]
     pub config: AccountLoader<'info, VerifierConfig>,
     /// Must be the config authority.
-    #[account(constraint = authority.key() == config.load()?.authority @ VerifierError::NotAuthority)]
     pub authority: Signer<'info>,
 }
 

@@ -408,10 +408,14 @@ pub struct InitFactory<'info> {
 #[derive(Accounts)]
 pub struct SetAuthority<'info> {
     /// The factory this call changes.
-    #[account(mut, seeds = [Factory::SEED], bump = factory.bump)]
+    #[account(
+        mut,
+        seeds = [Factory::SEED],
+        bump = factory.bump,
+        has_one = authority @ RouterError::NotAuthority
+    )]
     pub factory: Account<'info, Factory>,
     /// Must be the current authority.
-    #[account(constraint = authority.key() == factory.authority @ RouterError::NotAuthority)]
     pub authority: Signer<'info>,
 }
 
@@ -469,7 +473,11 @@ pub struct InitRouter<'info> {
 #[derive(Accounts)]
 pub struct SetConsumer<'info> {
     /// Holds the authority the signer is compared against.
-    #[account(seeds = [Factory::SEED], bump = factory.bump)]
+    #[account(
+        seeds = [Factory::SEED],
+        bump = factory.bump,
+        has_one = authority @ RouterError::NotAuthority
+    )]
     pub factory: Account<'info, Factory>,
     /// The router this call changes.
     #[account(
@@ -486,8 +494,7 @@ pub struct SetConsumer<'info> {
     #[account(owner = consumer_program.key())]
     pub consumer: UncheckedAccount<'info>,
 
-    /// CHECK: constrained to be the factory's authority.
-    #[account(constraint = authority.key() == factory.authority @ RouterError::NotAuthority)]
+    /// Must be the current authority.
     pub authority: Signer<'info>,
 }
 
