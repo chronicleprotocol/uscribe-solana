@@ -1,0 +1,23 @@
+[toolchain]
+rust = "1.95.0"
+agave = "4.1.1"
+build_sbf = "4.1.0"
+platform_tools = "1.54"
+anchor = "1.1.2"
+solana_verify = "0.5.2"
+sbpf_arch = "v3"
+
+[[program]]
+name = "verifier"
+artifact = "uscribe_verifier.so"
+id = "BWbq7GfmW6C2Sfyxb2TLiTgdZknnopDYCJWEiKivQMV4"
+
+[[program]]
+name = "single_val_consumer"
+artifact = "uscribe_single_val_consumer.so"
+id = "ApNXa7xDPsx6SGsdap56t8Wn8FAtJQjHcFHhKtzYM67W"
+
+[[program]]
+name = "single_val_router"
+artifact = "uscribe_single_val_router.so"
+id = "Fp6eJ9m1rNBAH73Y5G1YL8RjPNcZfPqgHNkM6wTkeSai"

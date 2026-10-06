@@ -1,30 +1,30 @@
+//! EVM-compatible signature verification.
+//!
+//! The digests this builds agree byte for byte with the EVM uScribe, so one
+//! signed message is valid on both chains.
+
 use anchor_lang::prelude::*;
 use solana_program::keccak;
 use solana_program::secp256k1_recover::secp256k1_recover;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CryptoError {
-    SignatureInvalid,
-}
-
-pub type CryptoResult<T> = core::result::Result<T, CryptoError>;
-
 /// An ECDSA signature in the EVM format.
 ///
-/// - A compact signature (EIP-2098) is not permitted.
-/// - `v` must be 27 or 28.
-/// - `s` is not checked for a low value. Solana's `secp256k1_recover` accepts
-///   a high `s`, as EVM `ecrecover` does. A malleated `(r, n - s, v')` pair
-///   recovers to the same address, and the scratch rejects a repeated
-///   signer. Thus malleability cannot raise the signer count.
+/// Notes:
+/// * A compact signature (EIP-2098) is not permitted
+/// * `v` must be 27 or 28
+/// * `s` is not checked for a low value, ie high `s` values are accepted
+///   and signature malleability must be handled by upstream
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Signature {
+    /// The recovery byte, 27 or 28, as on the EVM.
     pub v: u8,
+    /// The `r` component.
     pub r: [u8; 32],
+    /// The `s` component. A high value is permitted, as above.
     pub s: [u8; 32],
 }
 
-/// Makes the EVM address of a public key.
+/// Returns the EVM address of `pubkey`.
 fn pubkey_to_address(pubkey: &[u8; 64]) -> [u8; 20] {
     let hash = keccak::hash(pubkey).to_bytes();
     let mut addr = [0u8; 20];
@@ -85,18 +85,38 @@ pub fn chronicle_signed_message(
     keccak::hash(&outer).to_bytes()
 }
 
+/// Why a signature did not recover an address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CryptoError {
+    /// The recovery byte is out of range, or the curve rejected the pair.
+    SignatureInvalid,
+}
+
+impl core::fmt::Display for CryptoError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            CryptoError::SignatureInvalid => "invalid signature",
+        })
+    }
+}
+
+impl std::error::Error for CryptoError {}
+
+/// The result of a recovery, which fails only with a [`CryptoError`].
+pub type CryptoResult<T> = core::result::Result<T, CryptoError>;
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn test_scheme_ecdsa() {
+    fn scheme_ecdsa_is_padded_ascii() {
         assert_eq!(&SCHEME_ECDSA[..5], b"ECDSA");
         assert_eq!(&SCHEME_ECDSA[5..], &[0u8; 27]);
     }
 
     #[test]
-    fn test_chronicle_signed_message() {
+    fn chronicle_signed_message_matches_evm() {
         let scheme = SCHEME_ECDSA;
         let wat = [1u8; 32];
         let payload = b"test payload";
@@ -146,7 +166,7 @@ mod tests {
     }
 
     #[test]
-    fn recover_evm_address_matches_the_signing_key() {
+    fn recover_evm_address_matches_signing_key() {
         for seed in 1u8..=8 {
             let sk = SigningKey::from_slice(&[seed; 32]).unwrap();
             let digest = keccak::hash(&[seed]).to_bytes();
@@ -165,7 +185,7 @@ mod tests {
     }
 
     #[test]
-    fn recover_evm_address_rejects_a_bad_v() {
+    fn recover_evm_address_rejects_bad_v() {
         let digest = [1u8; 32];
         let sig = sign(&SigningKey::from_slice(&[2u8; 32]).unwrap(), &digest);
         for v in [0, 1, 26, 29] {
@@ -176,9 +196,9 @@ mod tests {
         }
     }
 
-    /// Key 1 over `keccak("uscribe")` by RFC 6979; the address is key 1's.
+    /// Key 1 over `keccak("uscribe")` by RFC 6979. The address is key 1's.
     #[test]
-    fn recover_evm_address_matches_a_known_vector() {
+    fn recover_evm_address_matches_known_vector() {
         let digest = keccak::hash(b"uscribe").to_bytes();
         assert_eq!(
             digest,
@@ -209,11 +229,7 @@ mod tests {
             ]
         );
     }
-}
 
-#[cfg(test)]
-mod proptests {
-    use super::*;
     use proptest::prelude::*;
 
     fn digest(wat: &[u8; 32], payload: &[u8], uri: &str) -> [u8; 32] {
@@ -221,9 +237,8 @@ mod proptests {
     }
 
     proptest! {
-        /// The digest of the same inputs does not change.
         #[test]
-        fn digest_is_deterministic(
+        fn prop_digest_is_deterministic(
             wat: [u8; 32],
             payload in prop::collection::vec(any::<u8>(), 0..128),
             uri in ".{0,64}",
@@ -231,9 +246,8 @@ mod proptests {
             prop_assert_eq!(digest(&wat, &payload, &uri), digest(&wat, &payload, &uri));
         }
 
-        /// A change to any input changes the digest.
         #[test]
-        fn digest_binds_every_field(
+        fn prop_digest_binds_every_field(
             wat: [u8; 32],
             other_wat: [u8; 32],
             payload in prop::collection::vec(any::<u8>(), 0..128),
@@ -254,10 +268,8 @@ mod proptests {
             prop_assert_ne!(base, digest(&wat, &longer, &uri));
         }
 
-        /// A move of the boundary between the payload and the URI changes
-        /// the digest.
         #[test]
-        fn digest_binds_the_payload_uri_boundary(
+        fn prop_digest_binds_payload_uri_boundary(
             wat: [u8; 32],
             a in "[a-z]{1,16}",
             b in "[a-z]{1,16}",

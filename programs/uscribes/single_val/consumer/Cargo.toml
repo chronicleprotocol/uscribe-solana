@@ -1,8 +1,12 @@
 [package]
 name = "uscribe-single-val-consumer"
 version = "0.1.0"
-description = "Chronicle Protocol's single_val uScribe consumer"
+description = "Chronicle Protocol's uScribe single_val consumer"
 edition = "2021"
+rust-version = "1.89"
+license = "BUSL-1.1"
+repository = "https://github.com/chronicleprotocol/uscribe-solana"
+publish = false
 
 [lib]
 crate-type = ["cdylib", "lib"]
@@ -21,9 +25,11 @@ custom-panic = []
 
 [dependencies]
 anchor-lang = "1.1.2"
-solana-sdk-ids = "3"
 solana-program = "3"
 consumer-interface = { path = "../../../../crates/consumer-interface" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }
+
+[dev-dependencies]
+proptest = "1"

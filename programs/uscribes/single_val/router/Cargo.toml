@@ -1,8 +1,12 @@
 [package]
-name = "uscribe_single_val_router"
+name = "uscribe-single-val-router"
 version = "0.1.0"
-description = "Chronicle Protocol's read endpoint for single_val uScribe consumers"
+description = "Chronicle Protocol's uScribe single_val router"
 edition = "2021"
+rust-version = "1.89"
+license = "BUSL-1.1"
+repository = "https://github.com/chronicleprotocol/uscribe-solana"
+publish = false
 
 [lib]
 crate-type = ["cdylib", "lib"]
@@ -24,6 +28,7 @@ anchor-lang = "1.1.2"
 solana-program = "3"
 
 [dev-dependencies]
+proptest = "1"
 uscribe-single-val-consumer = { path = "../consumer", features = ["no-entrypoint"] }
 
 [lints.rust]

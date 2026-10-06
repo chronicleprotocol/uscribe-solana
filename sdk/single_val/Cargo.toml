@@ -1,17 +1,13 @@
 [package]
 name = "uscribe-single-val-sdk"
 version = "0.1.0"
-description = "Chronicle Protocol uScribe single_val sdk"
+description = "Chronicle Protocol's uScribe single_val SDK"
 edition = "2021"
+rust-version = "1.89"
 license = "MIT"
 repository = "https://github.com/chronicleprotocol/uscribe-solana"
-readme = "Integration.md"
-keywords = ["solana", "oracle", "chronicle", "price-feed"]
-categories = ["cryptography::cryptocurrencies"]
-
-[lib]
-crate-type = ["lib"]
-name = "uscribe_single_val_sdk"
+publish = false
+readme = "README.md"
 
 [dependencies]
 #`solana-program` would bring the whole sysvar and hashing family,
@@ -20,9 +16,8 @@ solana-account-info = "3"
 solana-program-error = "3"
 solana-pubkey = "3"
 
-# Layout-pinning tests only; integrators never pull these.
 [dev-dependencies]
 proptest = "1"
 anchor-lang = "1.1.2"
-uscribe_single_val_router = { path = "../../programs/uscribes/single_val/router", features = ["no-entrypoint"] }
+uscribe-single-val-router = { path = "../../programs/uscribes/single_val/router", features = ["no-entrypoint"] }
 uscribe-single-val-consumer = { path = "../../programs/uscribes/single_val/consumer", features = ["no-entrypoint"] }

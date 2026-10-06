@@ -54,49 +54,27 @@ Updating multiple `consumers` for the same `router` reduces risks during
 The SDK reads the `router` account directly. It makes no CPI, and it needs no
 account but the `router`.
 
-See [sdk/single_val/Integration.md](sdk/single_val/Integration.md) for docs on SDK usage.
+See [sdk/single_val/README.md](sdk/single_val/README.md) for docs on SDK usage.
 
 The SDK is [MIT](sdk/single_val/LICENSE), so a program that reads a Chronicle
-`uScribe` oracle carries no licence obligation from it. The programs in this repo
-are [BUSL 1.1](LICENSE).
+`uScribe` oracle carries no licence obligation from it.
 
 ## Build
 
-The repository pins Rust, Agave, `cargo-build-sbf`, platform-tools, and Anchor in
-`verify/manifest.toml`. Install those exact versions or otherwise xtask fails.
+The repository pins Rust, Agave, `cargo-build-sbf`, platform-tools, Anchor and
+`solana-verify` in `manifest.toml`. Install those exact versions or otherwise
+xtask fails.
 
 ```bash
-cargo xtask build          # per-program cargo build-sbf → target/deploy/*.so (SBPF v3)
-cargo check --workspace    # host-only typecheck, no Solana toolchain needed
+cargo xtask build              # per-program cargo build-sbf → target/deploy/*.so (SBPF v3)
+cargo xtask build-verifiable   # repeatable build in a pinned container, prints the hashes
+cargo xtask idl                # per-program IDL → target/idl/*.json
+cargo check --workspace        # host-only typecheck, no Solana toolchain needed
 ```
 
 ## Test
 
 ```bash
-cargo xtask test           # program suite: LiteSVM + property tests (seconds)
-cargo test --workspace     # host-only crates: SDK parsers, digest/ABI properties
-cargo xtask e2e            # end-to-end on a throwaway validator it boots itself
-```
-
-The end-to-end test boots its own validator, tears it down after, and needs
-no mainnet. It uses an ephemeral wallet and an available RPC port.
-
-To additionally exercise Squads multisig creation by cloning its program and
-config from mainnet:
-
-```bash
-cargo xtask e2e --with-squads
-```
-
-## Deployment
-
-See [docs/Deployment.md](docs/Deployment.md).
-
-```bash
-cargo xtask deploy-multisig --members <K1>,<K2> --threshold 1 --time-lock 0
-cargo xtask init-verifier --bar 13 --validators 0x…,0x…
-cargo xtask init-consumer
-cargo xtask init-router
-cargo xtask set-owner --program verifier --new-owner <VAULT>
-cargo xtask status
+cargo xtask test           # program suite, LiteSVM + property tests (seconds)
+cargo test --workspace     # host-only crates, SDK parsers and digest/ABI properties
 ```

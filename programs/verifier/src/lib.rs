@@ -1,13 +1,18 @@
+//! The onchain verifier for Chronicle uScribe oracles.
+//!
+//! See [`verifier`] for the program itself.
+
 use anchor_lang::prelude::*;
 use solana_program::program::set_return_data;
 
 use consumer_interface::{cpi_poke, PokeArgs};
 
+/// EVM-compatible signature verification.
 pub mod crypto;
 
 use crypto::{chronicle_signed_message, recover_evm_address, CryptoError, Signature, SCHEME_ECDSA};
 
-declare_id!("GGSyn1H7HAuw9cKs59rKsmaDyMxX6rY26WwX8ByQWL9o");
+declare_id!("BWbq7GfmW6C2Sfyxb2TLiTgdZknnopDYCJWEiKivQMV4");
 
 /// # uScribe Verifier
 ///
@@ -15,7 +20,7 @@ declare_id!("GGSyn1H7HAuw9cKs59rKsmaDyMxX6rY26WwX8ByQWL9o");
 /// byte with the EVM version.
 ///
 /// [`VerifierConfig`] is a singleton at the PDA `[b"verifier"]`. It holds the
-/// validator registry, the signature threshold `bar`, and the owner.
+/// validator set, the signature threshold `bar`, and the owner.
 ///
 /// A poke can come in more than one transaction. Signatures collect in a
 /// [`PokeScratch`], one per `(payer, wat)`, until they reach `bar`. The
@@ -41,17 +46,18 @@ declare_id!("GGSyn1H7HAuw9cKs59rKsmaDyMxX6rY26WwX8ByQWL9o");
 pub mod verifier {
     use super::*;
 
-    /// Starts the config with an owner and a signature threshold.
+    /// Starts the config with an owner.
+    ///
+    /// `bar` is set to 255 to ensure poking is not possible.
+    ///
+    /// Arguments:
+    /// * `owner` - Controls the validator set and `bar`
     ///
     /// Only callable by the program upgrade authority.
-    ///
-    /// * `owner` - Controls the validator set and `bar`.
-    /// * `bar` - The number of different validators a message needs.
-    pub fn initialize(ctx: Context<Initialize>, owner: Pubkey, bar: u8) -> Result<()> {
-        require!(bar != 0, VerifierError::InvalidBar);
+    pub fn init(ctx: Context<Init>, owner: Pubkey) -> Result<()> {
         let mut cfg = ctx.accounts.config.load_init()?;
         cfg.owner = owner;
-        cfg.bar = bar;
+        cfg.bar = u8::MAX;
         cfg.bump = ctx.bumps.config;
         emit!(OwnerUpdated {
             old_owner: Pubkey::default(),
@@ -59,7 +65,7 @@ pub mod verifier {
         });
         emit!(BarUpdated {
             old_bar: 0,
-            new_bar: bar
+            new_bar: u8::MAX
         });
         Ok(())
     }
@@ -82,9 +88,32 @@ pub mod verifier {
         Ok(())
     }
 
+    /// Sets `bar`.
+    ///
+    /// Arguments:
+    /// * `bar` - The number of different validators a message needs
+    ///
+    /// Only callable by the owner.
+    pub fn set_bar(ctx: Context<OwnerOnly>, bar: u8) -> Result<()> {
+        require!(bar != 0, VerifierError::InvalidBar);
+
+        let mut cfg = ctx.accounts.config.load_mut()?;
+        if cfg.bar == bar {
+            return Ok(());
+        }
+
+        emit!(BarUpdated {
+            old_bar: cfg.bar,
+            new_bar: bar
+        });
+        cfg.bar = bar;
+        Ok(())
+    }
+
     /// Adds validators.
     ///
-    /// * `validators` - The EVM addresses to add.
+    /// Arguments:
+    /// * `validators` - The EVM addresses to add
     ///
     /// Only callable by the owner.
     pub fn lift(ctx: Context<OwnerOnly>, validators: Vec<[u8; 20]>) -> Result<()> {
@@ -93,7 +122,7 @@ pub mod verifier {
         for addr in validators {
             require!(addr != [0u8; 20], VerifierError::ZeroValidator);
             let slot = &mut cfg.validators[addr[0] as usize];
-            // The slot must be empty, or hold this same address.
+            // The slot must either be empty or already hold the address.
             if *slot == [0u8; 20] {
                 *slot = addr;
                 changed = true;
@@ -105,9 +134,9 @@ pub mod verifier {
 
         // A new revision makes each open scratch stale.
         if changed {
-            cfg.bump_registry_rev();
-            emit!(RegistryRevBumped {
-                new_rev: cfg.registry_rev()
+            cfg.bump_validator_set_rev();
+            emit!(ValidatorSetRevBumped {
+                new_rev: cfg.validator_set_rev()
             });
         }
 
@@ -116,7 +145,8 @@ pub mod verifier {
 
     /// Removes validators.
     ///
-    /// * `ids` - The ids to remove.
+    /// Arguments:
+    /// * `ids` - The ids to remove
     ///
     /// Only callable by the owner.
     pub fn drop(ctx: Context<OwnerOnly>, ids: Vec<u8>) -> Result<()> {
@@ -124,7 +154,7 @@ pub mod verifier {
         let mut changed = false;
         for id in ids {
             let slot = cfg.validators[id as usize];
-            // NO-OP if the slot is already empty.
+            // NO-OP if slot already empty.
             if slot != [0u8; 20] {
                 cfg.validators[id as usize] = [0u8; 20];
                 changed = true;
@@ -134,34 +164,12 @@ pub mod verifier {
 
         // A new revision makes each open scratch stale.
         if changed {
-            cfg.bump_registry_rev();
-            emit!(RegistryRevBumped {
-                new_rev: cfg.registry_rev()
+            cfg.bump_validator_set_rev();
+            emit!(ValidatorSetRevBumped {
+                new_rev: cfg.validator_set_rev()
             });
         }
 
-        Ok(())
-    }
-
-    /// Sets `bar`.
-    ///
-    /// * `bar` - The number of different validators a message needs.
-    ///
-    /// Only callable by the owner.
-    pub fn set_bar(ctx: Context<OwnerOnly>, bar: u8) -> Result<()> {
-        // Return early if possible.
-        let mut cfg = ctx.accounts.config.load_mut()?;
-        if cfg.bar == bar {
-            return Ok(());
-        }
-
-        // Otherwise update state.
-        require!(bar != 0, VerifierError::InvalidBar);
-        emit!(BarUpdated {
-            old_bar: cfg.bar,
-            new_bar: bar
-        });
-        cfg.bar = bar;
         Ok(())
     }
 
@@ -193,17 +201,18 @@ pub mod verifier {
     /// signatures from before. The first call for a `(payer, wat)` pair makes
     /// the account.
     ///
-    /// * `wat` - The consumer this scratch is for.
-    /// * `digest` - The digest the signatures must sign.
+    /// Arguments:
+    /// * `wat` - The consumer this scratch is for
+    /// * `digest` - The digest the signatures must sign
     pub fn poke_open(ctx: Context<PokeOpen>, wat: [u8; 32], digest: [u8; 32]) -> Result<()> {
         let payer = ctx.accounts.payer.key();
-        let registry_rev = ctx.accounts.config.load()?.registry_rev();
+        let validator_set_rev = ctx.accounts.config.load()?.validator_set_rev();
         ctx.accounts.scratch.set_inner(PokeScratch {
             payer,
             wat,
             digest,
             bloom: [0; 4],
-            registry_rev,
+            validator_set_rev,
             bump: ctx.bumps.scratch,
         });
         emit!(PokeOpened { wat, digest, payer });
@@ -213,23 +222,27 @@ pub mod verifier {
     /// Checks each signature against the scratch digest and records its
     /// signer.
     ///
-    /// It fails on a stale scratch, a bad signature, a signer that is not a
-    /// validator, and a signer that already signed.
+    /// Fails if:
+    /// * The scratch is stale
+    /// * A signature is bad
+    /// * A signer is not a validator
+    /// * A signer already signed
     ///
-    /// * `sigs` - The ECDSA signatures to check.
+    /// Arguments:
+    /// * `sigs` - The ECDSA signatures to check
     ///
     /// Only callable by the key that opened the scratch.
     pub fn poke_accumulate(ctx: Context<PokeAccumulate>, sigs: Vec<Signature>) -> Result<()> {
         let cfg = ctx.accounts.config.load()?;
         let scratch = &mut ctx.accounts.scratch;
-        scratch.check_registry_rev(&cfg)?;
+        scratch.check_validator_set_rev(&cfg)?;
 
         let mut added = Vec::with_capacity(sigs.len());
         for sig in &sigs {
             let addr = recover_evm_address(&scratch.digest, sig)?;
             let id = cfg.validator_id_of(&addr)?;
             scratch.record(id)?;
-            added.push(id as u8);
+            added.push(id);
         }
         emit!(PokeAccumulated {
             wat: scratch.wat,
@@ -241,35 +254,39 @@ pub mod verifier {
     }
 
     /// Returns the scratch digest if the scratch holds `bar` different
-    /// signatures under the current registry.
+    /// valid signatures under the current validator set.
     ///
-    /// Read only. Anyone can call it. It fails on aa stale scratch, and on a scratch
-    /// below `bar`.
+    /// Fails if:
+    /// * The scratch is stale
+    /// * The scratch holds fewer signers than `bar`
+    ///
+    /// Read only. Anyone can call it.
     pub fn poke_verify(ctx: Context<PokeVerify>) -> Result<()> {
         let cfg = ctx.accounts.config.load()?;
         let scratch = &ctx.accounts.scratch;
-        scratch.check_registry_rev(&cfg)?;
-
+        scratch.check_validator_set_rev(&cfg)?;
         scratch.check_bar_reached(&cfg)?;
         set_return_data(&scratch.digest);
         Ok(())
     }
 
-    /// Ends a poke. It checks that the scratch holds `bar` signatures for
-    /// `(wat, payload, proof_uri)`, then pokes the consumer. The poke
-    /// signer for those arguments signs that CPI.
+    /// Finalizes a poke. It checks that the scratch holds `bar` signatures for
+    /// `(wat, payload, proof_uri)`, then pokes the consumer. The poke signer
+    /// for those arguments signs that CPI.
     ///
     /// The scratch stays for the next poke of the same consumer by the same
-    /// relayer.
+    /// relay.
     ///
-    /// It fails on a stale scratch, on a digest that does not agree, on a
-    /// scratch below `bar`, and on a `poke_signer` account that is not
-    /// the PDA for the arguments (`WrongPokeSigner`, from the consumer
-    /// interface).
+    /// Fails if:
+    /// * The scratch is stale
+    /// * The digest does not agree with the arguments
+    /// * The scratch holds fewer signers than `bar`
+    /// * `poke_signer` is not the PDA for the arguments
     ///
-    /// * `wat` - The consumer id. It must agree with the consumer.
-    /// * `payload` - The poke payload. The verifier does not read it.
-    /// * `proof_uri` - The URI of the proof. The verifier does not read it.
+    /// Arguments:
+    /// * `wat` - The consumer id. It must agree with the consumer
+    /// * `payload` - The poke payload. The verifier does not read it
+    /// * `proof_uri` - The URI of the proof. The verifier does not read it
     ///
     /// Only callable by the key that opened the scratch.
     pub fn poke_finalize<'info>(
@@ -280,17 +297,15 @@ pub mod verifier {
     ) -> Result<()> {
         let cfg = ctx.accounts.config.load()?;
         let scratch = &ctx.accounts.scratch;
-        scratch.check_registry_rev(&cfg)?;
+        scratch.check_validator_set_rev(&cfg)?;
+        scratch.check_bar_reached(&cfg)?;
 
-        // The scratch is keyed by `wat`.
-        // Should be validated anyway by the message digest.
         require!(scratch.wat == wat, VerifierError::ScratchWatMismatch);
         let digest = chronicle_signed_message(&SCHEME_ECDSA, &wat, &payload, &proof_uri);
         require!(
             scratch.digest == digest,
             VerifierError::ScratchDigestMismatch
         );
-        scratch.check_bar_reached(&cfg)?;
 
         let args = PokeArgs {
             wat,
@@ -304,8 +319,6 @@ pub mod verifier {
             consumer_program: ctx.accounts.consumer_program.key(),
             consumer: ctx.accounts.consumer.key(),
         });
-
-        // Poke the consumer. The poke signer for `args` signs.
         cpi_poke(
             ctx.program_id,
             ctx.accounts.consumer_program.to_account_info(),
@@ -354,27 +367,38 @@ pub struct VerifierConfig {
     /// Bumped by each `lift` and `drop`. A scratch opened under an older
     /// revision is stale. Bytes, not `u64`, to keep the layout free of
     /// padding.
-    pub registry_rev: [u8; 8],
+    pub validator_set_rev: [u8; 8],
 }
 
 impl VerifierConfig {
+    /// The only seed of the config PDA, which makes it a singleton.
     pub const SEED: &'static [u8] = b"verifier";
 
-    pub fn registry_rev(&self) -> u64 {
-        u64::from_le_bytes(self.registry_rev)
+    /// The config PDA and its bump.
+    pub fn find_pda() -> (Pubkey, u8) {
+        Pubkey::find_program_address(&[Self::SEED], &crate::ID)
     }
 
-    fn bump_registry_rev(&mut self) {
-        self.registry_rev = (self.registry_rev() + 1).to_le_bytes();
+    /// The current validator set revision.
+    pub fn validator_set_rev(&self) -> u64 {
+        u64::from_le_bytes(self.validator_set_rev)
     }
 
-    /// Returns the registry id of an EVM address. It fails if the address is
-    /// zero, or if its slot holds a different address.
-    pub fn validator_id_of(&self, addr: &[u8; 20]) -> Result<usize> {
+    /// Increments the validator set revision.
+    fn bump_validator_set_rev(&mut self) {
+        self.validator_set_rev = self.validator_set_rev().saturating_add(1).to_le_bytes();
+    }
+
+    /// Returns the validator id of an EVM address.
+    ///
+    /// Fails if:
+    /// * The address is zero
+    /// * Its slot holds a different address
+    pub fn validator_id_of(&self, addr: &[u8; 20]) -> Result<u8> {
         require!(*addr != [0u8; 20], VerifierError::RecoveredAddressIsZero);
-        let id = addr[0] as usize;
+        let id = addr[0];
         require!(
-            self.validators[id] == *addr,
+            self.validators[id as usize] == *addr,
             VerifierError::UnknownValidator
         );
         Ok(id)
@@ -396,23 +420,32 @@ pub struct PokeScratch {
     pub digest: [u8; 32],
     /// A 256-bit bloom of the validator ids that signed `digest`.
     pub bloom: [u64; 4],
-    /// The `registry_rev` at `poke_open`. Stale once the registry changes.
-    pub registry_rev: u64,
+    /// The `validator_set_rev` at `poke_open`. Stale once the validator set changes.
+    pub validator_set_rev: u64,
     /// PDA bump seed.
     pub bump: u8,
 }
 
 impl PokeScratch {
+    /// The first seed of a scratch PDA. The rest are the payer and the `wat`.
     pub const SEED: &'static [u8] = b"scratch";
+
+    /// The scratch PDA of `(payer, wat)` and its bump.
+    pub fn find_pda(payer: &Pubkey, wat: &[u8; 32]) -> (Pubkey, u8) {
+        Pubkey::find_program_address(&[Self::SEED, payer.as_ref(), wat], &crate::ID)
+    }
 
     /// The number of different signers in `bloom`.
     pub fn signer_count(&self) -> u32 {
         self.bloom.iter().map(|w| w.count_ones()).sum()
     }
 
-    /// Records that validator `id` signed. It fails on a repeat.
-    pub fn record(&mut self, id: usize) -> Result<()> {
-        let (word, mask) = (id >> 6, 1u64 << (id & 63));
+    /// Records that validator `id` signed.
+    ///
+    /// Fails if:
+    /// * The validator already signed
+    pub fn record(&mut self, id: u8) -> Result<()> {
+        let (word, mask) = ((id >> 6) as usize, 1u64 << (id & 63));
         require!(
             (self.bloom[word] & mask) == 0,
             VerifierError::DuplicateSigner
@@ -421,10 +454,10 @@ impl PokeScratch {
         Ok(())
     }
 
-    /// Fails unless the scratch holds the current registry revision.
-    pub fn check_registry_rev(&self, cfg: &VerifierConfig) -> Result<()> {
+    /// Fails unless the scratch holds the current validator set revision.
+    pub fn check_validator_set_rev(&self, cfg: &VerifierConfig) -> Result<()> {
         require!(
-            self.registry_rev == cfg.registry_rev(),
+            self.validator_set_rev == cfg.validator_set_rev(),
             VerifierError::StaleScratch
         );
         Ok(())
@@ -446,7 +479,8 @@ impl PokeScratch {
 /// Makes the `VerifierConfig` singleton. The signer must be the program
 /// upgrade authority.
 #[derive(Accounts)]
-pub struct Initialize<'info> {
+pub struct Init<'info> {
+    /// The config this call makes.
     #[account(
         init,
         payer = payer,
@@ -455,21 +489,26 @@ pub struct Initialize<'info> {
         bump
     )]
     pub config: AccountLoader<'info, VerifierConfig>,
+    /// Pays the rent, and must be the upgrade authority.
     #[account(mut)]
     pub payer: Signer<'info>,
     /// The program upgrade authority must be the signer.
     #[account(constraint = program.programdata_address()? == Some(program_data.key()) @ VerifierError::NotUpgradeAuthority)]
     pub program: Program<'info, crate::program::Verifier>,
+    /// Holds the upgrade authority the constraint compares.
     #[account(constraint = program_data.upgrade_authority_address == Some(payer.key()) @ VerifierError::NotUpgradeAuthority)]
     pub program_data: Account<'info, ProgramData>,
+    /// Funds the new account.
     pub system_program: Program<'info, System>,
 }
 
 /// The context of each instruction that only the owner can call.
 #[derive(Accounts)]
 pub struct OwnerOnly<'info> {
+    /// The config this call changes.
     #[account(mut, seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
     pub config: AccountLoader<'info, VerifierConfig>,
+    /// Must be the config owner.
     #[account(constraint = authority.key() == config.load()?.owner @ VerifierError::NotOwner)]
     pub authority: Signer<'info>,
 }
@@ -478,9 +517,11 @@ pub struct OwnerOnly<'info> {
 #[derive(Accounts)]
 #[instruction(wat: [u8; 32])]
 pub struct PokeOpen<'info> {
+    /// The config this call reads.
     #[account(seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
     pub config: AccountLoader<'info, VerifierConfig>,
-    /// One scratch PDA per `(payer, wat)`. The PDA seeds are `[b"scratch", payer, wat]`.
+    /// One scratch PDA per `(payer, wat)`.
+    /// The PDA seeds are `[b"scratch", payer, wat]`.
     #[account(
         init_if_needed,
         payer = payer,
@@ -489,8 +530,10 @@ pub struct PokeOpen<'info> {
         bump
     )]
     pub scratch: Account<'info, PokeScratch>,
+    /// Owns the scratch and pays its rent.
     #[account(mut)]
     pub payer: Signer<'info>,
+    /// Funds the scratch on the first open.
     pub system_program: Program<'info, System>,
 }
 
@@ -498,14 +541,17 @@ pub struct PokeOpen<'info> {
 /// Only callable by the key that opened the scratch.
 #[derive(Accounts)]
 pub struct PokeAccumulate<'info> {
+    /// The config this call reads.
     #[account(seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
     pub config: AccountLoader<'info, VerifierConfig>,
+    /// The scratch the signatures collect in.
     #[account(
         mut,
         seeds = [PokeScratch::SEED, payer.key().as_ref(), scratch.wat.as_ref()],
         bump = scratch.bump,
     )]
     pub scratch: Account<'info, PokeScratch>,
+    /// Must be the key that opened the scratch, which the seeds enforce.
     pub payer: Signer<'info>,
 }
 
@@ -513,21 +559,23 @@ pub struct PokeAccumulate<'info> {
 /// Only callable by the key that opened the scratch.
 #[derive(Accounts)]
 pub struct PokeFinalize<'info> {
+    /// The config this call reads.
     #[account(seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
     pub config: AccountLoader<'info, VerifierConfig>,
-    /// Read only: finalize leaves the scratch for the next poke.
+    /// Read only, because finalize leaves the scratch for the next poke.
     #[account(
         seeds = [PokeScratch::SEED, payer.key().as_ref(), scratch.wat.as_ref()],
         bump = scratch.bump,
     )]
     pub scratch: Account<'info, PokeScratch>,
+    /// Must be the key that opened the scratch, which the seeds enforce.
     pub payer: Signer<'info>,
     /// The PDA `["poke", args.digest()]` of this program. It signs the
     /// CPI. The digest comes from the arguments, thus the address is checked
-    /// at run time.
+    /// at runtime.
     /// CHECK: `cpi_poke` derives it and compares.
     pub poke_signer: UncheckedAccount<'info>,
-    /// CHECK: The consumer program to poke (any program exposing `poke`).
+    /// CHECK: The consumer program to poke.
     pub consumer_program: UncheckedAccount<'info>,
     /// CHECK: the consumer account. The consumer program validates it.
     #[account(mut)]
@@ -538,8 +586,10 @@ pub struct PokeFinalize<'info> {
 /// Callable by anyone.
 #[derive(Accounts)]
 pub struct PokeVerify<'info> {
+    /// The config this call reads.
     #[account(seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
     pub config: AccountLoader<'info, VerifierConfig>,
+    /// The scratch to read. Any key may name one.
     #[account(
         seeds = [PokeScratch::SEED, scratch.payer.as_ref(), scratch.wat.as_ref()],
         bump = scratch.bump
@@ -551,6 +601,7 @@ pub struct PokeVerify<'info> {
 /// scratch's opener may close.
 #[derive(Accounts)]
 pub struct PokeClose<'info> {
+    /// The scratch to close.
     #[account(
         mut,
         close = payer,
@@ -558,6 +609,7 @@ pub struct PokeClose<'info> {
         bump = scratch.bump,
     )]
     pub scratch: Account<'info, PokeScratch>,
+    /// Must be the key that opened the scratch, and takes the rent back.
     #[account(mut)]
     pub payer: Signer<'info>,
 }
@@ -568,108 +620,143 @@ pub struct PokeClose<'info> {
 /// A relayer bound their scratch to a digest.
 #[event]
 pub struct PokeOpened {
+    /// The consumer the poke is for.
     pub wat: [u8; 32],
+    /// The digest the signatures must sign.
     pub digest: [u8; 32],
+    /// The key that opened the scratch.
     pub payer: Pubkey,
 }
 
 /// Signatures were verified and recorded into a scratch.
 #[event]
 pub struct PokeAccumulated {
+    /// The consumer the poke is for.
     pub wat: [u8; 32],
+    /// The key that opened the scratch.
     pub payer: Pubkey,
+    /// The validator ids this call recorded.
     pub added: Vec<u8>,
+    /// The signers in the scratch after this call.
     pub total_signatures: u32,
 }
 
 /// A scratch was closed and its rent refunded to the opener.
 #[event]
 pub struct PokeClosed {
+    /// The consumer the poke is for.
     pub wat: [u8; 32],
+    /// The key that opened the scratch.
     pub payer: Pubkey,
 }
 
 /// A poke was finalized and forwarded to the consumer via CPI.
 #[event]
 pub struct PokeFinalized {
+    /// The key that opened the scratch.
     pub payer: Pubkey,
+    /// The consumer the poke is for.
     pub wat: [u8; 32],
+    /// The URI of the proof, as given to the consumer.
     pub proof_uri: String,
+    /// The program that owns the consumer.
     pub consumer_program: Pubkey,
+    /// The consumer account poked.
     pub consumer: Pubkey,
 }
 
 /// The config owner changed.
 #[event]
 pub struct OwnerUpdated {
+    /// The owner before this call.
     pub old_owner: Pubkey,
+    /// The owner after this call.
     pub new_owner: Pubkey,
 }
 
-/// A validator was added to the registry.
+/// A validator was added to the validator set.
 #[event]
 pub struct ValidatorLifted {
+    /// The validator's EVM address.
     pub validator: [u8; 20],
 }
 
-/// A validator was removed from the registry.
+/// A validator was removed from the validator set.
 #[event]
 pub struct ValidatorDropped {
+    /// The validator's EVM address.
     pub validator: [u8; 20],
 }
 
 /// The signature threshold changed.
 #[event]
 pub struct BarUpdated {
+    /// The threshold before this call.
     pub old_bar: u8,
+    /// The threshold after this call.
     pub new_bar: u8,
 }
 
-/// The registry revision advanced. Open scratches are now stale.
+/// The validator set revision advanced. Open scratches are now stale.
 #[event]
-pub struct RegistryRevBumped {
+pub struct ValidatorSetRevBumped {
+    /// The revision after this call.
     pub new_rev: u64,
 }
 
 //------------------------------------------------------------------------------
 // Errors
 
+/// Why an instruction failed.
 #[error_code]
 pub enum VerifierError {
     // Authority / init
-    #[msg("Initializer is not the program upgrade authority")]
+    /// The signer is not this program's upgrade authority.
+    #[msg("not upgrade authority")]
     NotUpgradeAuthority,
-    #[msg("Caller is not the config owner")]
+    /// The signer is not the config owner.
+    #[msg("not owner")]
     NotOwner,
 
     // Config
-    #[msg("`bar` must be non-zero")]
+    /// A `bar` of zero would let any poke through.
+    #[msg("zero bar")]
     InvalidBar,
 
     // Signatures
-    #[msg("Signature invalid")]
+    /// The signature did not recover an address.
+    #[msg("invalid signature")]
     SignatureInvalid,
 
-    // Registry
-    #[msg("Validator address is zero")]
+    // Validator Set
+    /// The zero address cannot be lifted.
+    #[msg("zero validator")]
     ZeroValidator,
-    #[msg("Validator id slot already taken by a different address")]
+    /// Another address already holds that slot.
+    #[msg("slot taken")]
     ValidatorSlotTaken,
-    #[msg("Recovered address is zero")]
+    /// The signature recovered the zero address.
+    #[msg("zero address recovered")]
     RecoveredAddressIsZero,
-    #[msg("Recovered address is not a registered validator")]
+    /// The recovered address is not a lifted validator.
+    #[msg("unknown validator")]
     UnknownValidator,
 
     // Scratch / poke
-    #[msg("Scratch was opened under an older registry revision")]
+    /// The validator set changed after the scratch was opened.
+    #[msg("stale scratch")]
     StaleScratch,
-    #[msg("Scratch digest does not match the finalized message")]
+    /// The finalized message is not what the scratch holds.
+    #[msg("digest mismatch")]
     ScratchDigestMismatch,
-    #[msg("A validator signed more than once")]
+    /// That validator already signed this digest.
+    #[msg("duplicate signer")]
     DuplicateSigner,
-    #[msg("Signature count is below `bar`")]
+    /// The scratch holds fewer signers than `bar`.
+    #[msg("bar not reached")]
     BarNotReached,
-    #[msg("Finalize wat does not match the scratch wat")]
+    /// The finalized `wat` is not the scratch's.
+    #[msg("wat mismatch")]
     ScratchWatMismatch,
 }
 
@@ -681,7 +768,6 @@ impl From<CryptoError> for VerifierError {
     }
 }
 
-/// Lets a `CryptoResult` be `?`-ed straight into an instruction handler.
 impl From<CryptoError> for Error {
     fn from(e: CryptoError) -> Self {
         VerifierError::from(e).into()
@@ -691,9 +777,22 @@ impl From<CryptoError> for Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     fn zero_cfg() -> Box<VerifierConfig> {
         Box::new(bytemuck::Zeroable::zeroed())
+    }
+
+    /// A scratch holding nothing, as `poke_open` leaves it.
+    fn empty_scratch() -> PokeScratch {
+        PokeScratch {
+            payer: Pubkey::default(),
+            wat: [0u8; 32],
+            digest: [0u8; 32],
+            bloom: [0u64; 4],
+            validator_set_rev: 0,
+            bump: 0,
+        }
     }
 
     #[track_caller]
@@ -725,9 +824,7 @@ mod tests {
     }
 
     /// The zero address is rejected even if the corresponding slot somehow
-    /// holds the zero address. This is the defense-in-depth check for M-2.
-    /// A future change to `lift` that admits the zero address cannot open a
-    /// hole here.
+    /// holds the zero address. This is a defense-in-depth check.
     #[test]
     fn validator_id_of_rejects_zero_address_even_if_slot_matches() {
         let mut cfg = zero_cfg();
@@ -755,5 +852,124 @@ mod tests {
         ];
         cfg.validators[0xAB] = registered;
         assert_err(cfg.validator_id_of(&recovered), "UnknownValidator");
+    }
+
+    //--------------------------------------------------------------------------
+    // PokeScratch
+
+    #[test]
+    fn record_fails_if_id_repeats() {
+        let mut scratch = empty_scratch();
+        scratch.record(7).unwrap();
+        assert_err(scratch.record(7), "DuplicateSigner");
+        assert_eq!(scratch.signer_count(), 1, "the failed call wrote nothing");
+    }
+
+    #[test]
+    fn check_bar_reached_at_and_below_bar() {
+        let mut cfg = zero_cfg();
+        cfg.bar = 2;
+        let mut scratch = empty_scratch();
+
+        assert_err(scratch.check_bar_reached(&cfg), "BarNotReached");
+        scratch.record(1).unwrap();
+        assert_err(scratch.check_bar_reached(&cfg), "BarNotReached");
+
+        scratch.record(2).unwrap();
+        scratch.check_bar_reached(&cfg).unwrap();
+
+        // More than `bar` is still enough.
+        scratch.record(3).unwrap();
+        scratch.check_bar_reached(&cfg).unwrap();
+    }
+
+    #[test]
+    fn check_validator_set_rev_fails_if_revision_moved() {
+        let mut cfg = zero_cfg();
+        let mut scratch = empty_scratch();
+        scratch.validator_set_rev = cfg.validator_set_rev();
+        scratch.check_validator_set_rev(&cfg).unwrap();
+
+        cfg.bump_validator_set_rev();
+        assert_err(scratch.check_validator_set_rev(&cfg), "StaleScratch");
+    }
+
+    //--------------------------------------------------------------------------
+    // VerifierConfig
+
+    /// The revision is bytes, not a `u64`, to keep the `zero_copy` layout free
+    /// of padding.
+    #[test]
+    fn validator_set_rev_round_trips_through_bytes() {
+        let mut cfg = zero_cfg();
+        for rev in [0u64, 1, 255, 256, u64::MAX - 1, u64::MAX] {
+            cfg.validator_set_rev = rev.to_le_bytes();
+            assert_eq!(cfg.validator_set_rev(), rev);
+        }
+    }
+
+    #[test]
+    fn bump_validator_set_rev_saturates_at_max() {
+        let mut cfg = zero_cfg();
+        cfg.bump_validator_set_rev();
+        assert_eq!(cfg.validator_set_rev(), 1);
+
+        cfg.validator_set_rev = u64::MAX.to_le_bytes();
+        cfg.bump_validator_set_rev();
+        assert_eq!(
+            cfg.validator_set_rev(),
+            u64::MAX,
+            "a wrap would unstale every scratch"
+        );
+    }
+
+    //--------------------------------------------------------------------------
+    // Errors
+
+    /// Anchor numbers a user error enum from 6000, in declaration order, so a
+    /// new variant must not move one that exists.
+    #[test]
+    fn error_codes() {
+        for (err, code) in [
+            (VerifierError::NotUpgradeAuthority, 6000),
+            (VerifierError::NotOwner, 6001),
+            (VerifierError::InvalidBar, 6002),
+            (VerifierError::SignatureInvalid, 6003),
+            (VerifierError::ZeroValidator, 6004),
+            (VerifierError::ValidatorSlotTaken, 6005),
+            (VerifierError::RecoveredAddressIsZero, 6006),
+            (VerifierError::UnknownValidator, 6007),
+            (VerifierError::StaleScratch, 6008),
+            (VerifierError::ScratchDigestMismatch, 6009),
+            (VerifierError::DuplicateSigner, 6010),
+            (VerifierError::BarNotReached, 6011),
+            (VerifierError::ScratchWatMismatch, 6012),
+        ] {
+            assert_eq!(u32::from(err), code, "{err:?}");
+        }
+    }
+
+    //--------------------------------------------------------------------------
+    // Properties
+
+    proptest! {
+        #[test]
+        fn prop_record_sets_one_bit_per_id(id: u8) {
+            let mut scratch = empty_scratch();
+            scratch.record(id).unwrap();
+            prop_assert_eq!(scratch.signer_count(), 1);
+            prop_assert!(scratch.record(id).is_err());
+        }
+
+        #[test]
+        fn prop_record_counts_distinct_ids(
+            ids in prop::collection::hash_set(any::<u8>(), 0..=64),
+        ) {
+            let mut scratch = empty_scratch();
+            for &id in &ids {
+                scratch.record(id).unwrap();
+            }
+            prop_assert_eq!(scratch.signer_count() as usize, ids.len());
+        }
     }
 }

@@ -1,8 +1,5 @@
 name: Release
 
-# A tag `v*` makes the release artifacts: each program built twice in the
-# fixed image of verify/Dockerfile, the hash of each, and a checksum file.
-
 on:
   push:
     tags: ["v*"]
@@ -10,48 +7,110 @@ on:
 permissions:
   contents: write
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
   artifacts:
     name: Verifiable artifacts
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Refuse a tag that is not on main
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD; then
+            echo "tag ${GITHUB_REF_NAME} is not on main" >&2
+            exit 1
+          fi
+
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: false
+          cache-bin: false
 
-      # Twice: the second build must give the same bytes.
-      - name: Build twice in the fixed image
-        run: cargo xtask verify --twice --hashes-out target/verify/deploy/HASHES.txt
+      - name: Read pinned versions
+        run: cargo run -q -p xtask -- toolchain >> "$GITHUB_ENV"
 
-      - name: Checksum the files
-        working-directory: target/verify/deploy
-        run: sha256sum *.so > SHA256SUMS
+      - name: Cache Solana tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.local/share/solana
+            ~/.cache/solana
+          key: ${{ runner.os }}-solana-${{ env.AGAVE }}-${{ env.BUILD_SBF }}-${{ env.PLATFORM_TOOLS }}
 
-      - name: Write the release notes
+      - name: Cache Anchor CLI
+        id: anchor
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/anchor
+          key: ${{ runner.os }}-anchor-${{ env.ANCHOR }}
+
+      - name: Cache solana-verify
+        id: solana-verify
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/solana-verify
+          key: ${{ runner.os }}-solana-verify-${{ env.SOLANA_VERIFY }}
+
+      - name: Install Solana tools
+        run: |
+          BIN="$HOME/.local/share/solana/install/active_release/bin"
+          if [ ! -x "$BIN/solana" ]; then
+            sh -c "$(curl -sSfL "https://release.anza.xyz/v${AGAVE}/install")"
+          fi
+          echo "$BIN" >> "$GITHUB_PATH"
+
+      - name: Install Anchor
+        if: steps.anchor.outputs.cache-hit != 'true'
+        run: cargo install --git https://github.com/coral-xyz/anchor
+             --tag "v${ANCHOR}" anchor-cli --locked
+
+      - name: Install solana-verify
+        if: steps.solana-verify.outputs.cache-hit != 'true'
+        run: cargo install solana-verify --version "${SOLANA_VERIFY}" --locked
+
+      - name: Build IDLs
+        run: cargo xtask idl
+
+      - name: Build each program repeatably
+        run: cargo xtask build-verifiable --store-hashes HASHES.txt
+
+      - name: Checksum artifacts
+        run: (cd target/deploy && sha256sum *.so) > SHA256SUMS
+
+      - name: Write release notes
         run: |
           {
             echo "## Program hashes"
             echo
-            echo "SHA-256 of each ELF with trailing zeroes removed, the value"
-            echo "\`solana-verify get-program-hash\` reports for a deployed program."
-            echo
             echo '| program | id | hash |'
             echo '|---|---|---|'
-            awk '{ print "| " $1 " | `" $2 "` | `" $3 "` |" }' target/verify/deploy/HASHES.txt
+            awk 'NF { print "| " $1 " | `" $2 "` | `" $3 "` |" }' HASHES.txt
             echo
-            echo "Built twice from \`${GITHUB_SHA}\` in the image of \`verify/Dockerfile\`."
-            echo "Compare a cluster with \`cargo xtask verify --against <rpc-url>\` at this tag."
+            echo "Built from \`${GITHUB_SHA}\` with solana-verify ${SOLANA_VERIFY}, which"
+            echo "compiles in a container pinned by digest. Run \`cargo xtask build-verifiable\` at"
+            echo "this tag to reproduce the table."
           } > notes.md
           cat notes.md >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Attach the artifacts to the release
+      - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
+            gh release create "$GITHUB_REF_NAME" --verify-tag \
+              --title "$GITHUB_REF_NAME" --notes-file notes.md
           fi
           gh release upload "$GITHUB_REF_NAME" --clobber \
-            target/verify/deploy/*.so \
-            target/verify/deploy/HASHES.txt \
-            target/verify/deploy/SHA256SUMS
+            target/deploy/*.so \
+            HASHES.txt \
+            SHA256SUMS \
+            target/idl/*.json

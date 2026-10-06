@@ -5,12 +5,14 @@ members = [
     "programs/uscribes/single_val/router",
     "crates/consumer-interface",
     "tests",
-    "tests/forwarder",
-    "tests/rogue",
+    "tests/rogue-verifier",
     "sdk/single_val",
     "xtask",
 ]
 resolver = "2"
+
+[workspace.metadata.cli]
+solana = "4.1.1"
 
 [profile.release]
 overflow-checks = true

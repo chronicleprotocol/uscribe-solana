@@ -7,9 +7,9 @@ resolution = true
 skip-lint = false
 
 [programs.localnet]
-uscribe_single_val_consumer = "3GuVb3xKXzGaMq2vc2koewLkuQvaLGACe6kpxNoFoQ9p"
-uscribe_single_val_router = "4rwYTjb2pjZdGYrsHseCXhBLGHr7MyPRxi6pgyqefkqi"
-verifier = "GGSyn1H7HAuw9cKs59rKsmaDyMxX6rY26WwX8ByQWL9o"
+uscribe_single_val_consumer = "ApNXa7xDPsx6SGsdap56t8Wn8FAtJQjHcFHhKtzYM67W"
+uscribe_single_val_router = "Fp6eJ9m1rNBAH73Y5G1YL8RjPNcZfPqgHNkM6wTkeSai"
+uscribe_verifier = "BWbq7GfmW6C2Sfyxb2TLiTgdZknnopDYCJWEiKivQMV4"
 
 [provider]
 cluster = "localnet"
