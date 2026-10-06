@@ -204,7 +204,6 @@ pub mod single_val {
         use solana_sdk_ids::system_program;
         use uscribe_single_val_consumer as program;
         use uscribe_single_val_router as router;
-        use uscribe_verifier::VerifierConfig;
 
         use crate::env::program_data_address;
 
@@ -214,7 +213,6 @@ pub mod single_val {
                 accounts: program::accounts::InitFactory {
                     factory: program::Factory::find_pda().0,
                     verifier_program: uscribe_verifier::ID,
-                    verifier_config: VerifierConfig::find_pda().0,
                     router_program: router::ID,
                     payer,
                     program: program::ID,

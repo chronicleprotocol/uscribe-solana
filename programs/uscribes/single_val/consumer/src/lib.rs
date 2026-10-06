@@ -141,13 +141,11 @@ pub mod uscribe_single_val_consumer {
     /// Fails if:
     /// * The factory exists already
     /// * `verifier_program` or `router_program` is not executable
-    /// * `verifier_program` does not own `verifier_config`
     ///
     /// Only callable by the program upgrade authority.
     pub fn init_factory(ctx: Context<InitFactory>) -> Result<()> {
         let f = &mut ctx.accounts.factory;
         f.verifier_program = ctx.accounts.verifier_program.key();
-        f.verifier_config = ctx.accounts.verifier_config.key();
         f.router_program = ctx.accounts.router_program.key();
         f.bump = ctx.bumps.factory;
         Ok(())
@@ -179,7 +177,6 @@ pub mod uscribe_single_val_consumer {
 
         let wat = keccak::hash(name.as_bytes()).to_bytes();
         let verifier_program = ctx.accounts.factory.verifier_program;
-        let verifier_config = ctx.accounts.factory.verifier_config;
         let router_program = ctx.accounts.factory.router_program;
         let creator = ctx.accounts.creator.key();
         let router = ctx.accounts.router.key();
@@ -187,13 +184,11 @@ pub mod uscribe_single_val_consumer {
         let child = &mut ctx.accounts.child;
         child.wat = wat;
         child.verifier_program = verifier_program;
-        child.verifier_config = verifier_config;
         child.router_program = router_program;
         child.router = router;
         child.creator = creator;
         child.nonce = nonce;
         child.decimals = Consumer::DECIMALS;
-        child.bump = ctx.bumps.child;
         child.name = name.clone();
         child.proof_uri = String::new();
         emit!(Created {
@@ -201,7 +196,6 @@ pub mod uscribe_single_val_consumer {
             name,
             decimals: Consumer::DECIMALS,
             verifier_program,
-            verifier_config,
             router,
             consumer: child.key(),
             creator,
@@ -347,8 +341,6 @@ pub struct Factory {
     /// The verifier program this factory trusts. Its poke signer signs
     /// each `poke` CPI.
     pub verifier_program: Pubkey,
-    /// The verifier config PDA. It holds the validator set and `bar`.
-    pub verifier_config: Pubkey,
     /// The router program that each consumer tells to pull.
     pub router_program: Pubkey,
     /// PDA bump seed.
@@ -386,8 +378,6 @@ pub struct Consumer {
     /// The verifier program this consumer is poked by, copied from the
     /// factory. Its poke signer for the message signs each `poke`.
     pub verifier_program: Pubkey,
-    /// The verifier config PDA, copied from the factory.
-    pub verifier_config: Pubkey,
     /// The router program, copied from the factory.
     pub router_program: Pubkey,
     /// The creator of the PDA.
@@ -399,8 +389,6 @@ pub struct Consumer {
     pub nonce: u64,
     /// The decimal places of `val`. Always [`Self::DECIMALS`].
     pub decimals: u8,
-    /// PDA bump seed.
-    pub bump: u8,
     /// The oracle name, for example `ETH/USD`.
     #[max_len(MAX_LEN_NAME)]
     pub name: String,
@@ -450,13 +438,9 @@ pub struct InitFactory<'info> {
     pub factory: Account<'info, Factory>,
 
     /// The verifier program this factory binds to.
-    /// CHECK: must be executable, and must own `verifier_config`.
+    /// CHECK: must be executable.
     #[account(executable)]
     pub verifier_program: UncheckedAccount<'info>,
-    /// The verifier config PDA.
-    /// CHECK: the `owner` constraint checks it.
-    #[account(owner = verifier_program.key())]
-    pub verifier_config: UncheckedAccount<'info>,
 
     /// The router program that consumers call to pull. It is bound here, not
     /// per consumer. Anyone can call `create`, thus a caller must not be able
@@ -539,8 +523,6 @@ pub struct Created {
     pub decimals: u8,
     /// The verifier program the consumer trusts.
     pub verifier_program: Pubkey,
-    /// The verifier config holding the validator set.
-    pub verifier_config: Pubkey,
     /// The router this consumer tells to pull.
     pub router: Pubkey,
     /// The consumer account.

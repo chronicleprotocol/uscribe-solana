@@ -115,7 +115,6 @@ pub mod uscribe_single_val_router {
         router.creator = creator;
         router.nonce = nonce;
         router.decimals = Router::DECIMALS;
-        router.bump = ctx.bumps.router;
         router.name = name.clone();
         emit!(Created {
             wat,
@@ -341,8 +340,6 @@ pub struct Router {
     pub nonce: u64,
     /// The decimal precision of `val`. Always [`Router::DECIMALS`].
     pub decimals: u8,
-    /// PDA bump seed.
-    pub bump: u8,
     /// The name, for example `ETH/USD`.
     #[max_len(MAX_LEN_NAME)]
     pub name: String,
@@ -636,13 +633,11 @@ mod tests {
             poke_age,
             poke_slot,
             verifier_program: Pubkey::new_unique(),
-            verifier_config: Pubkey::new_unique(),
             router_program: crate::ID,
             router: Pubkey::new_unique(),
             creator: Pubkey::new_unique(),
             nonce: 3,
             decimals: Consumer::DECIMALS,
-            bump: 255,
             name: "ETH/USD".into(),
             proof_uri: "ipfs://demo".into(),
         };
@@ -664,7 +659,6 @@ mod tests {
             creator: Pubkey::new_unique(),
             nonce: 11,
             decimals: Router::DECIMALS,
-            bump: 254,
             name: "ETH/USD".into(),
         }
     }
@@ -720,13 +714,11 @@ mod tests {
             poke_age: 1_784_620_007,
             poke_slot: 123_456_789,
             verifier_program: Pubkey::new_unique(),
-            verifier_config: Pubkey::new_unique(),
             router_program: crate::ID,
             router: Pubkey::new_unique(),
             creator: Pubkey::new_unique(),
             nonce: 3,
             decimals: 18,
-            bump: 255,
             name: "ETH/USD".into(),
             proof_uri: "ipfs://demo".into(),
         };
