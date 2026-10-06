@@ -51,7 +51,7 @@ pub mod verifier {
 
     use crate::env::program_data_address;
 
-    pub fn init(owner: Pubkey, payer: Pubkey) -> Instruction {
+    pub fn init(authority: Pubkey, payer: Pubkey) -> Instruction {
         Instruction {
             program_id: program::ID,
             accounts: program::accounts::Init {
@@ -62,36 +62,36 @@ pub mod verifier {
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
-            data: program::instruction::Init { owner }.data(),
+            data: program::instruction::Init { authority }.data(),
         }
     }
 
     //--------------------------------------------------------------------------
     // Management
 
-    pub fn set_owner(authority: Pubkey, new_owner: Pubkey) -> Instruction {
-        owner_gated(
+    pub fn set_authority(authority: Pubkey, new_authority: Pubkey) -> Instruction {
+        authority_gated(
             authority,
-            program::instruction::SetOwner { new_owner }.data(),
+            program::instruction::SetAuthority { new_authority }.data(),
         )
     }
 
     pub fn set_bar(authority: Pubkey, bar: u8) -> Instruction {
-        owner_gated(authority, program::instruction::SetBar { bar }.data())
+        authority_gated(authority, program::instruction::SetBar { bar }.data())
     }
 
     pub fn lift(authority: Pubkey, validators: Vec<[u8; 20]>) -> Instruction {
-        owner_gated(authority, program::instruction::Lift { validators }.data())
+        authority_gated(authority, program::instruction::Lift { validators }.data())
     }
 
     pub fn drop(authority: Pubkey, ids: Vec<u8>) -> Instruction {
-        owner_gated(authority, program::instruction::Drop { ids }.data())
+        authority_gated(authority, program::instruction::Drop { ids }.data())
     }
 
-    fn owner_gated(authority: Pubkey, data: Vec<u8>) -> Instruction {
+    fn authority_gated(authority: Pubkey, data: Vec<u8>) -> Instruction {
         Instruction {
             program_id: program::ID,
-            accounts: program::accounts::OwnerOnly {
+            accounts: program::accounts::AuthorityOnly {
                 config: VerifierConfig::find_pda().0,
                 authority,
             }
@@ -290,7 +290,7 @@ pub mod single_val {
 
         use crate::env::program_data_address;
 
-        pub fn init_factory(owner: Pubkey, payer: Pubkey) -> Instruction {
+        pub fn init_factory(authority: Pubkey, payer: Pubkey) -> Instruction {
             Instruction {
                 program_id: program::ID,
                 accounts: program::accounts::InitFactory {
@@ -301,7 +301,7 @@ pub mod single_val {
                     system_program: system_program::ID,
                 }
                 .to_account_metas(None),
-                data: program::instruction::InitFactory { owner }.data(),
+                data: program::instruction::InitFactory { authority }.data(),
             }
         }
 
@@ -343,15 +343,15 @@ pub mod single_val {
             }
         }
 
-        pub fn set_owner(authority: Pubkey, new_owner: Pubkey) -> Instruction {
+        pub fn set_authority(authority: Pubkey, new_authority: Pubkey) -> Instruction {
             Instruction {
                 program_id: program::ID,
-                accounts: program::accounts::SetOwner {
+                accounts: program::accounts::SetAuthority {
                     factory: program::Factory::find_pda().0,
                     authority,
                 }
                 .to_account_metas(None),
-                data: program::instruction::SetOwner { new_owner }.data(),
+                data: program::instruction::SetAuthority { new_authority }.data(),
             }
         }
 

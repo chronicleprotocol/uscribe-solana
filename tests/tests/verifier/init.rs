@@ -11,7 +11,7 @@ fn env() -> Env {
 }
 
 fn send_init(env: &mut Env) -> TxResult {
-    let ix = ix::verifier::init(env.verifier_owner.pubkey(), env.payer.pubkey());
+    let ix = ix::verifier::init(env.verifier_authority.pubkey(), env.payer.pubkey());
     env.send(ix, &[])
 }
 
@@ -21,7 +21,7 @@ fn init() {
     send_init(&mut env).unwrap();
 
     let cfg: VerifierConfig = env.load(&VerifierConfig::find_pda().0);
-    assert_eq!(cfg.owner, env.verifier_owner.pubkey());
+    assert_eq!(cfg.authority, env.verifier_authority.pubkey());
     assert_eq!(cfg.validator_set_rev, [0u8; 8]);
     assert!(cfg.validators.iter().all(|v| *v == [0u8; 20]));
 }
@@ -38,7 +38,7 @@ fn init_sets_bar_to_max() {
 #[test]
 fn init_fails_if_payer_is_not_upgrade_authority() {
     let mut env = env();
-    let ix = ix::verifier::init(env.verifier_owner.pubkey(), env.outsider.pubkey());
+    let ix = ix::verifier::init(env.verifier_authority.pubkey(), env.outsider.pubkey());
     let outsider = env.outsider.insecure_clone();
     assert_err(env.send(ix, &[&outsider]), "NotUpgradeAuthority");
 }
@@ -46,7 +46,7 @@ fn init_fails_if_payer_is_not_upgrade_authority() {
 #[test]
 fn init_fails_if_program_data_is_another_programs() {
     let mut env = env();
-    let mut ix = ix::verifier::init(env.verifier_owner.pubkey(), env.payer.pubkey());
+    let mut ix = ix::verifier::init(env.verifier_authority.pubkey(), env.payer.pubkey());
     swap(
         &mut ix,
         program_data_address(&uscribe_verifier::ID),
@@ -63,13 +63,13 @@ fn init_fails_if_already_initialized() {
 }
 
 #[test]
-fn init_emits_owner_updated_and_bar_updated() {
+fn init_emits_authority_updated_and_bar_updated() {
     let mut env = env();
     let meta = send_init(&mut env).unwrap();
 
-    let owner: uscribe_verifier::OwnerUpdated = event_of(&meta);
-    assert_eq!(owner.old_owner, Pubkey::default());
-    assert_eq!(owner.new_owner, env.verifier_owner.pubkey());
+    let authority: uscribe_verifier::AuthorityUpdated = event_of(&meta);
+    assert_eq!(authority.old_authority, Pubkey::default());
+    assert_eq!(authority.new_authority, env.verifier_authority.pubkey());
 
     let bar: uscribe_verifier::BarUpdated = event_of(&meta);
     assert_eq!((bar.old_bar, bar.new_bar), (0, u8::MAX));

@@ -1,4 +1,4 @@
-//! `verifier.set_owner`, `verifier.set_bar` ,`verifier.lift` and
+//! `verifier.set_authority`, `verifier.set_bar` ,`verifier.lift` and
 //! `verifier.drop`
 
 use anchor_lang::prelude::Pubkey;
@@ -18,65 +18,68 @@ fn config(env: &Env) -> VerifierConfig {
 }
 
 //------------------------------------------------------------------------------
-// set_owner
+// set_authority
 
-fn send_set_owner(env: &mut Env, authority: &Keypair, new_owner: Pubkey) -> TxResult {
-    let ix = ix::verifier::set_owner(authority.pubkey(), new_owner);
+fn send_set_authority(env: &mut Env, authority: &Keypair, new_authority: Pubkey) -> TxResult {
+    let ix = ix::verifier::set_authority(authority.pubkey(), new_authority);
     env.send(ix, &[authority])
 }
 
 #[test]
-fn set_owner() {
+fn set_authority() {
     let mut env = env();
-    let authority = env.verifier_owner.insecure_clone();
-    let new_owner = env.outsider.pubkey();
-    send_set_owner(&mut env, &authority, new_owner).unwrap();
+    let authority = env.verifier_authority.insecure_clone();
+    let new_authority = env.outsider.pubkey();
+    send_set_authority(&mut env, &authority, new_authority).unwrap();
 
-    assert_eq!(config(&env).owner, new_owner);
+    assert_eq!(config(&env).authority, new_authority);
 }
 
 #[test]
-fn set_owner_is_owner_gated() {
+fn set_authority_is_authority_gated() {
     let mut env = env();
     let outsider = env.outsider.insecure_clone();
     assert_err(
-        send_set_owner(&mut env, &outsider, outsider.pubkey()),
-        "NotOwner",
+        send_set_authority(&mut env, &outsider, outsider.pubkey()),
+        "NotAuthority",
     );
 }
 
 #[test]
-fn set_owner_revokes_old_owner() {
+fn set_authority_revokes_old_authority() {
     let mut env = env();
-    let old = env.verifier_owner.insecure_clone();
+    let old = env.verifier_authority.insecure_clone();
     let new = env.outsider.insecure_clone();
-    send_set_owner(&mut env, &old, new.pubkey()).unwrap();
+    send_set_authority(&mut env, &old, new.pubkey()).unwrap();
 
-    assert_err(send_set_owner(&mut env, &old, old.pubkey()), "NotOwner");
-    send_set_owner(&mut env, &new, old.pubkey()).unwrap();
-    assert_eq!(config(&env).owner, old.pubkey());
+    assert_err(
+        send_set_authority(&mut env, &old, old.pubkey()),
+        "NotAuthority",
+    );
+    send_set_authority(&mut env, &new, old.pubkey()).unwrap();
+    assert_eq!(config(&env).authority, old.pubkey());
 }
 
 #[test]
-fn set_owner_emits_owner_updated() {
+fn set_authority_emits_authority_updated() {
     let mut env = env();
-    let authority = env.verifier_owner.insecure_clone();
-    let new_owner = env.outsider.pubkey();
-    let meta = send_set_owner(&mut env, &authority, new_owner).unwrap();
+    let authority = env.verifier_authority.insecure_clone();
+    let new_authority = env.outsider.pubkey();
+    let meta = send_set_authority(&mut env, &authority, new_authority).unwrap();
 
-    let ev: verifier::OwnerUpdated = event_of(&meta);
-    assert_eq!(ev.old_owner, authority.pubkey());
-    assert_eq!(ev.new_owner, new_owner);
+    let ev: verifier::AuthorityUpdated = event_of(&meta);
+    assert_eq!(ev.old_authority, authority.pubkey());
+    assert_eq!(ev.new_authority, new_authority);
 }
 
 #[test]
-fn set_owner_emits_nothing_if_owner_is_unchanged() {
+fn set_authority_emits_nothing_if_authority_is_unchanged() {
     let mut env = env();
-    let authority = env.verifier_owner.insecure_clone();
-    let meta = send_set_owner(&mut env, &authority, authority.pubkey()).unwrap();
+    let authority = env.verifier_authority.insecure_clone();
+    let meta = send_set_authority(&mut env, &authority, authority.pubkey()).unwrap();
 
-    assert!(events_of::<verifier::OwnerUpdated>(&meta).is_empty());
-    assert_eq!(config(&env).owner, authority.pubkey());
+    assert!(events_of::<verifier::AuthorityUpdated>(&meta).is_empty());
+    assert_eq!(config(&env).authority, authority.pubkey());
 }
 
 //------------------------------------------------------------------------------
@@ -90,26 +93,26 @@ fn send_set_bar(env: &mut Env, authority: &Keypair, bar: u8) -> TxResult {
 #[test]
 fn set_bar() {
     let mut env = env();
-    let authority = env.verifier_owner.insecure_clone();
+    let authority = env.verifier_authority.insecure_clone();
     send_set_bar(&mut env, &authority, setup::BAR + 1).unwrap();
 
     assert_eq!(config(&env).bar, setup::BAR + 1);
 }
 
 #[test]
-fn set_bar_is_owner_gated() {
+fn set_bar_is_authority_gated() {
     let mut env = env();
     let outsider = env.outsider.insecure_clone();
     assert_err(
         send_set_bar(&mut env, &outsider, setup::BAR + 1),
-        "NotOwner",
+        "NotAuthority",
     );
 }
 
 #[test]
 fn set_bar_fails_if_bar_is_zero() {
     let mut env = env();
-    let authority = env.verifier_owner.insecure_clone();
+    let authority = env.verifier_authority.insecure_clone();
     assert_err(send_set_bar(&mut env, &authority, 0), "InvalidBar");
     assert_eq!(config(&env).bar, setup::BAR);
 }
@@ -117,7 +120,7 @@ fn set_bar_fails_if_bar_is_zero() {
 #[test]
 fn set_bar_emits_bar_updated() {
     let mut env = env();
-    let authority = env.verifier_owner.insecure_clone();
+    let authority = env.verifier_authority.insecure_clone();
     let meta = send_set_bar(&mut env, &authority, setup::BAR + 1).unwrap();
 
     let ev: verifier::BarUpdated = event_of(&meta);
@@ -127,7 +130,7 @@ fn set_bar_emits_bar_updated() {
 #[test]
 fn set_bar_emits_nothing_if_bar_is_unchanged() {
     let mut env = env();
-    let authority = env.verifier_owner.insecure_clone();
+    let authority = env.verifier_authority.insecure_clone();
     let meta = send_set_bar(&mut env, &authority, setup::BAR).unwrap();
 
     assert!(events_of::<verifier::BarUpdated>(&meta).is_empty());
@@ -145,7 +148,7 @@ fn send_lift(env: &mut Env, authority: &Keypair, validators: &[[u8; 20]]) -> TxR
 #[test]
 fn lift() {
     let mut env = env();
-    let authority = env.verifier_owner.insecure_clone();
+    let authority = env.verifier_authority.insecure_clone();
     let addr = validator(0x07).addr;
     send_lift(&mut env, &authority, &[addr]).unwrap();
 
@@ -160,7 +163,7 @@ fn lift() {
 #[test]
 fn lift_many() {
     let mut env = env();
-    let authority = env.verifier_owner.insecure_clone();
+    let authority = env.verifier_authority.insecure_clone();
     let addrs = [
         validator(0x01).addr,
         validator(0x02).addr,
@@ -176,19 +179,19 @@ fn lift_many() {
 }
 
 #[test]
-fn lift_is_owner_gated() {
+fn lift_is_authority_gated() {
     let mut env = env();
     let outsider = env.outsider.insecure_clone();
     assert_err(
         send_lift(&mut env, &outsider, &[validator(0x07).addr]),
-        "NotOwner",
+        "NotAuthority",
     );
 }
 
 #[test]
 fn lift_fails_if_validator_is_zero() {
     let mut env = env();
-    let authority = env.verifier_owner.insecure_clone();
+    let authority = env.verifier_authority.insecure_clone();
     assert_err(
         send_lift(&mut env, &authority, &[[0u8; 20]]),
         "ZeroValidator",
@@ -198,7 +201,7 @@ fn lift_fails_if_validator_is_zero() {
 #[test]
 fn lift_fails_if_slot_is_taken() {
     let mut env = env();
-    let authority = env.verifier_owner.insecure_clone();
+    let authority = env.verifier_authority.insecure_clone();
     let first = validator(0x07).addr;
     send_lift(&mut env, &authority, &[first]).unwrap();
 
@@ -212,7 +215,7 @@ fn lift_fails_if_slot_is_taken() {
 #[test]
 fn lift_emits_validator_lifted_and_validator_set_rev_bumped() {
     let mut env = env();
-    let authority = env.verifier_owner.insecure_clone();
+    let authority = env.verifier_authority.insecure_clone();
     let addr = validator(0x07).addr;
     let meta = send_lift(&mut env, &authority, &[addr]).unwrap();
 
@@ -225,7 +228,7 @@ fn lift_emits_validator_lifted_and_validator_set_rev_bumped() {
 #[test]
 fn lift_emits_nothing_if_validator_is_already_lifted() {
     let mut env = env();
-    let authority = env.verifier_owner.insecure_clone();
+    let authority = env.verifier_authority.insecure_clone();
     let addr = validator(0x07).addr;
     send_lift(&mut env, &authority, &[addr]).unwrap();
     let meta = send_lift(&mut env, &authority, &[addr]).unwrap();
@@ -246,7 +249,7 @@ fn send_drop(env: &mut Env, authority: &Keypair, ids: &[u8]) -> TxResult {
 #[test]
 fn drop() {
     let mut env = env();
-    let authority = env.verifier_owner.insecure_clone();
+    let authority = env.verifier_authority.insecure_clone();
     send_lift(&mut env, &authority, &[validator(0x07).addr]).unwrap();
     send_drop(&mut env, &authority, &[0x07]).unwrap();
 
@@ -256,19 +259,19 @@ fn drop() {
 }
 
 #[test]
-fn drop_is_owner_gated() {
+fn drop_is_authority_gated() {
     let mut env = env();
-    let authority = env.verifier_owner.insecure_clone();
+    let authority = env.verifier_authority.insecure_clone();
     send_lift(&mut env, &authority, &[validator(0x07).addr]).unwrap();
 
     let outsider = env.outsider.insecure_clone();
-    assert_err(send_drop(&mut env, &outsider, &[0x07]), "NotOwner");
+    assert_err(send_drop(&mut env, &outsider, &[0x07]), "NotAuthority");
 }
 
 #[test]
 fn drop_frees_slot() {
     let mut env = env();
-    let authority = env.verifier_owner.insecure_clone();
+    let authority = env.verifier_authority.insecure_clone();
     send_lift(&mut env, &authority, &[validator(0x07).addr]).unwrap();
     send_drop(&mut env, &authority, &[0x07]).unwrap();
 
@@ -280,7 +283,7 @@ fn drop_frees_slot() {
 #[test]
 fn drop_emits_validator_dropped_and_validator_set_rev_bumped() {
     let mut env = env();
-    let authority = env.verifier_owner.insecure_clone();
+    let authority = env.verifier_authority.insecure_clone();
     let addr = validator(0x07).addr;
     send_lift(&mut env, &authority, &[addr]).unwrap();
     let meta = send_drop(&mut env, &authority, &[0x07]).unwrap();
@@ -294,7 +297,7 @@ fn drop_emits_validator_dropped_and_validator_set_rev_bumped() {
 #[test]
 fn drop_emits_nothing_if_slot_is_empty() {
     let mut env = env();
-    let authority = env.verifier_owner.insecure_clone();
+    let authority = env.verifier_authority.insecure_clone();
     let meta = send_drop(&mut env, &authority, &[0x07]).unwrap();
 
     assert!(events_of::<verifier::ValidatorDropped>(&meta).is_empty());

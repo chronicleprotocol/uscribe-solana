@@ -1,7 +1,7 @@
 //! `router.pull`
 //!
 //! A consumer is linked to one router for life and its pokes keep that router
-//! current. An owner may point further routers at the same consumer, and
+//! current. An authority may point further routers at the same consumer, and
 //! nothing pokes those. `pull` is permissionless so that anyone can bring one
 //! of them up to date.
 
@@ -27,11 +27,11 @@ fn env() -> (Env, Pubkey) {
     .unwrap();
     let spare = router::Router::find_pda(&payer, sv::NEXT_FREE_NONCE).0;
 
-    let owner = env.router_owner.insecure_clone();
+    let authority = env.router_authority.insecure_clone();
     let target = sv::consumer_pda(&env);
     env.send(
-        ix::single_val::router::set_consumer(spare, consumer::ID, target, owner.pubkey()),
-        &[&owner],
+        ix::single_val::router::set_consumer(spare, consumer::ID, target, authority.pubkey()),
+        &[&authority],
     )
     .unwrap();
 

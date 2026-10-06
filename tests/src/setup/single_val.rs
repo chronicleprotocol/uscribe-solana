@@ -47,7 +47,7 @@ pub fn wired() -> Env {
     env.send(ix::single_val::consumer::init_factory(payer), &[])
         .unwrap();
     env.send(
-        ix::single_val::router::init_factory(env.router_owner.pubkey(), payer),
+        ix::single_val::router::init_factory(env.router_authority.pubkey(), payer),
         &[],
     )
     .unwrap();
@@ -69,7 +69,7 @@ pub fn wired() -> Env {
 /// Links the router to its consumer, which is the arrangement a live oracle has.
 ///
 /// This is the creator's one free call. Relinking a router that is already
-/// linked is `set_consumer`, and only the owner may do it.
+/// linked is `set_consumer`, and only the authority may do it.
 pub fn init_router(env: &mut Env) {
     let payer = env.payer.pubkey();
     let ix = ix::single_val::router::init_router(

@@ -63,11 +63,14 @@ fn scratch(env: &Env, relay: &Keypair) -> PokeScratch {
     env.fetch(&PokeScratch::find_pda(&relay.pubkey(), &wat).0)
 }
 
-/// Sets the signature threshold, as the verifier owner does.
+/// Sets the signature threshold, as the verifier authority does.
 fn set_bar(env: &mut Env, bar: u8) {
-    let owner = env.verifier_owner.insecure_clone();
-    env.send(ix::verifier::set_bar(owner.pubkey(), bar), &[&owner])
-        .unwrap();
+    let authority = env.verifier_authority.insecure_clone();
+    env.send(
+        ix::verifier::set_bar(authority.pubkey(), bar),
+        &[&authority],
+    )
+    .unwrap();
 }
 
 //------------------------------------------------------------------------------
@@ -120,16 +123,16 @@ fn consumer_rejects_replayed_pokes() {
 fn consumer_rejects_offboarded_validator_signatures() {
     let mut env = env();
     let relay = env.payer.insecure_clone();
-    let owner = env.verifier_owner.insecure_clone();
+    let authority = env.verifier_authority.insecure_clone();
 
     // A third validator, so the set still reaches `bar` once one is dropped.
     let spare = 0x03;
-    let lift = ix::verifier::lift(owner.pubkey(), vec![validator(spare).addr]);
-    env.send(lift, &[&owner]).unwrap();
+    let lift = ix::verifier::lift(authority.pubkey(), vec![validator(spare).addr]);
+    env.send(lift, &[&authority]).unwrap();
 
     let offboarded = sv::LIFTED[0];
-    let drop = ix::verifier::drop(owner.pubkey(), vec![offboarded]);
-    env.send(drop, &[&owner]).unwrap();
+    let drop = ix::verifier::drop(authority.pubkey(), vec![offboarded]);
+    env.send(drop, &[&authority]).unwrap();
 
     let args = args(sv::VAL, sv::AGE);
     open(&mut env, &relay, &args).unwrap();

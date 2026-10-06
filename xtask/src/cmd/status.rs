@@ -74,7 +74,7 @@ pub fn run(repo: &Path, url: &str) -> Result<()> {
                 .iter()
                 .filter(|v| **v != [0u8; 20])
                 .count();
-            println!("  {:<W$} {}", "owner", config.owner);
+            println!("  {:<W$} {}", "authority", config.authority);
             println!("  {:<W$} {} of {lifted}", "security", config.bar);
         }
         None => println!("  not initialized"),
@@ -90,7 +90,7 @@ pub fn run(repo: &Path, url: &str) -> Result<()> {
     match account(&rpc, &router::Factory::find_pda().0)? {
         Some(data) => {
             let factory = router::Factory::deserialize(&mut &data[8..])?;
-            println!("  {:<W$} {}", "owner", factory.owner);
+            println!("  {:<W$} {}", "authority", factory.authority);
         }
         None => println!("  not initialized"),
     }

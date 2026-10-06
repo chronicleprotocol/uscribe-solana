@@ -11,8 +11,10 @@ fn env() -> Env {
 }
 
 fn send_init_factory(env: &mut Env) -> TxResult {
-    let ix = ix::single_val::router::init_factory(env.router_owner.pubkey(), env.payer.pubkey());
-    env.send(ix, &[])
+    env.send(
+        ix::single_val::router::init_factory(env.router_authority.pubkey(), env.payer.pubkey()),
+        &[],
+    )
 }
 
 #[test]
@@ -21,23 +23,31 @@ fn init_factory() {
     send_init_factory(&mut env).unwrap();
 
     let factory: router::Factory = env.fetch(&router::Factory::find_pda().0);
-    assert_eq!(factory.owner, env.router_owner.pubkey());
+    assert_eq!(factory.authority, env.router_authority.pubkey());
     assert_eq!(factory.bump, router::Factory::find_pda().1);
 }
 
 #[test]
 fn init_factory_fails_if_payer_is_not_upgrade_authority() {
     let mut env = env();
-    let ix = ix::single_val::router::init_factory(env.router_owner.pubkey(), env.outsider.pubkey());
     let outsider = env.outsider.insecure_clone();
-    assert_err(env.send(ix, &[&outsider]), "NotUpgradeAuthority");
+    assert_err(
+        env.send(
+            ix::single_val::router::init_factory(
+                env.router_authority.pubkey(),
+                env.outsider.pubkey(),
+            ),
+            &[&outsider],
+        ),
+        "NotUpgradeAuthority",
+    );
 }
 
 #[test]
 fn init_factory_fails_if_program_data_is_another_programs() {
     let mut env = env();
     let mut ix =
-        ix::single_val::router::init_factory(env.router_owner.pubkey(), env.payer.pubkey());
+        ix::single_val::router::init_factory(env.router_authority.pubkey(), env.payer.pubkey());
     swap(
         &mut ix,
         program_data_address(&router::ID),
@@ -54,11 +64,11 @@ fn init_factory_fails_if_already_initialized() {
 }
 
 #[test]
-fn init_factory_emits_owner_updated() {
+fn init_factory_emits_authority_updated() {
     let mut env = env();
     let meta = send_init_factory(&mut env).unwrap();
 
-    let ev: router::OwnerUpdated = event_of(&meta);
-    assert_eq!(ev.old_owner, Pubkey::default());
-    assert_eq!(ev.new_owner, env.router_owner.pubkey());
+    let ev: router::AuthorityUpdated = event_of(&meta);
+    assert_eq!(ev.old_authority, Pubkey::default());
+    assert_eq!(ev.new_authority, env.router_authority.pubkey());
 }
