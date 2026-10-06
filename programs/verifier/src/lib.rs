@@ -594,10 +594,6 @@ pub struct PokeVerify<'info> {
     #[account(seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
     pub config: AccountLoader<'info, VerifierConfig>,
     /// The scratch to read. Any key may name one.
-    #[account(
-        seeds = [PokeScratch::SEED, scratch.payer.as_ref(), scratch.wat.as_ref()],
-        bump = scratch.bump
-    )]
     pub scratch: Account<'info, PokeScratch>,
 }
 

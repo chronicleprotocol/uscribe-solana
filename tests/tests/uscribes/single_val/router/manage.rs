@@ -110,10 +110,6 @@ fn create() {
     assert_eq!(made.decimals, router::Router::DECIMALS);
     assert_eq!(made.creator, creator);
     assert_eq!(made.nonce, sv::NEXT_FREE_NONCE);
-    assert_eq!(
-        made.bump,
-        router::Router::find_pda(&creator, sv::NEXT_FREE_NONCE).1
-    );
 
     // A fresh router holds nobody and nothing, so `pull` does nothing yet.
     assert_eq!(made.consumer, Pubkey::default());

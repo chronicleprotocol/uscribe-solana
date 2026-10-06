@@ -4,7 +4,6 @@ use solana_sdk::signature::Signer;
 use uscribe_single_val_consumer as consumer;
 use uscribe_single_val_router as router;
 use uscribe_tests::{ix, setup, *};
-use uscribe_verifier::VerifierConfig;
 
 /// A chain with only the verifier running.
 fn env() -> Env {
@@ -23,7 +22,6 @@ fn init_factory() {
 
     let factory: consumer::Factory = env.fetch(&consumer::Factory::find_pda().0);
     assert_eq!(factory.verifier_program, uscribe_verifier::ID);
-    assert_eq!(factory.verifier_config, VerifierConfig::find_pda().0);
     assert_eq!(factory.router_program, router::ID);
     assert_eq!(factory.bump, consumer::Factory::find_pda().1);
 }
@@ -42,14 +40,6 @@ fn init_factory_fails_if_router_program_is_not_executable() {
     let mut ix = ix::single_val::consumer::init_factory(env.payer.pubkey());
     swap(&mut ix, router::ID, env.outsider.pubkey());
     assert_err(env.send(ix, &[]), "ConstraintExecutable");
-}
-
-#[test]
-fn init_factory_fails_if_verifier_does_not_own_config() {
-    let mut env = env();
-    let mut ix = ix::single_val::consumer::init_factory(env.payer.pubkey());
-    swap(&mut ix, VerifierConfig::find_pda().0, env.outsider.pubkey());
-    assert_err(env.send(ix, &[]), "ConstraintOwner");
 }
 
 #[test]
@@ -85,7 +75,6 @@ fn init_factory_succeeds_if_verifier_has_another_upgrade_authority() {
 
     let factory: consumer::Factory = env.fetch(&consumer::Factory::find_pda().0);
     assert_eq!(factory.verifier_program, uscribe_verifier::ID);
-    assert_eq!(factory.verifier_config, VerifierConfig::find_pda().0);
     assert_eq!(factory.router_program, router::ID);
 }
 

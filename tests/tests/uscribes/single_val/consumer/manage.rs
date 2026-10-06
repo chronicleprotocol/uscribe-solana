@@ -8,7 +8,6 @@ use uscribe_single_val_consumer::MAX_LEN_NAME;
 use uscribe_single_val_router as router;
 use uscribe_tests::setup::single_val as sv;
 use uscribe_tests::{ix, *};
-use uscribe_verifier::VerifierConfig;
 
 /// A default wired chain setup.
 fn env() -> Env {
@@ -47,14 +46,9 @@ fn create() {
     assert_eq!(child.creator, creator);
     assert_eq!(child.nonce, sv::NEXT_FREE_NONCE);
     assert_eq!(child.router, router(&env));
-    assert_eq!(
-        child.bump,
-        consumer::Consumer::find_pda(&creator, sv::NEXT_FREE_NONCE).1
-    );
 
     // Copied from the factory, so a consumer never reads it again.
     assert_eq!(child.verifier_program, uscribe_verifier::ID);
-    assert_eq!(child.verifier_config, VerifierConfig::find_pda().0);
     assert_eq!(child.router_program, router::ID);
 
     // Nothing is poked yet.
@@ -188,7 +182,6 @@ fn create_emits_created() {
     assert_eq!(ev.name, sv::OTHER_NAME);
     assert_eq!(ev.decimals, consumer::Consumer::DECIMALS);
     assert_eq!(ev.verifier_program, uscribe_verifier::ID);
-    assert_eq!(ev.verifier_config, VerifierConfig::find_pda().0);
     assert_eq!(ev.router, router(&env));
     assert_eq!(
         ev.consumer,

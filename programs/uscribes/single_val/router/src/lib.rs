@@ -115,7 +115,6 @@ pub mod uscribe_single_val_router {
         router.creator = creator;
         router.nonce = nonce;
         router.decimals = Router::DECIMALS;
-        router.bump = ctx.bumps.router;
         router.name = name.clone();
         emit!(Created {
             wat,
@@ -341,8 +340,6 @@ pub struct Router {
     pub nonce: u64,
     /// The decimal precision of `val`. Always [`Router::DECIMALS`].
     pub decimals: u8,
-    /// PDA bump seed.
-    pub bump: u8,
     /// The name, for example `ETH/USD`.
     #[max_len(MAX_LEN_NAME)]
     pub name: String,
@@ -450,11 +447,7 @@ pub struct Create<'info> {
 #[derive(Accounts)]
 pub struct InitRouter<'info> {
     /// The router this call gives a consumer.
-    #[account(
-        mut,
-        seeds = [Router::SEED, router.creator.as_ref(), &router.nonce.to_le_bytes()],
-        bump = router.bump
-    )]
+    #[account(mut, has_one = creator @ RouterError::NotCreator)]
     pub router: Account<'info, Router>,
 
     /// CHECK: must be executable, and must own `consumer`.
@@ -464,8 +457,7 @@ pub struct InitRouter<'info> {
     #[account(owner = consumer_program.key())]
     pub consumer: UncheckedAccount<'info>,
 
-    /// CHECK: must be the router's creator.
-    #[account(constraint = creator.key() == router.creator @ RouterError::NotCreator)]
+    /// Must be the router's creator.
     pub creator: Signer<'info>,
 }
 
@@ -480,11 +472,7 @@ pub struct SetConsumer<'info> {
     )]
     pub factory: Account<'info, Factory>,
     /// The router this call changes.
-    #[account(
-        mut,
-        seeds = [Router::SEED, router.creator.as_ref(), &router.nonce.to_le_bytes()],
-        bump = router.bump
-    )]
+    #[account(mut)]
     pub router: Account<'info, Router>,
 
     /// CHECK: must be executable, and must own `consumer`.
@@ -502,11 +490,7 @@ pub struct SetConsumer<'info> {
 #[derive(Accounts)]
 pub struct Pull<'info> {
     /// The router to update.
-    #[account(
-        mut,
-        seeds = [Router::SEED, router.creator.as_ref(), &router.nonce.to_le_bytes()],
-        bump = router.bump
-    )]
+    #[account(mut)]
     pub router: Account<'info, Router>,
 
     /// CHECK: the handler compares it with `router.consumer`, then
@@ -518,10 +502,6 @@ pub struct Pull<'info> {
 #[derive(Accounts)]
 pub struct Read<'info> {
     /// The router to read.
-    #[account(
-        seeds = [Router::SEED, router.creator.as_ref(), &router.nonce.to_le_bytes()],
-        bump = router.bump
-    )]
     pub router: Account<'info, Router>,
 }
 
@@ -652,13 +632,11 @@ mod tests {
             poke_age,
             poke_slot,
             verifier_program: Pubkey::new_unique(),
-            verifier_config: Pubkey::new_unique(),
             router_program: crate::ID,
             router: Pubkey::new_unique(),
             creator: Pubkey::new_unique(),
             nonce: 3,
             decimals: Consumer::DECIMALS,
-            bump: 255,
             name: "ETH/USD".into(),
             proof_uri: "ipfs://demo".into(),
         };
@@ -680,7 +658,6 @@ mod tests {
             creator: Pubkey::new_unique(),
             nonce: 11,
             decimals: Router::DECIMALS,
-            bump: 254,
             name: "ETH/USD".into(),
         }
     }
@@ -736,13 +713,11 @@ mod tests {
             poke_age: 1_784_620_007,
             poke_slot: 123_456_789,
             verifier_program: Pubkey::new_unique(),
-            verifier_config: Pubkey::new_unique(),
             router_program: crate::ID,
             router: Pubkey::new_unique(),
             creator: Pubkey::new_unique(),
             nonce: 3,
             decimals: 18,
-            bump: 255,
             name: "ETH/USD".into(),
             proof_uri: "ipfs://demo".into(),
         };
