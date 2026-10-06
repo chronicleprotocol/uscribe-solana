@@ -20,7 +20,7 @@ declare_id!("BWbq7GfmW6C2Sfyxb2TLiTgdZknnopDYCJWEiKivQMV4");
 /// byte with the EVM version.
 ///
 /// [`VerifierConfig`] is a singleton at the PDA `[b"verifier"]`. It holds the
-/// validator set, the signature threshold `bar`, and the owner.
+/// validator set, the signature threshold `bar`, and the authority.
 ///
 /// A poke can come in more than one transaction. Signatures collect in a
 /// [`PokeScratch`], one per `(payer, wat)`, until they reach `bar`. The
@@ -37,7 +37,7 @@ declare_id!("BWbq7GfmW6C2Sfyxb2TLiTgdZknnopDYCJWEiKivQMV4");
 ///
 /// ## Roles
 ///
-/// - `owner` - controls the validator set and `bar`.
+/// - `authority` - controls the validator set and `bar`.
 ///
 /// ---
 ///
@@ -46,22 +46,22 @@ declare_id!("BWbq7GfmW6C2Sfyxb2TLiTgdZknnopDYCJWEiKivQMV4");
 pub mod verifier {
     use super::*;
 
-    /// Starts the config with an owner.
+    /// Starts the config with an authority.
     ///
     /// `bar` is set to 255 to ensure poking is not possible.
     ///
     /// Arguments:
-    /// * `owner` - Controls the validator set and `bar`
+    /// * `authority` - Controls the validator set and `bar`
     ///
     /// Only callable by the program upgrade authority.
-    pub fn init(ctx: Context<Init>, owner: Pubkey) -> Result<()> {
+    pub fn init(ctx: Context<Init>, authority: Pubkey) -> Result<()> {
         let mut cfg = ctx.accounts.config.load_init()?;
-        cfg.owner = owner;
+        cfg.authority = authority;
         cfg.bar = u8::MAX;
         cfg.bump = ctx.bumps.config;
-        emit!(OwnerUpdated {
-            old_owner: Pubkey::default(),
-            new_owner: owner
+        emit!(AuthorityUpdated {
+            old_authority: Pubkey::default(),
+            new_authority: authority
         });
         emit!(BarUpdated {
             old_bar: 0,
@@ -73,17 +73,17 @@ pub mod verifier {
     //--------------------------------------------------------------------------
     // Management Functions
 
-    /// Gives the config to a new owner.
+    /// Gives the config to a new authority.
     ///
-    /// Only callable by the owner.
-    pub fn set_owner(ctx: Context<OwnerOnly>, new_owner: Pubkey) -> Result<()> {
+    /// Only callable by the authority.
+    pub fn set_authority(ctx: Context<AuthorityOnly>, new_authority: Pubkey) -> Result<()> {
         let mut cfg = ctx.accounts.config.load_mut()?;
-        if cfg.owner != new_owner {
-            emit!(OwnerUpdated {
-                old_owner: cfg.owner,
-                new_owner
+        if cfg.authority != new_authority {
+            emit!(AuthorityUpdated {
+                old_authority: cfg.authority,
+                new_authority
             });
-            cfg.owner = new_owner;
+            cfg.authority = new_authority;
         }
         Ok(())
     }
@@ -93,8 +93,8 @@ pub mod verifier {
     /// Arguments:
     /// * `bar` - The number of different validators a message needs
     ///
-    /// Only callable by the owner.
-    pub fn set_bar(ctx: Context<OwnerOnly>, bar: u8) -> Result<()> {
+    /// Only callable by the authority.
+    pub fn set_bar(ctx: Context<AuthorityOnly>, bar: u8) -> Result<()> {
         require!(bar != 0, VerifierError::InvalidBar);
 
         let mut cfg = ctx.accounts.config.load_mut()?;
@@ -115,8 +115,8 @@ pub mod verifier {
     /// Arguments:
     /// * `validators` - The EVM addresses to add
     ///
-    /// Only callable by the owner.
-    pub fn lift(ctx: Context<OwnerOnly>, validators: Vec<[u8; 20]>) -> Result<()> {
+    /// Only callable by the authority.
+    pub fn lift(ctx: Context<AuthorityOnly>, validators: Vec<[u8; 20]>) -> Result<()> {
         let mut cfg = ctx.accounts.config.load_mut()?;
         let mut changed = false;
         for addr in validators {
@@ -148,8 +148,8 @@ pub mod verifier {
     /// Arguments:
     /// * `ids` - The ids to remove
     ///
-    /// Only callable by the owner.
-    pub fn drop(ctx: Context<OwnerOnly>, ids: Vec<u8>) -> Result<()> {
+    /// Only callable by the authority.
+    pub fn drop(ctx: Context<AuthorityOnly>, ids: Vec<u8>) -> Result<()> {
         let mut cfg = ctx.accounts.config.load_mut()?;
         let mut changed = false;
         for id in ids {
@@ -359,7 +359,7 @@ pub struct VerifierConfig {
     /// slot.
     pub validators: [[u8; 20]; VALIDATOR_SLOTS],
     /// Controls the validator set and `bar`.
-    pub owner: Pubkey,
+    pub authority: Pubkey,
     /// The number of different validators a poke needs.
     pub bar: u8,
     /// PDA bump seed.
@@ -502,14 +502,18 @@ pub struct Init<'info> {
     pub system_program: Program<'info, System>,
 }
 
-/// The context of each instruction that only the owner can call.
+/// The context of each instruction that only the authority can call.
 #[derive(Accounts)]
-pub struct OwnerOnly<'info> {
+pub struct AuthorityOnly<'info> {
     /// The config this call changes.
-    #[account(mut, seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
+    #[account(
+        mut,
+        seeds = [VerifierConfig::SEED],
+        bump = config.load()?.bump,
+        has_one = authority @ VerifierError::NotAuthority
+    )]
     pub config: AccountLoader<'info, VerifierConfig>,
-    /// Must be the config owner.
-    #[account(constraint = authority.key() == config.load()?.owner @ VerifierError::NotOwner)]
+    /// Must be the config authority.
     pub authority: Signer<'info>,
 }
 
@@ -665,13 +669,13 @@ pub struct PokeFinalized {
     pub consumer: Pubkey,
 }
 
-/// The config owner changed.
+/// The config authority changed.
 #[event]
-pub struct OwnerUpdated {
-    /// The owner before this call.
-    pub old_owner: Pubkey,
-    /// The owner after this call.
-    pub new_owner: Pubkey,
+pub struct AuthorityUpdated {
+    /// The authority before this call.
+    pub old_authority: Pubkey,
+    /// The authority after this call.
+    pub new_authority: Pubkey,
 }
 
 /// A validator was added to the validator set.
@@ -714,9 +718,9 @@ pub enum VerifierError {
     /// The signer is not this program's upgrade authority.
     #[msg("not upgrade authority")]
     NotUpgradeAuthority,
-    /// The signer is not the config owner.
-    #[msg("not owner")]
-    NotOwner,
+    /// The signer is not the config authority.
+    #[msg("not authority")]
+    NotAuthority,
 
     // Config
     /// A `bar` of zero would let any poke through.
@@ -932,7 +936,7 @@ mod tests {
     fn error_codes() {
         for (err, code) in [
             (VerifierError::NotUpgradeAuthority, 6000),
-            (VerifierError::NotOwner, 6001),
+            (VerifierError::NotAuthority, 6001),
             (VerifierError::InvalidBar, 6002),
             (VerifierError::SignatureInvalid, 6003),
             (VerifierError::ZeroValidator, 6004),

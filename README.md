@@ -19,7 +19,7 @@ validators signed.
 
 The existing `(val, age)` `consumer` is also paired with a `router` which is the
 contract that should be read by the client. The `router` has the `consumer` it
-reads from set in config, with this value being updatable by an owner.
+reads from set in config, with this value being updatable by an authority.
 The `consumer` implementation also has its respective `router` stored and when
 poked it will call `pull` on the router such that the `router` and `consumer`
 are always in-sync. This mechanism allows for two consumers to be poked in

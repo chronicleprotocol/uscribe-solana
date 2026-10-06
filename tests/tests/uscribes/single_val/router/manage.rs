@@ -1,4 +1,4 @@
-//! `router.set_owner`, `router.create`, `router.init_router` and
+//! `router.set_authority`, `router.create`, `router.init_router` and
 //! `router.set_consumer`
 
 use anchor_lang::prelude::Pubkey;
@@ -14,73 +14,76 @@ fn env() -> Env {
     sv::wired()
 }
 
-/// The current factory owner.
-fn owner(env: &Env) -> Pubkey {
+/// The current factory authority.
+fn factory_authority(env: &Env) -> Pubkey {
     env.fetch::<router::Factory>(&router::Factory::find_pda().0)
-        .owner
+        .authority
 }
 
 //------------------------------------------------------------------------------
-// set_owner
+// set_authority
 
-fn send_set_owner(env: &mut Env, authority: &Keypair, new_owner: Pubkey) -> TxResult {
-    let ix = ix::single_val::router::set_owner(authority.pubkey(), new_owner);
+fn send_set_authority(env: &mut Env, authority: &Keypair, new_authority: Pubkey) -> TxResult {
+    let ix = ix::single_val::router::set_authority(authority.pubkey(), new_authority);
     env.send(ix, &[authority])
 }
 
 #[test]
-fn set_owner() {
+fn set_authority() {
     let mut env = env();
-    let authority = env.router_owner.insecure_clone();
-    let new_owner = env.outsider.pubkey();
-    send_set_owner(&mut env, &authority, new_owner).unwrap();
+    let authority = env.router_authority.insecure_clone();
+    let new_authority = env.outsider.pubkey();
+    send_set_authority(&mut env, &authority, new_authority).unwrap();
 
-    assert_eq!(owner(&env), new_owner);
+    assert_eq!(factory_authority(&env), new_authority);
 }
 
 #[test]
-fn set_owner_is_owner_gated() {
+fn set_authority_is_authority_gated() {
     let mut env = env();
     let outsider = env.outsider.insecure_clone();
 
     assert_err(
-        send_set_owner(&mut env, &outsider, outsider.pubkey()),
-        "NotOwner",
+        send_set_authority(&mut env, &outsider, outsider.pubkey()),
+        "NotAuthority",
     );
 }
 
 #[test]
-fn set_owner_revokes_old_owner() {
+fn set_authority_revokes_old_authority() {
     let mut env = env();
-    let old = env.router_owner.insecure_clone();
+    let old = env.router_authority.insecure_clone();
     let new = env.outsider.insecure_clone();
-    send_set_owner(&mut env, &old, new.pubkey()).unwrap();
+    send_set_authority(&mut env, &old, new.pubkey()).unwrap();
 
-    assert_err(send_set_owner(&mut env, &old, old.pubkey()), "NotOwner");
-    send_set_owner(&mut env, &new, old.pubkey()).unwrap();
-    assert_eq!(owner(&env), old.pubkey());
+    assert_err(
+        send_set_authority(&mut env, &old, old.pubkey()),
+        "NotAuthority",
+    );
+    send_set_authority(&mut env, &new, old.pubkey()).unwrap();
+    assert_eq!(factory_authority(&env), old.pubkey());
 }
 
 #[test]
-fn set_owner_emits_owner_updated() {
+fn set_authority_emits_authority_updated() {
     let mut env = env();
-    let authority = env.router_owner.insecure_clone();
-    let new_owner = env.outsider.pubkey();
-    let meta = send_set_owner(&mut env, &authority, new_owner).unwrap();
+    let authority = env.router_authority.insecure_clone();
+    let new_authority = env.outsider.pubkey();
+    let meta = send_set_authority(&mut env, &authority, new_authority).unwrap();
 
-    let ev: router::OwnerUpdated = event_of(&meta);
-    assert_eq!(ev.old_owner, authority.pubkey());
-    assert_eq!(ev.new_owner, new_owner);
+    let ev: router::AuthorityUpdated = event_of(&meta);
+    assert_eq!(ev.old_authority, authority.pubkey());
+    assert_eq!(ev.new_authority, new_authority);
 }
 
 #[test]
-fn set_owner_emits_nothing_if_owner_is_unchanged() {
+fn set_authority_emits_nothing_if_authority_is_unchanged() {
     let mut env = env();
-    let authority = env.router_owner.insecure_clone();
-    let meta = send_set_owner(&mut env, &authority, authority.pubkey()).unwrap();
+    let authority = env.router_authority.insecure_clone();
+    let meta = send_set_authority(&mut env, &authority, authority.pubkey()).unwrap();
 
-    assert!(events_of::<router::OwnerUpdated>(&meta).is_empty());
-    assert_eq!(owner(&env), authority.pubkey());
+    assert!(events_of::<router::AuthorityUpdated>(&meta).is_empty());
+    assert_eq!(factory_authority(&env), authority.pubkey());
 }
 
 //------------------------------------------------------------------------------
@@ -337,19 +340,22 @@ fn set_consumer() {
     let mut env = env_set_consumer();
     let next = second_consumer(&mut env);
 
-    let authority = env.router_owner.insecure_clone();
+    let authority = env.router_authority.insecure_clone();
     send_set_consumer(&mut env, &authority, next).unwrap();
 
     assert_eq!(sv::router(&env).consumer, next);
 }
 
 #[test]
-fn set_consumer_is_owner_gated() {
+fn set_consumer_is_authority_gated() {
     let mut env = env_set_consumer();
 
     let outsider = env.outsider.insecure_clone();
     let target = sv::consumer_pda(&env);
-    assert_err(send_set_consumer(&mut env, &outsider, target), "NotOwner");
+    assert_err(
+        send_set_consumer(&mut env, &outsider, target),
+        "NotAuthority",
+    );
 }
 
 #[test]
@@ -357,7 +363,7 @@ fn set_consumer_emits_consumer_updated() {
     let mut env = env_set_consumer();
     let next = second_consumer(&mut env);
 
-    let authority = env.router_owner.insecure_clone();
+    let authority = env.router_authority.insecure_clone();
     let meta = send_set_consumer(&mut env, &authority, next).unwrap();
 
     let ev: router::ConsumerUpdated = event_of(&meta);
@@ -371,7 +377,7 @@ fn set_consumer_emits_consumer_updated() {
 fn set_consumer_emits_nothing_if_consumer_is_unchanged() {
     let mut env = env_set_consumer();
 
-    let authority = env.router_owner.insecure_clone();
+    let authority = env.router_authority.insecure_clone();
     let target = sv::consumer_pda(&env);
     let meta = send_set_consumer(&mut env, &authority, target).unwrap();
 

@@ -31,7 +31,7 @@ const PREFIX_END: usize = 80;
 ///
 /// ## Roles
 ///
-/// - `owner` - links a live router to another consumer.
+/// - `authority` - links a live router to another consumer.
 ///
 /// ---
 ///
@@ -49,13 +49,13 @@ pub mod uscribe_single_val_router {
     /// * The factory exists already
     ///
     /// Only callable by the program upgrade authority.
-    pub fn init_factory(ctx: Context<InitFactory>, owner: Pubkey) -> Result<()> {
+    pub fn init_factory(ctx: Context<InitFactory>, authority: Pubkey) -> Result<()> {
         let f = &mut ctx.accounts.factory;
-        f.owner = owner;
+        f.authority = authority;
         f.bump = ctx.bumps.factory;
-        emit!(OwnerUpdated {
-            old_owner: Pubkey::default(),
-            new_owner: owner
+        emit!(AuthorityUpdated {
+            old_authority: Pubkey::default(),
+            new_authority: authority
         });
         Ok(())
     }
@@ -63,20 +63,20 @@ pub mod uscribe_single_val_router {
     //--------------------------------------------------------------------------
     // Role Management
 
-    /// Gives the owner role to `new_owner`.
+    /// Gives the authority role to `new_authority`.
     ///
-    /// Only callable by the owner.
-    pub fn set_owner(ctx: Context<SetOwner>, new_owner: Pubkey) -> Result<()> {
+    /// Only callable by the authority.
+    pub fn set_authority(ctx: Context<SetAuthority>, new_authority: Pubkey) -> Result<()> {
         let f = &mut ctx.accounts.factory;
-        if f.owner == new_owner {
+        if f.authority == new_authority {
             return Ok(());
         }
 
-        emit!(OwnerUpdated {
-            old_owner: f.owner,
-            new_owner
+        emit!(AuthorityUpdated {
+            old_authority: f.authority,
+            new_authority
         });
-        f.owner = new_owner;
+        f.authority = new_authority;
         Ok(())
     }
 
@@ -162,7 +162,7 @@ pub mod uscribe_single_val_router {
     /// * `consumer_program` does not own `consumer`
     /// * `pull_from_consumer` refuses
     ///
-    /// Only callable by the owner.
+    /// Only callable by the authority.
     pub fn set_consumer(ctx: Context<SetConsumer>) -> Result<()> {
         let (consumer_program, consumer) = (
             ctx.accounts.consumer_program.key(),
@@ -293,12 +293,12 @@ fn pull_from_consumer(router: &mut Account<Router>, consumer: &AccountInfo) -> R
 //------------------------------------------------------------------------------
 // State
 
-/// The one factory, at the PDA `[b"factory"]`. It holds the owner role.
+/// The one factory, at the PDA `[b"factory"]`. It holds the authority role.
 #[account]
 #[derive(InitSpace)]
 pub struct Factory {
     /// Links a live router to another consumer, and hands the role on.
-    pub owner: Pubkey,
+    pub authority: Pubkey,
     /// PDA bump seed.
     pub bump: u8,
 }
@@ -404,14 +404,18 @@ pub struct InitFactory<'info> {
     pub system_program: Program<'info, System>,
 }
 
-/// Hands the owner role on.
+/// Hands the authority role on.
 #[derive(Accounts)]
-pub struct SetOwner<'info> {
+pub struct SetAuthority<'info> {
     /// The factory this call changes.
-    #[account(mut, seeds = [Factory::SEED], bump = factory.bump)]
+    #[account(
+        mut,
+        seeds = [Factory::SEED],
+        bump = factory.bump,
+        has_one = authority @ RouterError::NotAuthority
+    )]
     pub factory: Account<'info, Factory>,
-    /// Must be the current owner.
-    #[account(constraint = authority.key() == factory.owner @ RouterError::NotOwner)]
+    /// Must be the current authority.
     pub authority: Signer<'info>,
 }
 
@@ -465,11 +469,15 @@ pub struct InitRouter<'info> {
     pub creator: Signer<'info>,
 }
 
-/// A later consumer, set by the owner.
+/// A later consumer, set by the authority.
 #[derive(Accounts)]
 pub struct SetConsumer<'info> {
-    /// Holds the owner the authority is compared against.
-    #[account(seeds = [Factory::SEED], bump = factory.bump)]
+    /// Holds the authority the signer is compared against.
+    #[account(
+        seeds = [Factory::SEED],
+        bump = factory.bump,
+        has_one = authority @ RouterError::NotAuthority
+    )]
     pub factory: Account<'info, Factory>,
     /// The router this call changes.
     #[account(
@@ -486,8 +494,7 @@ pub struct SetConsumer<'info> {
     #[account(owner = consumer_program.key())]
     pub consumer: UncheckedAccount<'info>,
 
-    /// CHECK: constrained to be the factory's owner.
-    #[account(constraint = authority.key() == factory.owner @ RouterError::NotOwner)]
+    /// Must be the current authority.
     pub authority: Signer<'info>,
 }
 
@@ -521,13 +528,13 @@ pub struct Read<'info> {
 //------------------------------------------------------------------------------
 // Events & Errors
 
-/// The factory's owner changed.
+/// The factory's authority changed.
 #[event]
-pub struct OwnerUpdated {
-    /// The owner before this call.
-    pub old_owner: Pubkey,
-    /// The owner after this call.
-    pub new_owner: Pubkey,
+pub struct AuthorityUpdated {
+    /// The authority before this call.
+    pub old_authority: Pubkey,
+    /// The authority after this call.
+    pub new_authority: Pubkey,
 }
 
 /// A router was created.
@@ -595,9 +602,9 @@ pub enum RouterError {
     /// The signer is not this program's upgrade authority.
     #[msg("not upgrade authority")]
     NotUpgradeAuthority,
-    /// The signer is not the factory's owner.
-    #[msg("not owner")]
-    NotOwner,
+    /// The signer is not the factory's authority.
+    #[msg("not authority")]
+    NotAuthority,
     /// The router holds no value yet.
     #[msg("no value")]
     NoValue,
@@ -832,7 +839,7 @@ mod tests {
     fn error_codes() {
         for (err, code) in [
             (RouterError::NotUpgradeAuthority, 6000),
-            (RouterError::NotOwner, 6001),
+            (RouterError::NotAuthority, 6001),
             (RouterError::NoValue, 6002),
             (RouterError::NotSingleValConsumer, 6003),
             (RouterError::NotConsumerProgram, 6004),

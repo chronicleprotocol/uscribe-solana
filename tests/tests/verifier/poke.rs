@@ -82,9 +82,9 @@ fn finalize_ix(env: &Env, args: PokeArgs) -> Instruction {
 
 /// Changes the validator set, which stales every open scratch.
 fn update_verifier_config(env: &mut Env) {
-    let owner = env.verifier_owner.insecure_clone();
-    let lift = ix::verifier::lift(owner.pubkey(), vec![validator(0x09).addr]);
-    env.send(lift, &[&owner]).unwrap();
+    let authority = env.verifier_authority.insecure_clone();
+    let lift = ix::verifier::lift(authority.pubkey(), vec![validator(0x09).addr]);
+    env.send(lift, &[&authority]).unwrap();
 }
 
 fn send_open(env: &mut Env, digest: [u8; 32]) -> TxResult {

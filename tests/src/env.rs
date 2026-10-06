@@ -89,10 +89,10 @@ pub struct Env {
     /// Pays and signs every transaction, and holds each program's upgrade
     /// authority.
     pub payer: Keypair,
-    /// The verifier owner, who controls the validator set and `bar`.
-    pub verifier_owner: Keypair,
-    /// The router factory owner, who sets a live router's consumer.
-    pub router_owner: Keypair,
+    /// The verifier authority, who controls the validator set and `bar`.
+    pub verifier_authority: Keypair,
+    /// The router factory authority, who sets a live router's consumer.
+    pub router_authority: Keypair,
     /// An actor with no role at all.
     pub outsider: Keypair,
 }
@@ -124,8 +124,8 @@ impl Env {
         let mut env = Self {
             svm,
             payer,
-            verifier_owner: Keypair::new(),
-            router_owner: Keypair::new(),
+            verifier_authority: Keypair::new(),
+            router_authority: Keypair::new(),
             outsider: Keypair::new(),
         };
         env.set_clock(AGE_INITIAL, SLOT_INITIAL);
@@ -151,8 +151,8 @@ impl Env {
     fn funded(mut self) -> Self {
         for key in [
             self.payer.pubkey(),
-            self.verifier_owner.pubkey(),
-            self.router_owner.pubkey(),
+            self.verifier_authority.pubkey(),
+            self.router_authority.pubkey(),
             self.outsider.pubkey(),
         ] {
             self.svm.airdrop(&key, AIRDROP).unwrap();

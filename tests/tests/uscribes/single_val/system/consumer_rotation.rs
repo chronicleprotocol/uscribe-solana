@@ -1,7 +1,7 @@
 //! Rotating a live router's consumer.
 //!
 //! A router is linked to one consumer at a time. Replacing that consumer is how
-//! an oracle is upgraded, and readers must not notice. Only the owner must be
+//! an oracle is upgraded, and readers must not notice. Only the authority must be
 //! able to initiate the rotation, behind a timelock in production.
 
 use anchor_lang::prelude::Pubkey;
@@ -78,20 +78,20 @@ fn make_consumer(env: &mut Env, router: Pubkey, name: &str, nonce: u64) -> Pubke
 
 /// Links `router` to `consumer`.
 fn rotate(env: &mut Env, router: Pubkey, consumer: Pubkey) -> TxResult {
-    let owner = env.router_owner.insecure_clone();
+    let authority = env.router_authority.insecure_clone();
     let ix = ix::single_val::router::set_consumer(
         router,
         uscribe_single_val_consumer::ID,
         consumer,
-        owner.pubkey(),
+        authority.pubkey(),
     );
-    env.send(ix, &[&owner])
+    env.send(ix, &[&authority])
 }
 
 //------------------------------------------------------------------------------
 
 #[test]
-fn owner_can_rotate_consumer() {
+fn authority_can_rotate_consumer() {
     let mut env = env();
     let router = sv::router_pda(&env);
     let next = make_consumer(&mut env, router, sv::OTHER_NAME, sv::NEXT_FREE_NONCE);
@@ -114,7 +114,7 @@ fn owner_can_rotate_consumer() {
 }
 
 #[test]
-fn owner_can_rotate_back() {
+fn authority_can_rotate_back() {
     let mut env = env();
     let router = sv::router_pda(&env);
     let first = sv::consumer_pda(&env);

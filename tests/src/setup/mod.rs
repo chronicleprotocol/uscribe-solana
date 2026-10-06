@@ -20,16 +20,19 @@ pub const BAR: u8 = 2;
 /// Nothing else is started, so each uscribe builds on this.
 pub fn verifier(lifted: &[u8]) -> Env {
     let mut env = Env::new();
-    let owner = env.verifier_owner.insecure_clone();
+    let authority = env.verifier_authority.insecure_clone();
 
-    let init = ix::verifier::init(owner.pubkey(), env.payer.pubkey());
+    let init = ix::verifier::init(authority.pubkey(), env.payer.pubkey());
     env.send(init, &[]).unwrap();
 
-    env.send(ix::verifier::set_bar(owner.pubkey(), BAR), &[&owner])
-        .unwrap();
+    env.send(
+        ix::verifier::set_bar(authority.pubkey(), BAR),
+        &[&authority],
+    )
+    .unwrap();
 
     let addrs = lifted.iter().map(|&id| validator(id).addr).collect();
-    env.send(ix::verifier::lift(owner.pubkey(), addrs), &[&owner])
+    env.send(ix::verifier::lift(authority.pubkey(), addrs), &[&authority])
         .unwrap();
     env
 }

@@ -179,9 +179,9 @@ fn relays_can_recover_after_verifier_config_update() {
     open(&mut env, &relay, &args).unwrap();
     accumulate(&mut env, &relay, &args, &sv::LIFTED[..1]).unwrap();
 
-    let owner = env.verifier_owner.insecure_clone();
-    let lift = ix::verifier::lift(owner.pubkey(), vec![validator(0x09).addr]);
-    env.send(lift, &[&owner]).unwrap();
+    let authority = env.verifier_authority.insecure_clone();
+    let lift = ix::verifier::lift(authority.pubkey(), vec![validator(0x09).addr]);
+    env.send(lift, &[&authority]).unwrap();
     assert_err(
         accumulate(&mut env, &relay, &args, &sv::LIFTED[1..]),
         "StaleScratch",
