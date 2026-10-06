@@ -447,7 +447,7 @@ pub struct Create<'info> {
 #[derive(Accounts)]
 pub struct InitRouter<'info> {
     /// The router this call gives a consumer.
-    #[account(mut)]
+    #[account(mut, has_one = creator @ RouterError::NotCreator)]
     pub router: Account<'info, Router>,
 
     /// CHECK: must be executable, and must own `consumer`.
@@ -457,8 +457,7 @@ pub struct InitRouter<'info> {
     #[account(owner = consumer_program.key())]
     pub consumer: UncheckedAccount<'info>,
 
-    /// CHECK: must be the router's creator.
-    #[account(constraint = creator.key() == router.creator @ RouterError::NotCreator)]
+    /// Must be the router's creator.
     pub creator: Signer<'info>,
 }
 
