@@ -450,11 +450,7 @@ pub struct Create<'info> {
 #[derive(Accounts)]
 pub struct InitRouter<'info> {
     /// The router this call gives a consumer.
-    #[account(
-        mut,
-        seeds = [Router::SEED, router.creator.as_ref(), &router.nonce.to_le_bytes()],
-        bump = router.bump
-    )]
+    #[account(mut)]
     pub router: Account<'info, Router>,
 
     /// CHECK: must be executable, and must own `consumer`.
@@ -480,11 +476,7 @@ pub struct SetConsumer<'info> {
     )]
     pub factory: Account<'info, Factory>,
     /// The router this call changes.
-    #[account(
-        mut,
-        seeds = [Router::SEED, router.creator.as_ref(), &router.nonce.to_le_bytes()],
-        bump = router.bump
-    )]
+    #[account(mut)]
     pub router: Account<'info, Router>,
 
     /// CHECK: must be executable, and must own `consumer`.
@@ -502,11 +494,7 @@ pub struct SetConsumer<'info> {
 #[derive(Accounts)]
 pub struct Pull<'info> {
     /// The router to update.
-    #[account(
-        mut,
-        seeds = [Router::SEED, router.creator.as_ref(), &router.nonce.to_le_bytes()],
-        bump = router.bump
-    )]
+    #[account(mut)]
     pub router: Account<'info, Router>,
 
     /// CHECK: the handler compares it with `router.consumer`, then
@@ -518,10 +506,6 @@ pub struct Pull<'info> {
 #[derive(Accounts)]
 pub struct Read<'info> {
     /// The router to read.
-    #[account(
-        seeds = [Router::SEED, router.creator.as_ref(), &router.nonce.to_le_bytes()],
-        bump = router.bump
-    )]
     pub router: Account<'info, Router>,
 }
 

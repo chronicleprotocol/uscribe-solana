@@ -514,24 +514,14 @@ pub struct Create<'info> {
 pub struct Poke<'info> {
     /// The verifier's poke signer. The handler derives and compares it.
     pub poke_signer: Signer<'info>,
-    /// The seeds prove this is a consumer the factory made.
-    #[account(
-        mut,
-        seeds = [Consumer::SEED, consumer.creator.as_ref(), &consumer.nonce.to_le_bytes()],
-        bump = consumer.bump
-    )]
+    #[account(mut)]
     pub consumer: Account<'info, Consumer>,
 }
 
-/// The public readers. The seeds prove the account is a consumer the factory
-/// made.
+/// The public readers.
 #[derive(Accounts)]
 pub struct Read<'info> {
     /// The consumer to read.
-    #[account(
-        seeds = [Consumer::SEED, consumer.creator.as_ref(), &consumer.nonce.to_le_bytes()],
-        bump = consumer.bump
-    )]
     pub consumer: Account<'info, Consumer>,
 }
 
