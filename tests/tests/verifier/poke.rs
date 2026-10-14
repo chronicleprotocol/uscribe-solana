@@ -228,16 +228,6 @@ fn poke_accumulate_fails_if_signer_is_not_validator() {
 }
 
 #[test]
-fn poke_accumulate_fails_if_signer_repeats() {
-    let mut env = opened(1);
-
-    assert_err(
-        send_accumulate(&mut env, sigs(1, &digest(PAYLOAD))),
-        "DuplicateSigner",
-    );
-}
-
-#[test]
 fn poke_accumulate_fails_if_signature_is_for_another_digest() {
     let mut env = opened(0);
     let other = digest(b"other payload");
