@@ -191,7 +191,7 @@ pub mod uscribe_single_val_consumer {
         child.decimals = Consumer::DECIMALS;
         child.name = name.clone();
         child.proof_uri = String::new();
-        emit!(Created {
+        emit!(ConsumerCreated {
             wat,
             name,
             decimals: Consumer::DECIMALS,
@@ -337,7 +337,7 @@ pub mod uscribe_single_val_consumer {
 /// these keys when it is made.
 #[account]
 #[derive(InitSpace)]
-pub struct Factory {
+pub struct ConsumerFactory {
     /// The verifier program this factory trusts. Its poke signer signs
     /// each `poke` CPI.
     pub verifier_program: Pubkey,
@@ -347,7 +347,7 @@ pub struct Factory {
     pub bump: u8,
 }
 
-impl Factory {
+impl ConsumerFactory {
     /// The only seed of the factory PDA, which makes it a singleton.
     pub const SEED: &'static [u8] = b"factory";
 
@@ -434,8 +434,8 @@ pub struct UScribeSingleValueData {
 #[derive(Accounts)]
 pub struct InitFactory<'info> {
     /// The factory this call makes.
-    #[account(init, payer = payer, space = 8 + Factory::INIT_SPACE, seeds = [Factory::SEED], bump)]
-    pub factory: Account<'info, Factory>,
+    #[account(init, payer = payer, space = 8 + ConsumerFactory::INIT_SPACE, seeds = [ConsumerFactory::SEED], bump)]
+    pub factory: Account<'info, ConsumerFactory>,
 
     /// The verifier program this factory binds to.
     /// CHECK: must be executable.
@@ -467,8 +467,8 @@ pub struct InitFactory<'info> {
 #[instruction(name: String, nonce: u64)]
 pub struct Create<'info> {
     /// Holds the keys the new consumer copies.
-    #[account(seeds = [Factory::SEED], bump = factory.bump)]
-    pub factory: Account<'info, Factory>,
+    #[account(seeds = [ConsumerFactory::SEED], bump = factory.bump)]
+    pub factory: Account<'info, ConsumerFactory>,
     /// The new consumer, in the creator's own address space.
     #[account(
         init,
@@ -514,7 +514,7 @@ pub struct Read<'info> {
 
 /// A consumer was made, linked to its verifier and router for life.
 #[event]
-pub struct Created {
+pub struct ConsumerCreated {
     /// The oracle identifier.
     pub wat: [u8; 32],
     /// The oracle name.

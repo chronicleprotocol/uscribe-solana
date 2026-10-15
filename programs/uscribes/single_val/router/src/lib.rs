@@ -53,7 +53,7 @@ pub mod uscribe_single_val_router {
         let f = &mut ctx.accounts.factory;
         f.authority = authority;
         f.bump = ctx.bumps.factory;
-        emit!(AuthorityUpdated {
+        emit!(RouterAuthorityUpdated {
             old_authority: Pubkey::default(),
             new_authority: authority
         });
@@ -72,7 +72,7 @@ pub mod uscribe_single_val_router {
             return Ok(());
         }
 
-        emit!(AuthorityUpdated {
+        emit!(RouterAuthorityUpdated {
             old_authority: f.authority,
             new_authority
         });
@@ -116,7 +116,7 @@ pub mod uscribe_single_val_router {
         router.nonce = nonce;
         router.decimals = Router::DECIMALS;
         router.name = name.clone();
-        emit!(Created {
+        emit!(RouterCreated {
             wat,
             name,
             router: router.key(),
@@ -295,14 +295,14 @@ fn pull_from_consumer(router: &mut Account<Router>, consumer: &AccountInfo) -> R
 /// The one factory, at the PDA `[b"factory"]`. It holds the authority role.
 #[account]
 #[derive(InitSpace)]
-pub struct Factory {
+pub struct RouterFactory {
     /// Links a live router to another consumer, and hands the role on.
     pub authority: Pubkey,
     /// PDA bump seed.
     pub bump: u8,
 }
 
-impl Factory {
+impl RouterFactory {
     /// The only seed of the factory PDA, which makes it a singleton.
     pub const SEED: &'static [u8] = b"factory";
 
@@ -383,11 +383,11 @@ pub struct InitFactory<'info> {
     #[account(
         init,
         payer = payer,
-        space = 8 + Factory::INIT_SPACE,
-        seeds = [Factory::SEED],
+        space = 8 + RouterFactory::INIT_SPACE,
+        seeds = [RouterFactory::SEED],
         bump,
     )]
-    pub factory: Account<'info, Factory>,
+    pub factory: Account<'info, RouterFactory>,
     /// Must be this program's upgrade authority. Only the deployer starts it.
     #[account(mut)]
     pub payer: Signer<'info>,
@@ -407,11 +407,11 @@ pub struct SetAuthority<'info> {
     /// The factory this call changes.
     #[account(
         mut,
-        seeds = [Factory::SEED],
+        seeds = [RouterFactory::SEED],
         bump = factory.bump,
         has_one = authority @ RouterError::NotAuthority
     )]
-    pub factory: Account<'info, Factory>,
+    pub factory: Account<'info, RouterFactory>,
     /// Must be the current authority.
     pub authority: Signer<'info>,
 }
@@ -421,8 +421,8 @@ pub struct SetAuthority<'info> {
 #[instruction(name: String, nonce: u64)]
 pub struct Create<'info> {
     /// Proves the factory is started. The router takes no state from it.
-    #[account(seeds = [Factory::SEED], bump = factory.bump)]
-    pub factory: Account<'info, Factory>,
+    #[account(seeds = [RouterFactory::SEED], bump = factory.bump)]
+    pub factory: Account<'info, RouterFactory>,
     /// The router, in the creator's own address space.
     #[account(
         init,
@@ -466,11 +466,11 @@ pub struct InitRouter<'info> {
 pub struct SetConsumer<'info> {
     /// Holds the authority the signer is compared against.
     #[account(
-        seeds = [Factory::SEED],
+        seeds = [RouterFactory::SEED],
         bump = factory.bump,
         has_one = authority @ RouterError::NotAuthority
     )]
-    pub factory: Account<'info, Factory>,
+    pub factory: Account<'info, RouterFactory>,
     /// The router this call changes.
     #[account(mut)]
     pub router: Account<'info, Router>,
@@ -510,7 +510,7 @@ pub struct Read<'info> {
 
 /// The factory's authority changed.
 #[event]
-pub struct AuthorityUpdated {
+pub struct RouterAuthorityUpdated {
     /// The authority before this call.
     pub old_authority: Pubkey,
     /// The authority after this call.
@@ -519,7 +519,7 @@ pub struct AuthorityUpdated {
 
 /// A router was created.
 #[event]
-pub struct Created {
+pub struct RouterCreated {
     /// The router's identifier.
     pub wat: [u8; 32],
     /// The router's name.

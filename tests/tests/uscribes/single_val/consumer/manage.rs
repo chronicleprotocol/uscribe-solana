@@ -177,7 +177,7 @@ fn create_emits_created() {
     let meta = send_create(&mut env, sv::OTHER_NAME, sv::NEXT_FREE_NONCE).unwrap();
 
     let creator = env.payer.pubkey();
-    let ev: consumer::Created = event_of(&meta);
+    let ev: consumer::ConsumerCreated = event_of(&meta);
     assert_eq!(ev.wat, keccak::hash(sv::OTHER_NAME.as_bytes()).to_bytes());
     assert_eq!(ev.name, sv::OTHER_NAME);
     assert_eq!(ev.decimals, consumer::Consumer::DECIMALS);

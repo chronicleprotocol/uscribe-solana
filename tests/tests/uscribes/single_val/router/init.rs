@@ -22,9 +22,9 @@ fn init_factory() {
     let mut env = env();
     send_init_factory(&mut env).unwrap();
 
-    let factory: router::Factory = env.fetch(&router::Factory::find_pda().0);
+    let factory: router::RouterFactory = env.fetch(&router::RouterFactory::find_pda().0);
     assert_eq!(factory.authority, env.router_authority.pubkey());
-    assert_eq!(factory.bump, router::Factory::find_pda().1);
+    assert_eq!(factory.bump, router::RouterFactory::find_pda().1);
 }
 
 #[test]
@@ -68,7 +68,7 @@ fn init_factory_emits_authority_updated() {
     let mut env = env();
     let meta = send_init_factory(&mut env).unwrap();
 
-    let ev: router::AuthorityUpdated = event_of(&meta);
+    let ev: router::RouterAuthorityUpdated = event_of(&meta);
     assert_eq!(ev.old_authority, Pubkey::default());
     assert_eq!(ev.new_authority, env.router_authority.pubkey());
 }

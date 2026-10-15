@@ -211,7 +211,7 @@ pub mod single_val {
             Instruction {
                 program_id: program::ID,
                 accounts: program::accounts::InitFactory {
-                    factory: program::Factory::find_pda().0,
+                    factory: program::ConsumerFactory::find_pda().0,
                     verifier_program: uscribe_verifier::ID,
                     router_program: router::ID,
                     payer,
@@ -234,7 +234,7 @@ pub mod single_val {
             Instruction {
                 program_id: program::ID,
                 accounts: program::accounts::Create {
-                    factory: program::Factory::find_pda().0,
+                    factory: program::ConsumerFactory::find_pda().0,
                     child: program::Consumer::find_pda(&creator, nonce).0,
                     creator,
                     router,
@@ -292,7 +292,7 @@ pub mod single_val {
             Instruction {
                 program_id: program::ID,
                 accounts: program::accounts::InitFactory {
-                    factory: program::Factory::find_pda().0,
+                    factory: program::RouterFactory::find_pda().0,
                     payer,
                     program: program::ID,
                     program_data: program_data_address(&program::ID),
@@ -307,7 +307,7 @@ pub mod single_val {
             Instruction {
                 program_id: program::ID,
                 accounts: program::accounts::Create {
-                    factory: program::Factory::find_pda().0,
+                    factory: program::RouterFactory::find_pda().0,
                     router: program::Router::find_pda(&creator, nonce).0,
                     creator,
                     payer,
@@ -345,7 +345,7 @@ pub mod single_val {
             Instruction {
                 program_id: program::ID,
                 accounts: program::accounts::SetAuthority {
-                    factory: program::Factory::find_pda().0,
+                    factory: program::RouterFactory::find_pda().0,
                     authority,
                 }
                 .to_account_metas(None),
@@ -362,7 +362,7 @@ pub mod single_val {
             Instruction {
                 program_id: program::ID,
                 accounts: program::accounts::SetConsumer {
-                    factory: program::Factory::find_pda().0,
+                    factory: program::RouterFactory::find_pda().0,
                     router,
                     consumer_program,
                     consumer,
