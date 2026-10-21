@@ -171,6 +171,45 @@ fn relays_can_serve_many_oracles() {
 }
 
 #[test]
+fn relays_must_accumulate_once_per_consumer() {
+    let mut env = env();
+    let (relay, _) = relays(&env);
+    let wat = sv::wat(sv::NAME);
+
+    // A second consumer under the same `wat`, which one accumulation reached
+    // before finalize spent its signatures.
+    let payer = env.payer.pubkey();
+    let router = sv::router_pda(&env);
+    let create =
+        ix::single_val::consumer::create(payer, payer, router, sv::NAME, sv::NEXT_FREE_NONCE);
+    env.send(create, &[]).unwrap();
+    let twin = consumer::Consumer::find_pda(&payer, sv::NEXT_FREE_NONCE).0;
+
+    let args = args_for(sv::NAME, sv::VAL, sv::AGE);
+    open(&mut env, &relay, &args).unwrap();
+    accumulate(&mut env, &relay, &args, &sv::LIFTED).unwrap();
+    assert_eq!(scratch(&env, &relay, wat).signer_count(), 2);
+
+    let target = sv::consumer_pda(&env);
+    finalize(&mut env, &relay, target, args.clone()).unwrap();
+    assert_eq!(sv::consumer(&env).val, sv::VAL);
+    assert_eq!(scratch(&env, &relay, wat).signer_count(), 0, "spent");
+
+    // The same accumulation does not reach the twin.
+    assert_err(
+        finalize(&mut env, &relay, twin, args.clone()),
+        "BarNotReached",
+    );
+    assert_eq!(env.fetch::<consumer::Consumer>(&twin).val, 0);
+
+    // The signatures are still good, so a new round pokes it.
+    open(&mut env, &relay, &args).unwrap();
+    accumulate(&mut env, &relay, &args, &sv::LIFTED).unwrap();
+    finalize(&mut env, &relay, twin, args).unwrap();
+    assert_eq!(env.fetch::<consumer::Consumer>(&twin).val, sv::VAL);
+}
+
+#[test]
 fn relays_can_recover_after_verifier_config_update() {
     let mut env = env();
     let (relay, _) = relays(&env);

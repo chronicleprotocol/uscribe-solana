@@ -3,6 +3,7 @@
 //! See [`verifier`] for the program itself.
 
 use anchor_lang::prelude::*;
+use anchor_lang::AccountsExit;
 use solana_program::program::set_return_data;
 
 use consumer_interface::{cpi_poke, PokeArgs};
@@ -183,11 +184,11 @@ pub mod verifier {
     //   2. `poke_accumulate(sigs)` checks each signature and records the
     //      signer in the scratch bloom.
     //   3. `poke_finalize(wat, payload, proof_uri)` checks that the scratch
-    //      holds `bar` signatures, then pokes the consumer. The poke
-    //      signer `["poke", args.digest()]` signs that CPI.
+    //      holds `bar` signatures, spends them, then pokes the consumer. The
+    //      poke signer `["poke", args.digest()]` signs that CPI.
     //
-    // There is one scratch per `(payer, wat)`. A relayer uses it again for
-    // each poke of the same consumer. `poke_close` returns its rent.
+    // There is one scratch per `(payer, wat)`. A relay uses it again for each
+    // poke of the same consumer. `poke_close` returns its rent.
     //
     // The consumer must check that the signer is the poke signer for the
     // arguments it receives, and that the `wat` is its own, before it trusts
@@ -283,10 +284,11 @@ pub mod verifier {
 
     /// Finalizes a poke. It checks that the scratch holds `bar` signatures for
     /// `(wat, payload, proof_uri)`, then pokes the consumer. The poke signer
-    /// for those arguments signs that CPI.
+    /// for those arguments signs that CPI. The signatures are spend ensuring
+    /// one accumulation only pokes exactly one consumer.
     ///
-    /// The scratch stays for the next poke of the same consumer by the same
-    /// relay.
+    /// Note that there is no replay protection. The signatures stay valid,
+    /// allowing the same payload to be accumulated and finalized again.
     ///
     /// Fails if:
     /// * The scratch is stale
@@ -330,6 +332,12 @@ pub mod verifier {
             consumer_program: ctx.accounts.consumer_program.key(),
             consumer: ctx.accounts.consumer.key(),
         });
+
+        // Clear bloom before CPI to prevent consumer from reentering and
+        // poking again.
+        ctx.accounts.scratch.bloom = [0; 4];
+        ctx.accounts.scratch.exit(&crate::ID)?;
+
         cpi_poke(
             ctx.program_id,
             ctx.accounts.consumer_program.to_account_info(),
@@ -417,7 +425,7 @@ impl VerifierConfig {
 }
 
 /// Collects the signatures of one poke, one scratch per `(payer, wat)`. Not
-/// closed by finalize, so the relayer reuses it.
+/// closed by finalize, so the relay reuses it.
 ///
 /// PDA seeds: `[b"scratch", payer, wat]`.
 #[account]
@@ -430,7 +438,8 @@ pub struct PokeScratch {
     /// The digest the signatures must sign. A `poke_open` for another digest
     /// resets it.
     pub digest: [u8; 32],
-    /// A 256-bit bloom of the validator ids that signed `digest`.
+    /// A 256-bit bloom of the validator ids that signed `digest`. Finalize
+    /// clears it.
     pub bloom: [u64; 4],
     /// The `validator_set_rev` at `poke_open`. Stale once the validator set changes.
     pub validator_set_rev: u64,
@@ -574,8 +583,9 @@ pub struct PokeFinalize<'info> {
     /// The config this call reads.
     #[account(seeds = [VerifierConfig::SEED], bump = config.load()?.bump)]
     pub config: AccountLoader<'info, VerifierConfig>,
-    /// Read only, because finalize leaves the scratch for the next poke.
+    /// Writable, because finalize spends the signatures it holds.
     #[account(
+        mut,
         seeds = [PokeScratch::SEED, payer.key().as_ref(), scratch.wat.as_ref()],
         bump = scratch.bump,
     )]
@@ -625,7 +635,7 @@ pub struct PokeClose<'info> {
 //------------------------------------------------------------------------------
 // Events
 
-/// A relayer bound their scratch to a digest.
+/// A relay bound their scratch to a digest.
 #[event]
 pub struct PokeOpened {
     /// The consumer the poke is for.
