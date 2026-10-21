@@ -20,10 +20,10 @@ fn init_factory() {
     let mut env = env();
     send_init_factory(&mut env).unwrap();
 
-    let factory: consumer::Factory = env.fetch(&consumer::Factory::find_pda().0);
+    let factory: consumer::ConsumerFactory = env.fetch(&consumer::ConsumerFactory::find_pda().0);
     assert_eq!(factory.verifier_program, uscribe_verifier::ID);
     assert_eq!(factory.router_program, router::ID);
-    assert_eq!(factory.bump, consumer::Factory::find_pda().1);
+    assert_eq!(factory.bump, consumer::ConsumerFactory::find_pda().1);
 }
 
 #[test]
@@ -73,7 +73,7 @@ fn init_factory_succeeds_if_verifier_has_another_upgrade_authority() {
 
     send_init_factory(&mut env).unwrap();
 
-    let factory: consumer::Factory = env.fetch(&consumer::Factory::find_pda().0);
+    let factory: consumer::ConsumerFactory = env.fetch(&consumer::ConsumerFactory::find_pda().0);
     assert_eq!(factory.verifier_program, uscribe_verifier::ID);
     assert_eq!(factory.router_program, router::ID);
 }

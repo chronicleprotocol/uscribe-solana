@@ -67,7 +67,7 @@ fn set_authority_emits_authority_updated() {
     let new_authority = env.outsider.pubkey();
     let meta = send_set_authority(&mut env, &authority, new_authority).unwrap();
 
-    let ev: verifier::AuthorityUpdated = event_of(&meta);
+    let ev: verifier::VerifierAuthorityUpdated = event_of(&meta);
     assert_eq!(ev.old_authority, authority.pubkey());
     assert_eq!(ev.new_authority, new_authority);
 }
@@ -78,7 +78,7 @@ fn set_authority_emits_nothing_if_authority_is_unchanged() {
     let authority = env.verifier_authority.insecure_clone();
     let meta = send_set_authority(&mut env, &authority, authority.pubkey()).unwrap();
 
-    assert!(events_of::<verifier::AuthorityUpdated>(&meta).is_empty());
+    assert!(events_of::<verifier::VerifierAuthorityUpdated>(&meta).is_empty());
     assert_eq!(config(&env).authority, authority.pubkey());
 }
 

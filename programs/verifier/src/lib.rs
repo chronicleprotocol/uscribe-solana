@@ -60,7 +60,7 @@ pub mod verifier {
         cfg.authority = authority;
         cfg.bar = u8::MAX;
         cfg.bump = ctx.bumps.config;
-        emit!(AuthorityUpdated {
+        emit!(VerifierAuthorityUpdated {
             old_authority: Pubkey::default(),
             new_authority: authority
         });
@@ -80,7 +80,7 @@ pub mod verifier {
     pub fn set_authority(ctx: Context<AuthorityOnly>, new_authority: Pubkey) -> Result<()> {
         let mut cfg = ctx.accounts.config.load_mut()?;
         if cfg.authority != new_authority {
-            emit!(AuthorityUpdated {
+            emit!(VerifierAuthorityUpdated {
                 old_authority: cfg.authority,
                 new_authority
             });
@@ -685,7 +685,7 @@ pub struct PokeFinalized {
 
 /// The config authority changed.
 #[event]
-pub struct AuthorityUpdated {
+pub struct VerifierAuthorityUpdated {
     /// The authority before this call.
     pub old_authority: Pubkey,
     /// The authority after this call.

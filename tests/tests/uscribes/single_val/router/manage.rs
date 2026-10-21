@@ -16,7 +16,7 @@ fn env() -> Env {
 
 /// The current factory authority.
 fn factory_authority(env: &Env) -> Pubkey {
-    env.fetch::<router::Factory>(&router::Factory::find_pda().0)
+    env.fetch::<router::RouterFactory>(&router::RouterFactory::find_pda().0)
         .authority
 }
 
@@ -71,7 +71,7 @@ fn set_authority_emits_authority_updated() {
     let new_authority = env.outsider.pubkey();
     let meta = send_set_authority(&mut env, &authority, new_authority).unwrap();
 
-    let ev: router::AuthorityUpdated = event_of(&meta);
+    let ev: router::RouterAuthorityUpdated = event_of(&meta);
     assert_eq!(ev.old_authority, authority.pubkey());
     assert_eq!(ev.new_authority, new_authority);
 }
@@ -82,7 +82,7 @@ fn set_authority_emits_nothing_if_authority_is_unchanged() {
     let authority = env.router_authority.insecure_clone();
     let meta = send_set_authority(&mut env, &authority, authority.pubkey()).unwrap();
 
-    assert!(events_of::<router::AuthorityUpdated>(&meta).is_empty());
+    assert!(events_of::<router::RouterAuthorityUpdated>(&meta).is_empty());
     assert_eq!(factory_authority(&env), authority.pubkey());
 }
 
@@ -180,7 +180,7 @@ fn create_emits_created() {
     let meta = send_create(&mut env, sv::OTHER_NAME, sv::NEXT_FREE_NONCE).unwrap();
 
     let creator = env.payer.pubkey();
-    let ev: router::Created = event_of(&meta);
+    let ev: router::RouterCreated = event_of(&meta);
     assert_eq!(ev.wat, sv::wat(sv::OTHER_NAME));
     assert_eq!(ev.name, sv::OTHER_NAME);
     assert_eq!(

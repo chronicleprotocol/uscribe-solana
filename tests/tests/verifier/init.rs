@@ -67,7 +67,7 @@ fn init_emits_authority_updated_and_bar_updated() {
     let mut env = env();
     let meta = send_init(&mut env).unwrap();
 
-    let authority: uscribe_verifier::AuthorityUpdated = event_of(&meta);
+    let authority: uscribe_verifier::VerifierAuthorityUpdated = event_of(&meta);
     assert_eq!(authority.old_authority, Pubkey::default());
     assert_eq!(authority.new_authority, env.verifier_authority.pubkey());
 
