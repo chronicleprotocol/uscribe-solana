@@ -22,7 +22,7 @@ pub const MAX_LEN_NAME: usize = 128;
 pub const MAX_LEN_PROOF_URI: usize = 256;
 
 /// How far ahead of the chain's clock a poke's `age` may be, in seconds.
-pub const MAX_AGE_AHEAD: u64 = 10 * 60;
+pub const MAX_AGE_AHEAD: u64 = 30 * 60;
 
 /// The largest `age` the payload's `uint48` word carries.
 pub const MAX_AGE: u64 = (1 << 48) - 1;
