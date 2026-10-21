@@ -207,6 +207,17 @@ pub mod verifier {
     pub fn poke_open(ctx: Context<PokeOpen>, wat: [u8; 32], digest: [u8; 32]) -> Result<()> {
         let payer = ctx.accounts.payer.key();
         let validator_set_rev = ctx.accounts.config.load()?.validator_set_rev();
+
+        // Return if exact scratch exists already.
+        let scratch = &ctx.accounts.scratch;
+        if scratch.payer == payer
+            && scratch.wat == wat
+            && scratch.digest == digest
+            && scratch.validator_set_rev == validator_set_rev
+        {
+            return Ok(());
+        }
+
         ctx.accounts.scratch.set_inner(PokeScratch {
             payer,
             wat,
@@ -226,7 +237,6 @@ pub mod verifier {
     /// * The scratch is stale
     /// * A signature is bad
     /// * A signer is not a validator
-    /// * A signer already signed
     ///
     /// Arguments:
     /// * `sigs` - The ECDSA signatures to check
@@ -241,8 +251,9 @@ pub mod verifier {
         for sig in &sigs {
             let addr = recover_evm_address(&scratch.digest, sig)?;
             let id = cfg.validator_id_of(&addr)?;
-            scratch.record(id)?;
-            added.push(id);
+            if scratch.record(id) {
+                added.push(id);
+            }
         }
         emit!(PokeAccumulated {
             wat: scratch.wat,
@@ -416,7 +427,8 @@ pub struct PokeScratch {
     pub payer: Pubkey,
     /// The consumer this scratch belongs to.
     pub wat: [u8; 32],
-    /// The digest the signatures must sign. Each `poke_open` resets it.
+    /// The digest the signatures must sign. A `poke_open` for another digest
+    /// resets it.
     pub digest: [u8; 32],
     /// A 256-bit bloom of the validator ids that signed `digest`.
     pub bloom: [u64; 4],
@@ -442,16 +454,12 @@ impl PokeScratch {
 
     /// Records that validator `id` signed.
     ///
-    /// Fails if:
-    /// * The validator already signed
-    pub fn record(&mut self, id: u8) -> Result<()> {
+    /// True if this call sets `id`'s bit, false if it was already set.
+    pub fn record(&mut self, id: u8) -> bool {
         let (word, mask) = ((id >> 6) as usize, 1u64 << (id & 63));
-        require!(
-            (self.bloom[word] & mask) == 0,
-            VerifierError::DuplicateSigner
-        );
+        let is_new = (self.bloom[word] & mask) == 0;
         self.bloom[word] |= mask;
-        Ok(())
+        is_new
     }
 
     /// Fails unless the scratch holds the current validator set revision.
@@ -749,9 +757,6 @@ pub enum VerifierError {
     /// The finalized message is not what the scratch holds.
     #[msg("digest mismatch")]
     ScratchDigestMismatch,
-    /// That validator already signed this digest.
-    #[msg("duplicate signer")]
-    DuplicateSigner,
     /// The scratch holds fewer signers than `bar`.
     #[msg("bar not reached")]
     BarNotReached,
@@ -858,11 +863,11 @@ mod tests {
     // PokeScratch
 
     #[test]
-    fn record_fails_if_id_repeats() {
+    fn record_is_idempotent_if_id_repeats() {
         let mut scratch = empty_scratch();
-        scratch.record(7).unwrap();
-        assert_err(scratch.record(7), "DuplicateSigner");
-        assert_eq!(scratch.signer_count(), 1, "the failed call wrote nothing");
+        assert!(scratch.record(7));
+        assert!(!scratch.record(7), "the id was recorded already");
+        assert_eq!(scratch.signer_count(), 1, "the repeat changed nothing");
     }
 
     #[test]
@@ -872,14 +877,14 @@ mod tests {
         let mut scratch = empty_scratch();
 
         assert_err(scratch.check_bar_reached(&cfg), "BarNotReached");
-        scratch.record(1).unwrap();
+        scratch.record(1);
         assert_err(scratch.check_bar_reached(&cfg), "BarNotReached");
 
-        scratch.record(2).unwrap();
+        scratch.record(2);
         scratch.check_bar_reached(&cfg).unwrap();
 
         // More than `bar` is still enough.
-        scratch.record(3).unwrap();
+        scratch.record(3);
         scratch.check_bar_reached(&cfg).unwrap();
     }
 
@@ -941,9 +946,8 @@ mod tests {
             (VerifierError::UnknownValidator, 6007),
             (VerifierError::StaleScratch, 6008),
             (VerifierError::ScratchDigestMismatch, 6009),
-            (VerifierError::DuplicateSigner, 6010),
-            (VerifierError::BarNotReached, 6011),
-            (VerifierError::ScratchWatMismatch, 6012),
+            (VerifierError::BarNotReached, 6010),
+            (VerifierError::ScratchWatMismatch, 6011),
         ] {
             assert_eq!(u32::from(err), code, "{err:?}");
         }
@@ -956,9 +960,10 @@ mod tests {
         #[test]
         fn prop_record_sets_one_bit_per_id(id: u8) {
             let mut scratch = empty_scratch();
-            scratch.record(id).unwrap();
+            prop_assert!(scratch.record(id));
             prop_assert_eq!(scratch.signer_count(), 1);
-            prop_assert!(scratch.record(id).is_err());
+            prop_assert!(!scratch.record(id));
+            prop_assert_eq!(scratch.signer_count(), 1);
         }
 
         #[test]
@@ -967,7 +972,7 @@ mod tests {
         ) {
             let mut scratch = empty_scratch();
             for &id in &ids {
-                scratch.record(id).unwrap();
+                prop_assert!(scratch.record(id));
             }
             prop_assert_eq!(scratch.signer_count() as usize, ids.len());
         }
