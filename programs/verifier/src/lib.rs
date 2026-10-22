@@ -146,20 +146,24 @@ pub mod verifier {
 
     /// Removes validators.
     ///
+    /// Fails if:
+    /// * An address is zero
+    ///
     /// Arguments:
-    /// * `ids` - The ids to remove
+    /// * `validators` - The EVM addresses to remove
     ///
     /// Only callable by the authority.
-    pub fn drop(ctx: Context<AuthorityOnly>, ids: Vec<u8>) -> Result<()> {
+    pub fn drop(ctx: Context<AuthorityOnly>, validators: Vec<[u8; 20]>) -> Result<()> {
         let mut cfg = ctx.accounts.config.load_mut()?;
         let mut changed = false;
-        for id in ids {
-            let slot = cfg.validators[id as usize];
-            // NO-OP if slot already empty.
-            if slot != [0u8; 20] {
-                cfg.validators[id as usize] = [0u8; 20];
+        for addr in validators {
+            require!(addr != [0u8; 20], VerifierError::ZeroValidator);
+            let slot = &mut cfg.validators[addr[0] as usize];
+            // NO-OP if validator not lifted.
+            if *slot == addr {
+                *slot = [0u8; 20];
                 changed = true;
-                emit!(ValidatorDropped { validator: slot });
+                emit!(ValidatorDropped { validator: addr });
             }
         }
 
