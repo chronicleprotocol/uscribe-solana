@@ -84,8 +84,8 @@ pub mod verifier {
         authority_gated(authority, program::instruction::Lift { validators }.data())
     }
 
-    pub fn drop(authority: Pubkey, ids: Vec<u8>) -> Instruction {
-        authority_gated(authority, program::instruction::Drop { ids }.data())
+    pub fn drop(authority: Pubkey, validators: Vec<[u8; 20]>) -> Instruction {
+        authority_gated(authority, program::instruction::Drop { validators }.data())
     }
 
     fn authority_gated(authority: Pubkey, data: Vec<u8>) -> Instruction {

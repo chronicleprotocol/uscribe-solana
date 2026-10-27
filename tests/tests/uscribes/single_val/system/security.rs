@@ -131,7 +131,7 @@ fn consumer_rejects_offboarded_validator_signatures() {
     env.send(lift, &[&authority]).unwrap();
 
     let offboarded = sv::LIFTED[0];
-    let drop = ix::verifier::drop(authority.pubkey(), vec![offboarded]);
+    let drop = ix::verifier::drop(authority.pubkey(), vec![validator(offboarded).addr]);
     env.send(drop, &[&authority]).unwrap();
 
     let args = args(sv::VAL, sv::AGE);

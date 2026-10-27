@@ -241,8 +241,8 @@ fn lift_emits_nothing_if_validator_is_already_lifted() {
 //------------------------------------------------------------------------------
 // drop
 
-fn send_drop(env: &mut Env, authority: &Keypair, ids: &[u8]) -> TxResult {
-    let ix = ix::verifier::drop(authority.pubkey(), ids.to_vec());
+fn send_drop(env: &mut Env, authority: &Keypair, validators: &[[u8; 20]]) -> TxResult {
+    let ix = ix::verifier::drop(authority.pubkey(), validators.to_vec());
     env.send(ix, &[authority])
 }
 
@@ -250,8 +250,9 @@ fn send_drop(env: &mut Env, authority: &Keypair, ids: &[u8]) -> TxResult {
 fn drop() {
     let mut env = env();
     let authority = env.verifier_authority.insecure_clone();
-    send_lift(&mut env, &authority, &[validator(0x07).addr]).unwrap();
-    send_drop(&mut env, &authority, &[0x07]).unwrap();
+    let addr = validator(0x07).addr;
+    send_lift(&mut env, &authority, &[addr]).unwrap();
+    send_drop(&mut env, &authority, &[addr]).unwrap();
 
     let cfg = config(&env);
     assert_eq!(cfg.validators[0x07], [0u8; 20]);
@@ -262,18 +263,30 @@ fn drop() {
 fn drop_is_authority_gated() {
     let mut env = env();
     let authority = env.verifier_authority.insecure_clone();
-    send_lift(&mut env, &authority, &[validator(0x07).addr]).unwrap();
+    let addr = validator(0x07).addr;
+    send_lift(&mut env, &authority, &[addr]).unwrap();
 
     let outsider = env.outsider.insecure_clone();
-    assert_err(send_drop(&mut env, &outsider, &[0x07]), "NotAuthority");
+    assert_err(send_drop(&mut env, &outsider, &[addr]), "NotAuthority");
+}
+
+#[test]
+fn drop_fails_if_validator_is_zero() {
+    let mut env = env();
+    let authority = env.verifier_authority.insecure_clone();
+    assert_err(
+        send_drop(&mut env, &authority, &[[0u8; 20]]),
+        "ZeroValidator",
+    );
 }
 
 #[test]
 fn drop_frees_slot() {
     let mut env = env();
     let authority = env.verifier_authority.insecure_clone();
-    send_lift(&mut env, &authority, &[validator(0x07).addr]).unwrap();
-    send_drop(&mut env, &authority, &[0x07]).unwrap();
+    let addr = validator(0x07).addr;
+    send_lift(&mut env, &authority, &[addr]).unwrap();
+    send_drop(&mut env, &authority, &[addr]).unwrap();
 
     let other = colliding_validator(0x07).addr;
     send_lift(&mut env, &authority, &[other]).unwrap();
@@ -286,7 +299,7 @@ fn drop_emits_validator_dropped_and_validator_set_rev_bumped() {
     let authority = env.verifier_authority.insecure_clone();
     let addr = validator(0x07).addr;
     send_lift(&mut env, &authority, &[addr]).unwrap();
-    let meta = send_drop(&mut env, &authority, &[0x07]).unwrap();
+    let meta = send_drop(&mut env, &authority, &[addr]).unwrap();
 
     let dropped: verifier::ValidatorDropped = event_of(&meta);
     assert_eq!(dropped.validator, addr, "the event names who left");
@@ -298,9 +311,26 @@ fn drop_emits_validator_dropped_and_validator_set_rev_bumped() {
 fn drop_emits_nothing_if_slot_is_empty() {
     let mut env = env();
     let authority = env.verifier_authority.insecure_clone();
-    let meta = send_drop(&mut env, &authority, &[0x07]).unwrap();
+    let meta = send_drop(&mut env, &authority, &[validator(0x07).addr]).unwrap();
 
     assert!(events_of::<verifier::ValidatorDropped>(&meta).is_empty());
     assert!(events_of::<verifier::ValidatorSetRevBumped>(&meta).is_empty());
     assert_eq!(config(&env).validator_set_rev(), 0);
+}
+
+#[test]
+fn drop_emits_nothing_if_slot_holds_another_validator() {
+    let mut env = env();
+    let authority = env.verifier_authority.insecure_clone();
+    let lifted = validator(0x07).addr;
+    send_lift(&mut env, &authority, &[lifted]).unwrap();
+
+    let other = colliding_validator(0x07).addr;
+    let meta = send_drop(&mut env, &authority, &[other]).unwrap();
+
+    assert!(events_of::<verifier::ValidatorDropped>(&meta).is_empty());
+    assert!(events_of::<verifier::ValidatorSetRevBumped>(&meta).is_empty());
+    let cfg = config(&env);
+    assert_eq!(cfg.validators[0x07], lifted, "the slot still holds its own");
+    assert_eq!(cfg.validator_set_rev(), 1);
 }
