@@ -577,7 +577,7 @@ pub struct Pulled {
 }
 
 /// Why an instruction failed.
-#[error_code]
+#[error_code(offset = 6200)]
 pub enum RouterError {
     /// The signer is not this program's upgrade authority.
     #[msg("not upgrade authority")]
@@ -808,19 +808,19 @@ mod tests {
         assert_eq!(Router::DECIMALS, Consumer::DECIMALS);
     }
 
-    /// Anchor numbers a user error enum from 6000, in declaration order, so a
-    /// new variant must not move one that exists.
+    /// This program numbers its errors from 6200, in declaration order, so a
+    /// new variant must not move one that exists, and the range is its own.
     #[test]
     fn error_codes() {
         for (err, code) in [
-            (RouterError::NotUpgradeAuthority, 6000),
-            (RouterError::NotAuthority, 6001),
-            (RouterError::NoValue, 6002),
-            (RouterError::NotSingleValConsumer, 6003),
-            (RouterError::NotConsumerProgram, 6004),
-            (RouterError::BadName, 6005),
-            (RouterError::AlreadyInitialized, 6006),
-            (RouterError::NotCreator, 6007),
+            (RouterError::NotUpgradeAuthority, 6200),
+            (RouterError::NotAuthority, 6201),
+            (RouterError::NoValue, 6202),
+            (RouterError::NotSingleValConsumer, 6203),
+            (RouterError::NotConsumerProgram, 6204),
+            (RouterError::BadName, 6205),
+            (RouterError::AlreadyInitialized, 6206),
+            (RouterError::NotCreator, 6207),
         ] {
             assert_eq!(u32::from(err), code, "{err:?}");
         }

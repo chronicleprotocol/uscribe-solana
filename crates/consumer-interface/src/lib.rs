@@ -67,9 +67,9 @@ impl PokeArgs {
 
 /// Why a CPI did not go out.
 ///
-/// The offset clears Anchor's user error base of 6000, so these do not collide
-/// with the errors of whichever program calls [`cpi_poke`].
-#[error_code(offset = 7000)]
+/// The offset keeps these clear of the range of whichever program calls
+/// [`cpi_poke`], because the error surfaces as that program's own.
+#[error_code(offset = 6900)]
 pub enum PokeError {
     /// The given signer is not the PDA for these arguments.
     #[msg("wrong poke signer")]
@@ -148,6 +148,11 @@ mod tests {
     #[test]
     fn poke_signer_seed_is_pinned() {
         assert_eq!(POKE_SIGNER_SEED, b"poke");
+    }
+
+    #[test]
+    fn error_codes() {
+        assert_eq!(u32::from(PokeError::WrongPokeSigner), 6900);
     }
 
     proptest! {

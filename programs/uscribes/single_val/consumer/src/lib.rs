@@ -553,7 +553,7 @@ pub struct Poked {
 }
 
 /// Why an instruction failed.
-#[error_code]
+#[error_code(offset = 6100)]
 pub enum ConsumerError {
     /// The payload is not an abi-encoded `PokeData`.
     #[msg("bad payload")]
@@ -639,23 +639,23 @@ mod tests {
         }
     }
 
-    /// Anchor numbers a user error enum from 6000, in declaration order, so a
-    /// new variant must not move one that exists.
+    /// This program numbers its errors from 6100, in declaration order, so a
+    /// new variant must not move one that exists, and the range is its own.
     #[test]
     fn error_codes() {
         for (err, code) in [
-            (ConsumerError::BadPayload, 6000),
-            (ConsumerError::NotVerifier, 6001),
-            (ConsumerError::WrongWat, 6002),
-            (ConsumerError::StaleMessage, 6003),
-            (ConsumerError::BadName, 6004),
-            (ConsumerError::NoValue, 6005),
-            (ConsumerError::NotUpgradeAuthority, 6006),
-            (ConsumerError::ProofUriTooLong, 6007),
-            (ConsumerError::NotRouter, 6008),
-            (ConsumerError::WrongRouter, 6009),
-            (ConsumerError::RouterMissing, 6010),
-            (ConsumerError::FutureMessage, 6011),
+            (ConsumerError::BadPayload, 6100),
+            (ConsumerError::NotVerifier, 6101),
+            (ConsumerError::WrongWat, 6102),
+            (ConsumerError::StaleMessage, 6103),
+            (ConsumerError::BadName, 6104),
+            (ConsumerError::NoValue, 6105),
+            (ConsumerError::NotUpgradeAuthority, 6106),
+            (ConsumerError::ProofUriTooLong, 6107),
+            (ConsumerError::NotRouter, 6108),
+            (ConsumerError::WrongRouter, 6109),
+            (ConsumerError::RouterMissing, 6110),
+            (ConsumerError::FutureMessage, 6111),
         ] {
             assert_eq!(u32::from(err), code, "{err:?}");
         }

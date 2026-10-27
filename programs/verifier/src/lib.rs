@@ -730,7 +730,7 @@ pub struct ValidatorSetRevBumped {
 // Errors
 
 /// Why an instruction failed.
-#[error_code]
+#[error_code(offset = 6000)]
 pub enum VerifierError {
     // Authority / init
     /// The signer is not this program's upgrade authority.
@@ -945,8 +945,8 @@ mod tests {
     //--------------------------------------------------------------------------
     // Errors
 
-    /// Anchor numbers a user error enum from 6000, in declaration order, so a
-    /// new variant must not move one that exists.
+    /// This program numbers its errors from 6000, in declaration order, so a
+    /// new variant must not move one that exists, and the range is its own.
     #[test]
     fn error_codes() {
         for (err, code) in [
