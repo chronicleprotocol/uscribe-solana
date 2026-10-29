@@ -1349,7 +1349,7 @@ checksum = "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b"
 
 [[package]]
 name = "consumer-interface"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anchor-lang",
  "proptest",
@@ -3712,7 +3712,7 @@ dependencies = [
 
 [[package]]
 name = "rogue-verifier"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anchor-lang",
  "consumer-interface",
@@ -7323,7 +7323,7 @@ dependencies = [
 
 [[package]]
 name = "uscribe-single-val-consumer"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anchor-lang",
  "consumer-interface",
@@ -7333,7 +7333,7 @@ dependencies = [
 
 [[package]]
 name = "uscribe-single-val-router"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anchor-lang",
  "proptest",
@@ -7343,7 +7343,7 @@ dependencies = [
 
 [[package]]
 name = "uscribe-single-val-sdk"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anchor-lang",
  "proptest",
@@ -7356,7 +7356,7 @@ dependencies = [
 
 [[package]]
 name = "uscribe-tests"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anchor-lang",
  "base64 0.22.1",
@@ -7379,7 +7379,7 @@ dependencies = [
 
 [[package]]
 name = "uscribe-verifier"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anchor-lang",
  "bytemuck",
@@ -7865,7 +7865,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anchor-lang",
  "anyhow",
